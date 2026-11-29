@@ -87,6 +87,10 @@ fi
         --skip-fetch-check \
         /target
 ls "$MNT/root/boot/loader/entries/"
+# Mount point for boot-efi.mount. /boot is read-only on the booted system,
+# so systemd cannot create it there, and with --bootloader=none bootc
+# does not either. /boot is shared by all deployments, so once is enough.
+mkdir "$MNT/root/boot/efi"
 
 echo "=== PS5 boot partition ==="
 IMG_MNT="$("$PODMAN" image mount "$IMAGE")"

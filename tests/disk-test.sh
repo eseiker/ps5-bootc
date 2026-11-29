@@ -64,6 +64,7 @@ mkdir -p "$WORK/sysroot"
 mount "${LOOP}p1" "$WORK/sysroot"
 before="$(df -m --output=size "$WORK/sysroot" | tail -n 1)"
 [ "$(cat "$WORK/sysroot/boot/loader/entries/ostree-1.conf")" = "title test" ]
+[ -d "$WORK/sysroot/boot/efi" ]
 
 SYSROOT="$WORK/sysroot" STAMP="$WORK/stamp" bash "$HERE/build/grow-root/ps5-grow-root"
 after="$(df -m --output=size "$WORK/sysroot" | tail -n 1)"

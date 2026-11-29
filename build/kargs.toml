@@ -19,5 +19,9 @@ kargs = [
     # MediaTek chip can take the Salina xHCI down with it. The udev rules
     # in build/bluetooth cover the same chips.
     "btusb.enable_autosuspend=0",
+    # The FAT partition has the ESP type, and systemd-gpt-auto-generator
+    # would put an automount for it on /boot, under ostree's /boot.
+    # boot-efi.mount mounts it instead.
+    "systemd.gpt_auto=no",
 ]
 match-architectures = ["x86_64"]
