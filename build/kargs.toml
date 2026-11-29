@@ -11,5 +11,8 @@ kargs = [
     "preempt=full",
     "amdgpu.dpm=0",
     "amdgpu.gpu_recovery=0",
+    # Not from upstream cmdline.txt. Bluetooth pairing needs it, and
+    # Bazzite's first-boot hardware setup would otherwise add it and reboot.
+    "bluetooth.disable_ertm=1",
 ]
 match-architectures = ["x86_64"]

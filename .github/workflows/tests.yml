@@ -26,6 +26,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Build the stage-1 initramfs
-        run: sudo bash stage1/build.sh work/stage1.img && ls -l work/stage1.img
+        run: sudo bash stage1/build.sh work/initrd.img && ls -l work/initrd.img
+      # To try a stage-1 change on a PS5 without a new disk: copy this
+      # file over initrd.img on the FAT partition.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: initrd.img
+          path: work/initrd.img
       - name: Stage-1 init with a stub kexec
         run: sudo bash tests/stage1-test.sh

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Loads the files the PS5 loader starts (bzImage, the stage-1 initrd.img
+# and cmdline.txt on the FAT partition) as the kexec kernel. With the
+# systemd-reboot.service drop-in, every reboot then kexecs into stage-1,
+# which picks the default BLS entry as on a cold boot: a staged update or
+# changed kernel arguments take effect, and `ps5boot.entry=` and ` -- `
+# in cmdline.txt work the same.
+# Same idea as ps5-linux-tools' ps5-linux-warm-reboot.sh.
+# If anything is missing, nothing is loaded and systemd falls back to a
+# firmware reboot.
+B=/boot/efi
+for f in bzImage initrd.img cmdline.txt; do
+    if [ ! -f "$B/$f" ]; then
+        echo "ps5-warm-reboot: no $B/$f, reboot will not use kexec" >&2
+        exit 0
+    fi
+done
+# cmdline.txt may have been edited on another computer: no CR or newlines.
+cmdline="$(tr '\r\n' '  ' < "$B/cmdline.txt")"
+exec kexec -l "$B/bzImage" --initrd="$B/initrd.img" --command-line="$cmdline"

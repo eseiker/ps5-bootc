@@ -30,6 +30,11 @@ install_ps5_kernel() {
         { echo "kernel-uname-r is provided by: $providers" >&2; exit 1; }
 }
 
+install_kexec_tools() {
+    # For the warm reboot (build/warm-reboot). Not every base image has it.
+    rpm -q kexec-tools >/dev/null || dnf -y install kexec-tools
+}
+
 ps5_kver() {
     rpm -ql kernel-ps5-core | sed -n 's#^/usr/lib/modules/\([^/]*\)/vmlinuz$#\1#p'
 }
