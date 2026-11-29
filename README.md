@@ -115,8 +115,9 @@ The image has no user account: the base images expect their installer to
 make one. On first boot the desktop's own setup asks for one where it
 exists and runs when there is no user (GNOME's `gnome-initial-setup`,
 KDE's `plasma-setup`). Every other variant, Bazzite's deck images
-included, gets Anaconda's `initial-setup` in text mode on the console
-before the login screen.
+included, gets Anaconda's `initial-setup` before the login screen: its
+GUI where the image boots to `graphical.target`, falling back to text
+mode on the console if the GUI fails, and text mode elsewhere.
 
 ```sh
 oras pull ghcr.io/eseiker/ps5-bazzite-disk:latest          # or:

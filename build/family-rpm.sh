@@ -39,9 +39,8 @@ ensure_first_user_setup() {
     # Disk images come from `bootc install`, which writes no user; the
     # base images expect their installer to make one. Where the desktop
     # has its own first-boot setup that runs when there is no user, leave
-    # it to that. Elsewhere add Anaconda's initial-setup (text mode), which
-    # runs on the console before the display manager and disables itself
-    # when done.
+    # it to that. Elsewhere add Anaconda's initial-setup, which runs
+    # before the display manager and disables itself when done.
     #
     # All of them make the first user an admin with `usermod -G wheel`,
     # which reads only /etc/group. Fedora Atomic and EL bootc images keep
@@ -64,10 +63,36 @@ ensure_first_user_setup() {
         echo "first user: plasma-setup"
         return
     fi
-    echo "first user: Anaconda initial-setup"
-    rpm -q initial-setup >/dev/null 2>&1 || dnf -y install initial-setup
+    # initial-setup shows its GUI (in a Weston kiosk) only when
+    # /etc/systemd/system/default.target links to graphical.target, so
+    # set that link where graphical.target is already the default.
+    if [ "$(systemctl get-default)" = graphical.target ]; then
+        echo "first user: Anaconda initial-setup, GUI first"
+        dnf -y install initial-setup-gui-wayland-generic
+        systemctl set-default graphical.target
+        install_initial_setup_text_fallback
+    else
+        echo "first user: Anaconda initial-setup, text mode"
+        rpm -q initial-setup >/dev/null 2>&1 || dnf -y install initial-setup
+    fi
     # Enabled in /etc, so that it can disable itself after the first run.
     systemctl enable initial-setup.service
+}
+
+install_initial_setup_text_fallback() {
+    # Run ps5-run-initial-setup in place of initial-setup's script, the
+    # rest of ExecStart (kmscon on tty7) kept as the package has it.
+    local unit=/usr/lib/systemd/system/initial-setup.service cmd
+    cmd="$(sed -n 's#^ExecStart=\(.*\)/usr/libexec/initial-setup/run-initial-setup$#\1/usr/libexec/ps5/ps5-run-initial-setup#p' "$unit")"
+    if [ -z "$cmd" ]; then
+        echo "initial-setup.service: no ExecStart running run-initial-setup" >&2
+        return 1
+    fi
+    install -D -m 0755 /ctx/initial-setup/ps5-run-initial-setup \
+        /usr/libexec/ps5/ps5-run-initial-setup
+    mkdir -p /usr/lib/systemd/system/initial-setup.service.d
+    printf '[Service]\nExecStart=\nExecStart=%s\n' "$cmd" \
+        > /usr/lib/systemd/system/initial-setup.service.d/10-ps5-text-fallback.conf
 }
 
 ps5_kver() {
