@@ -1,0 +1,5 @@
+# Mounts the FAT partition when the stick shows up, also after boot. With
+# the root on the M.2 SSD the stick may come later than local-fs.target,
+# or not at all (booted from /data/ps5-linux/); boot-efi.mount only waits
+# a few seconds for it then (boot-efi-device.conf).
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_PART_ENTRY_NAME}=="ps5boot", ENV{SYSTEMD_WANTS}+="boot-efi.mount"

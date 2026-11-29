@@ -6,15 +6,27 @@
 # changed kernel arguments take effect, and `ps5boot.entry=` and extra
 # arguments in cmdline.txt work the same.
 # Same idea as ps5-linux-tools' ps5-linux-warm-reboot.sh.
+# Without the FAT partition (booted from /data/ps5-linux/ with the root on
+# the M.2 SSD, no stick), the running kernel and this deployment's stage-1
+# take its place, with only ps5boot.root= for the root this system runs
+# on: the deployment's own kernel arguments cover the rest, but one-off
+# arguments from the loader's cmdline.txt are left out until the next
+# cold boot.
 # If anything is missing, nothing is loaded and systemd falls back to a
 # firmware reboot.
 B=/boot/efi
-for f in bzImage initrd.img cmdline.txt; do
-    if [ ! -f "$B/$f" ]; then
-        echo "ps5-warm-reboot: no $B/$f, reboot will not use kexec" >&2
+if [ -f "$B/bzImage" ] && [ -f "$B/initrd.img" ] && [ -f "$B/cmdline.txt" ]; then
+    kernel="$B/bzImage" initrd="$B/initrd.img"
+    # cmdline.txt may have been edited on another computer: no CR or newlines.
+    cmdline="$(tr '\r\n' '  ' < "$B/cmdline.txt")"
+else
+    kernel="/usr/lib/modules/$(uname -r)/vmlinuz" initrd=/usr/lib/ps5-boot/stage1.img
+    root="$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^root=//p' | tail -n 1)"
+    cmdline="ps5boot.root=$root"
+    if [ ! -f "$kernel" ] || [ ! -f "$initrd" ] || [ -z "$root" ]; then
+        echo "ps5-warm-reboot: no $B/bzImage and no $kernel, $initrd or root=, reboot will not use kexec" >&2
         exit 0
     fi
-done
-# cmdline.txt may have been edited on another computer: no CR or newlines.
-cmdline="$(tr '\r\n' '  ' < "$B/cmdline.txt")"
-exec kexec -l "$B/bzImage" --initrd="$B/initrd.img" --command-line="$cmdline"
+    echo "ps5-warm-reboot: no $B/bzImage, using $kernel and $initrd" >&2
+fi
+exec kexec -l "$kernel" --initrd="$initrd" --command-line="$cmdline"
