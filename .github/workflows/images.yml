@@ -135,10 +135,10 @@ jobs:
           done
 
       - name: Disk image
-        # The USB image for a first install, pushed next to the container
-        # image as an OCI artifact (:disk, :<release>-disk). Same package,
-        # so it has the same visibility. Afterwards the PS5 updates itself
-        # with `bootc upgrade`.
+        # The USB image for a first install, pushed as an OCI artifact to
+        # ps5-<variant>-disk with the same tags as the container image.
+        # Afterwards the PS5 updates itself with `bootc upgrade`.
+        # 28000 MiB fits a 32 GB stick, which holds about 29500 MiB.
         if: github.event_name != 'pull_request'
         env:
           IMAGE: ${{ steps.build.outputs.image }}
@@ -146,25 +146,24 @@ jobs:
           TAG: ${{ matrix.tag }}
           LATEST: ${{ matrix.latest }}
         run: |
-          if [ "$TAG" = latest ]; then file="$NAME.img"; tags=(disk)
-          else file="$NAME-$TAG.img"; tags=("$TAG-disk"); fi
-          [ "$LATEST" = true ] && tags+=(disk)
+          if [ "$TAG" = latest ]; then file="$NAME.img"; else file="$NAME-$TAG.img"; fi
+          tags=("$TAG")
+          [ "$LATEST" = true ] && tags+=(latest)
           # bootc upgrade on the PS5 follows the tag the disk was made from.
-          sudo bash disk/make-disk.sh "$IMAGE:$TAG" "/mnt/$file" 32000
+          sudo bash disk/make-disk.sh "$IMAGE:$TAG" "/mnt/$file" 28000
           sudo xz -T0 -3 "/mnt/$file"
           ls -lh "/mnt/$file.xz"
           for t in "${tags[@]}"; do
-            sudo podman artifact add "$IMAGE:$t" "/mnt/$file.xz"
-            sudo podman artifact push "$IMAGE:$t"
+            sudo podman artifact add "$IMAGE-disk:$t" "/mnt/$file.xz"
+            sudo podman artifact push "$IMAGE-disk:$t"
           done
 
-      - name: Prune untagged versions
-        # Each push of :disk leaves the previous one untagged. Images keep
-        # their dated tags, so only old disk images go.
+      - name: Prune old disk images
+        # Each push leaves the previous disk image untagged.
         if: github.event_name != 'pull_request'
         uses: actions/delete-package-versions@v5
         with:
-          package-name: ps5-${{ matrix.name }}
+          package-name: ps5-${{ matrix.name }}-disk
           package-type: container
           delete-only-untagged-versions: "true"
           min-versions-to-keep: 0

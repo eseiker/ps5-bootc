@@ -84,17 +84,15 @@ kernel, and refuses anything built for the stock kernel (an akmods
 ## Download a disk image
 
 Every image build also pushes the USB image for a first install, as an OCI
-artifact next to the container image:
-
-| Variant | Disk image |
-|---|---|
-| bazzite, aurora, ... | `ghcr.io/<owner>/ps5-<variant>:disk` |
-| fedora | `ghcr.io/<owner>/ps5-fedora:<release>-disk`, `:disk` for the newest |
+artifact with the same tags as the container image:
+`ghcr.io/<owner>/ps5-<variant>-disk:latest`, and for fedora
+`ps5-fedora-disk:<release>` (`:latest` is the newest). The image is
+28000 MiB, so it fits a 32 GB stick.
 
 ```sh
-oras pull ghcr.io/eseiker/ps5-bazzite:disk          # or:
-podman artifact pull ghcr.io/eseiker/ps5-bazzite:disk &&
-    podman artifact extract ghcr.io/eseiker/ps5-bazzite:disk .
+oras pull ghcr.io/eseiker/ps5-bazzite-disk:latest          # or:
+podman artifact pull ghcr.io/eseiker/ps5-bazzite-disk:latest &&
+    podman artifact extract ghcr.io/eseiker/ps5-bazzite-disk:latest .
 xz -d ps5-bazzite.img.xz
 ```
 
