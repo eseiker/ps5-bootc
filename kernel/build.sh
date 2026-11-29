@@ -5,11 +5,16 @@
 # The compile step reuses docker/kernel-builder from ps5-linux-image, so
 # its out-of-tree wifi driver and PS5 helpers stay in step with upstream.
 #
+# With OGC_TAG, the PS5 patches are merged into that OGC kernel, the one
+# Bazzite ships (kernel/ogc/merge.sh), and kernel/ogc/ogc.config is added.
+#
 # Usage: kernel/build.sh [workdir]
 # Env:
 #   UPSTREAM_REPO  ps5-linux-image git URL
 #   UPSTREAM_REF   ps5-linux-image branch or tag (default: main)
 #   PATCHES_REF    ps5-linux-patches ref (default: the one UPSTREAM_REF pins)
+#   OGC_TAG        OGC linux tag to build on, for example v7.3.5-ogc3
+#                  (default: none, plain ps5-linux-patches)
 #   STAGING        skip the compile and repack this existing staging dir
 #   KERNEL_IMAGE   output image name (default: localhost/ps5-kernel)
 #   RPM_RELEASE    RPM release, no "-" (default: 0.local)
@@ -56,8 +61,18 @@ if [ -z "${STAGING:-}" ]; then
         echo "applying $(basename "$p")"
         git -C "$W/linux" apply --exclude=Makefile "$p"
     done
+    fragments=("$HERE/bootc.config")
+    if [ -n "${OGC_TAG:-}" ]; then
+        echo "=== merge into $OGC_TAG ==="
+        "$HERE/ogc/merge.sh" "$W/linux" "$OGC_TAG"
+        # uname -r: 7.3.5-ogc3.ps5. One "-" only: the RPMs provide
+        # kernel-uname-r = <uname -r>, and an RPM version takes no more.
+        { cat "$HERE/ogc/ogc.config"
+          echo "CONFIG_LOCALVERSION=\"-${OGC_TAG##*-}.ps5\""; } > "$W/ogc.config"
+        fragments+=("$W/ogc.config")
+    fi
     cp "$W/patches/.config" "$W/linux/.config"
-    (cd "$W/linux" && scripts/kconfig/merge_config.sh -m .config "$HERE/bootc.config")
+    (cd "$W/linux" && scripts/kconfig/merge_config.sh -m .config "${fragments[@]}")
 
     echo "=== compile ==="
     "$PODMAN" build -t localhost/ps5-kernel-builder \
@@ -68,7 +83,9 @@ if [ -z "${STAGING:-}" ]; then
         -v "$W/patches:/ps5-linux-patches" \
         localhost/ps5-kernel-builder
     STAGING="$W/out/staging"
-    "$HERE/check-config.sh" "$STAGING/.config" "$HERE/bootc.config"
+    for f in "${fragments[@]}"; do
+        "$HERE/check-config.sh" "$STAGING/.config" "$f"
+    done
 fi
 
 echo "=== repack $STAGING ==="
@@ -96,6 +113,7 @@ echo "=== image $KERNEL_IMAGE:$KVER ==="
     -t "$KERNEL_IMAGE:$KVER" -t "$KERNEL_IMAGE:latest" \
     --label "org.opencontainers.image.version=$KVER" \
     --label "dev.ps5-bootc.patches-ref=${PATCHES_REF:-unknown}" \
+    ${OGC_TAG:+--label "dev.ps5-bootc.ogc-tag=$OGC_TAG"} \
     ${IMAGE_SOURCE:+--label "org.opencontainers.image.source=$IMAGE_SOURCE"} \
     -f "$HERE/Containerfile" "$W/image"
 echo "$KVER" > "$W/VERSION"
