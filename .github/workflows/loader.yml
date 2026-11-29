@@ -13,7 +13,7 @@ name: loader
 
 on:
   schedule:
-    - cron: "29 4 * * *"
+    - cron: "0 0 * * *"
   push:
     branches: [main]
     paths: [".github/workflows/loader.yml"]
@@ -47,7 +47,7 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       skip: ${{ steps.v.outputs.skip }}
     steps:
@@ -169,7 +169,7 @@ jobs:
   deploy:
     needs: build
     if: needs.build.outputs.skip != 'true' && github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       pages: write
       id-token: write

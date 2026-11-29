@@ -1,14 +1,23 @@
 name: images
 
-# One job per variant. A variant is a name and a bootc base image; the
-# Containerfile is the same for all of them.
+# One job per variant. A variant is a name, a bootc base image and the tag
+# it is pushed as; the Containerfile is the same for all of them.
+#
+# fedora follows Fedora's support policy: one variant for each of the two
+# newest releases Bodhi lists as current, pushed as ps5-fedora:<release>,
+# with :latest on the newer one. When a new release comes out, the oldest
+# one drops out by itself.
+
+# No schedule of its own: kernel runs daily at 0 0 * * * and this runs once
+# after it, whether kernel rebuilt or found nothing new. That run picks up
+# base image updates. A failed kernel run leaves the last kernel image in
+# place, so images still build on that one.
 
 on:
-  schedule:
-    - cron: "41 5 * * *"   # pick up base image updates daily
   workflow_run:
     workflows: [kernel]
     types: [completed]
+    branches: [main]
   push:
     branches: [main]
     paths: ["Containerfile", "build/**", ".github/workflows/images.yml"]
@@ -21,29 +30,56 @@ permissions:
   packages: write
 
 jobs:
+  variants:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-26.04
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        run: |
+          # name, base, tag pushed as; latest: also push :latest
+          variants='[
+            { "name": "bazzite",            "base": "ghcr.io/ublue-os/bazzite:stable",            "tag": "latest" },
+            { "name": "bazzite-gnome",      "base": "ghcr.io/ublue-os/bazzite-gnome:stable",      "tag": "latest" },
+            { "name": "bazzite-deck",       "base": "ghcr.io/ublue-os/bazzite-deck:stable",       "tag": "latest" },
+            { "name": "bazzite-deck-gnome", "base": "ghcr.io/ublue-os/bazzite-deck-gnome:stable", "tag": "latest" },
+            { "name": "aurora",             "base": "ghcr.io/ublue-os/aurora:stable",             "tag": "latest" },
+            { "name": "bluefin",            "base": "ghcr.io/ublue-os/bluefin:stable",            "tag": "latest" },
+            { "name": "bluefin-lts",        "base": "ghcr.io/ublue-os/bluefin:lts",               "tag": "latest" }
+          ]'
+
+          # The two newest current Fedora releases. Bodhi also lists the
+          # previous one for the few weeks it overlaps a new release.
+          if releases="$(curl -fsSL --retry 3 -H 'Accept: application/json' \
+              'https://bodhi.fedoraproject.org/releases/?state=current&rows_per_page=100' |
+              jq -r '.releases[] | select(.id_prefix == "FEDORA" and (.name | test("^F[0-9]+$"))) | .version' |
+              sort -n | tail -n 2)" && [ -n "$releases" ]; then
+            newest="$(echo "$releases" | tail -n 1)"
+            for v in $releases; do
+              base="quay.io/fedora/fedora-bootc:$v"
+              if ! skopeo inspect --raw "docker://$base" >/dev/null; then
+                echo "::warning::$base does not exist yet, skipping"
+                continue
+              fi
+              variants="$(jq -c --arg b "$base" --arg v "$v" --argjson l "$([ "$v" = "$newest" ] && echo true || echo false)" \
+                '. + [{ name: "fedora", base: $b, tag: $v, latest: $l }]' <<<"$variants")"
+            done
+          else
+            echo "::warning::could not read the current Fedora releases from Bodhi; building without fedora"
+          fi
+          echo "matrix=$(jq -c . <<<"$variants")" >> "$GITHUB_OUTPUT"
+          jq -r '.[] | "\(.name):\(.tag)  \(.base)"' <<<"$variants"
+
   image:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
-    runs-on: ubuntu-24.04
+    needs: variants
+    name: ${{ matrix.name }}:${{ matrix.tag }}
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: fedora,             base: "quay.io/fedora/fedora-bootc:44" }
-          - { name: bazzite,            base: "ghcr.io/ublue-os/bazzite:stable" }
-          - { name: bazzite-gnome,      base: "ghcr.io/ublue-os/bazzite-gnome:stable" }
-          - { name: bazzite-deck,       base: "ghcr.io/ublue-os/bazzite-deck:stable" }
-          - { name: bazzite-deck-gnome, base: "ghcr.io/ublue-os/bazzite-deck-gnome:stable" }
-          - { name: aurora,             base: "ghcr.io/ublue-os/aurora:stable" }
-          - { name: bluefin,            base: "ghcr.io/ublue-os/bluefin:stable" }
-          - { name: bluefin-lts,        base: "ghcr.io/ublue-os/bluefin:lts" }
+        include: ${{ fromJSON(needs.variants.outputs.matrix) }}
     steps:
-      - name: Free disk space
-        # ublue base images unpack to 15 GB and more.
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          sudo docker image prune -af >/dev/null
-          df -h /
-
       - uses: actions/checkout@v5
 
       - name: Build
@@ -87,8 +123,15 @@ jobs:
         if: github.event_name != 'pull_request'
         env:
           IMAGE: ${{ steps.build.outputs.image }}
+          TAG: ${{ matrix.tag }}
+          LATEST: ${{ matrix.latest }}
         run: |
-          date_tag="$(date -u +%Y%m%d)"
-          sudo podman tag "$IMAGE:latest" "$IMAGE:$date_tag"
-          sudo podman push "$IMAGE:latest"
-          sudo podman push "$IMAGE:$date_tag"
+          # :<tag> and a dated copy; :latest variants keep plain dates.
+          date="$(date -u +%Y%m%d)"
+          tags=("$TAG")
+          if [ "$TAG" = latest ]; then tags+=("$date"); else tags+=("$TAG-$date"); fi
+          [ "$LATEST" = true ] && tags+=(latest)
+          for t in "${tags[@]}"; do
+            [ "$t" = latest ] || sudo podman tag "$IMAGE:latest" "$IMAGE:$t"
+            sudo podman push "$IMAGE:$t"
+          done

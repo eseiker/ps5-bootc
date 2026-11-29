@@ -5,7 +5,7 @@ name: kernel
 
 on:
   schedule:
-    - cron: "17 3 * * *"
+    - cron: "0 0 * * *"
   push:
     branches: [main]
     paths: ["kernel/**", "stage1/**", "tests/kernel-pin-test.sh", ".github/workflows/kernel.yml"]
@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   kernel:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
 
