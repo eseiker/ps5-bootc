@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds the PS5 kernel and packs it as an OCI image that every variant
-# copies from.
+# Builds the PS5 kernel, packages it as RPMs (kernel-ps5.spec) and puts
+# them in an OCI image that every variant installs from.
 #
 # The compile step reuses docker/kernel-builder from ps5-linux-image, so
 # its out-of-tree wifi driver and PS5 helpers stay in step with upstream.
@@ -11,7 +11,11 @@
 #   UPSTREAM_REF   ps5-linux-image branch or tag (default: main)
 #   PATCHES_REF    ps5-linux-patches ref (default: the one UPSTREAM_REF pins)
 #   STAGING        skip the compile and repack this existing staging dir
+#   ROOTFS_IMAGE   skip compile, repack and stage-1: package the tree of this
+#                  ps5-kernel image from before the RPM layout
 #   KERNEL_IMAGE   output image name (default: localhost/ps5-kernel)
+#   RPM_RELEASE    RPM release, no "-" (default: 0.local)
+#   RPMBUILD_IMAGE image that runs rpmbuild (default: quay.io/fedora/fedora:44)
 #   PODMAN         container engine (default: podman)
 set -euo pipefail
 
@@ -33,7 +37,9 @@ fetch() { # <url> <ref> <dir>
     git -C "$3" -c advice.detachedHead=false checkout -q FETCH_HEAD
 }
 
-if [ -z "${STAGING:-}" ]; then
+if [ -n "${ROOTFS_IMAGE:-}" ]; then
+    : # packaged below
+elif [ -z "${STAGING:-}" ]; then
     echo "=== ps5-linux-image $UPSTREAM_REF ==="
     fetch "$UPSTREAM_REPO" "$UPSTREAM_REF" "$W/ps5-linux-image"
     if [ -z "${PATCHES_REF:-}" ]; then
@@ -69,20 +75,44 @@ if [ -z "${STAGING:-}" ]; then
     "$HERE/check-config.sh" "$STAGING/.config" "$HERE/bootc.config"
 fi
 
-echo "=== repack $STAGING ==="
 rm -rf "$W/rootfs"
-"$HERE/repack.sh" "$STAGING" "$W/rootfs"
+if [ -n "${ROOTFS_IMAGE:-}" ]; then
+    # Images from before the RPM layout hold exactly the tree that repack
+    # and stage-1 write.
+    echo "=== tree of $ROOTFS_IMAGE ==="
+    mkdir -p "$W/rootfs"
+    "$PODMAN" pull -q "$ROOTFS_IMAGE" >/dev/null
+    mnt="$("$PODMAN" image mount "$ROOTFS_IMAGE")"
+    cp -a "$mnt/." "$W/rootfs/"
+    "$PODMAN" image unmount "$ROOTFS_IMAGE" >/dev/null
+    [ -f "$W/rootfs/usr/lib/ps5-boot/stage1.img" ] ||
+        { echo "$ROOTFS_IMAGE is not a loose-tree ps5-kernel image" >&2; exit 1; }
+else
+    echo "=== repack $STAGING ==="
+    "$HERE/repack.sh" "$STAGING" "$W/rootfs"
+
+    echo "=== stage-1 initramfs ==="
+    "$ROOT/stage1/build.sh" "$W/rootfs/usr/lib/ps5-boot/stage1.img"
+fi
 KVER="$(ls "$W/rootfs/usr/lib/modules")"
 
-echo "=== stage-1 initramfs ==="
-"$ROOT/stage1/build.sh" "$W/rootfs/usr/lib/ps5-boot/stage1.img"
+echo "=== rpms ==="
+# rpmbuild from Fedora, whatever the build host is. The packages hold no
+# compiled code, so the container runs natively and rpmbuild --target
+# x86_64 just labels them.
+rm -rf "$W/image"
+mkdir -p "$W/image/rpm"
+"$PODMAN" run --rm \
+    -e RPM_RELEASE="${RPM_RELEASE:-0.local}" \
+    -v "$HERE:/src:ro" -v "$W/rootfs:/rootfs:ro" -v "$W/image/rpm:/out" \
+    "${RPMBUILD_IMAGE:-quay.io/fedora/fedora:44}" \
+    bash -c 'dnf -y -q install rpm-build >/dev/null && bash /src/rpm.sh /rootfs /out'
 
 echo "=== image $KERNEL_IMAGE:$KVER ==="
-# The content is x86_64 whatever the build host is.
 "$PODMAN" build --platform linux/amd64 \
     -t "$KERNEL_IMAGE:$KVER" -t "$KERNEL_IMAGE:latest" \
     --label "org.opencontainers.image.version=$KVER" \
     --label "dev.ps5-bootc.patches-ref=${PATCHES_REF:-unknown}" \
     ${IMAGE_SOURCE:+--label "org.opencontainers.image.source=$IMAGE_SOURCE"} \
-    -f "$HERE/Containerfile" "$W/rootfs"
+    -f "$HERE/Containerfile" "$W/image"
 echo "$KVER" > "$W/VERSION"
