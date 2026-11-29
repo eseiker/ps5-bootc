@@ -35,14 +35,17 @@ under Settings → Manage Sources, or fetch
 `https://eseiker.github.io/ps5-bootc/ps5-linux-loader.elf` and send it
 with socat.
 
-Updates never touch the FAT partition. To boot the rollback deployment
-once, add `ps5boot.entry=2` to `cmdline.txt` from another computer.
-`cmdline.txt` is upstream's line with `root=LABEL=ps5root`. Stage-1 adds
-every other argument in it to those of the deployment, unless the
-deployment already has it, so one-off kernel arguments go at its end, for
-example `... preempt=full systemd.unit=multi-user.target`. Arguments that
-belong to the deployment (`root=`, `ostree=`, `rw`, `init=`, ...) are
-dropped. Arguments meant to stay belong in `build/kargs.toml`, which
+Updates never touch the FAT partition. It is mounted at `/boot/efi`, and
+another computer can edit it too. To boot the rollback deployment once,
+add `ps5boot.entry=2` to `cmdline.txt`. `cmdline.txt` is upstream's line
+with `root=LABEL=ps5root`. Stage-1 finds the root by `ps5boot.root=`
+(default `LABEL=ps5root`) and adds every other argument to those of the
+deployment, unless the deployment already has it, so one-off kernel
+arguments go at its end, for example
+`... preempt=full systemd.unit=multi-user.target`. Arguments that belong
+to the deployment (`root=`, `ostree=`, `rw`, `init=`, ...) are dropped.
+Keep the file: without it the loader falls back to its built-in command
+line, and a warm reboot becomes a firmware reboot. Arguments meant to stay belong in `build/kargs.toml`, which
 updates and rollbacks carry; `cmdline.txt` never changes with them.
 `ps5boot.shell` opens a shell in stage-1 (serial console only: stage-1
 has no USB keyboard driver). See `stage1/init`.
