@@ -51,13 +51,16 @@ ensure_first_user_setup() {
             echo 'wheel:!::' >> /etc/gshadow
         fi
     fi
+    # For the build log: what the choice below is made from.
+    rpm -q gdm gnome-initial-setup sddm plasma-login-manager plasma-setup || true
     if rpm -q gdm gnome-initial-setup >/dev/null 2>&1; then
         echo "first user: GDM runs gnome-initial-setup"
         return
     fi
-    # Bazzite's deck images autologin into Game Mode and remove
+    # Only plasma-setup itself is checked: Fedora 44's KDE replaced SDDM
+    # with Plasma Login Manager. Bazzite's deck images autologin into Game Mode and remove
     # plasma-setup's autologin, so plasma-setup never shows there.
-    if rpm -q sddm plasma-setup >/dev/null 2>&1 &&
+    if rpm -q plasma-setup >/dev/null 2>&1 &&
         systemctl -q is-enabled plasma-setup.service 2>/dev/null &&
         [ ! -e /usr/lib/systemd/system/bazzite-autologin.service ]; then
         echo "first user: plasma-setup"
