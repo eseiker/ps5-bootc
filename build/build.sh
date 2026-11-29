@@ -56,6 +56,8 @@ fi
 # 3. Boot configuration.
 install -D -m 0644 /ctx/kargs.toml /usr/lib/bootc/kargs.d/10-ps5.toml
 install -D -m 0644 /ctx/boot-efi.mount /usr/lib/systemd/system/boot-efi.mount
+install -D -m 0644 /ctx/bluetooth/70-ps5-bluetooth.rules \
+    /usr/lib/udev/rules.d/70-ps5-bluetooth.rules
 mkdir -p /usr/lib/systemd/system/local-fs.target.wants
 ln -sf ../boot-efi.mount /usr/lib/systemd/system/local-fs.target.wants/boot-efi.mount
 # Warm reboot: a firmware reboot leaves a PS5 at "no signal", so every

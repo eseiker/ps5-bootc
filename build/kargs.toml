@@ -14,5 +14,10 @@ kargs = [
     # Not from upstream cmdline.txt. Bluetooth pairing needs it, and
     # Bazzite's first-boot hardware setup would otherwise add it and reboot.
     "bluetooth.disable_ertm=1",
+    # Not from upstream either: the kernel config turns btusb autosuspend
+    # on, and the patches turn it off for the IW620 only. A suspended
+    # MediaTek chip can take the Salina xHCI down with it. The udev rules
+    # in build/bluetooth cover the same chips.
+    "btusb.enable_autosuspend=0",
 ]
 match-architectures = ["x86_64"]
