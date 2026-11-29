@@ -65,8 +65,10 @@ ensure_first_user_setup() {
     fi
     # initial-setup shows its GUI (in a Weston kiosk) only when
     # /etc/systemd/system/default.target links to graphical.target, so
-    # set that link where graphical.target is already the default.
-    if [ "$(systemctl get-default)" = graphical.target ]; then
+    # set that link on images with a display manager. Fedora's systemd
+    # makes graphical.target the default even without one (fedora-base).
+    if [ "$(systemctl get-default)" = graphical.target ] &&
+        [ -e /etc/systemd/system/display-manager.service ]; then
         echo "first user: Anaconda initial-setup, GUI first"
         dnf -y install initial-setup-gui-wayland-generic
         systemctl set-default graphical.target
