@@ -6,6 +6,9 @@ name: loader
 #
 #   https://<owner>.github.io/<repo>/payloads.json
 #
+# The source of the loader and of the SDK it links, and the GPL-3.0
+# license text, are published next to the ELF.
+#
 # Upstream releases lag far behind main, so this saves building it by
 # hand. Runs daily and only deploys when the loader commit or the SDK
 # version changed. Pages keeps only the newest build; older ones stay in
@@ -113,11 +116,20 @@ jobs:
           cp loader/bin/ps5-linux-loader.elf "site/$versioned"
           cp loader/bin/ps5-linux-loader.elf site/ps5-linux-loader.elf
           sum="$(sha256sum site/ps5-linux-loader.elf | cut -d' ' -f1)"
-          (cd site && sha256sum *.elf > SHA256SUMS)
+
+          # GPL-3.0 corresponding source, next to the binary: the loader at
+          # this commit and the SDK it was linked with, plus the license.
+          git -C loader archive --format=tar.gz --prefix="ps5-linux-loader-$VERSION/" \
+            -o "$PWD/site/ps5-linux-loader_$VERSION-source.tar.gz" HEAD
+          git clone -q --depth 1 --branch "$SDK" "https://github.com/$SDK_REPO" "$RUNNER_TEMP/sdk-src"
+          git -C "$RUNNER_TEMP/sdk-src" archive --format=tar.gz --prefix="ps5-payload-sdk-$SDK/" \
+            -o "$PWD/site/ps5-payload-sdk_$SDK-source.tar.gz" HEAD
+          cp loader/LICENSE site/LICENSE
+          (cd site && sha256sum *.elf *.tar.gz > SHA256SUMS)
           cat site/SHA256SUMS
 
-          # Reuse the loader icon of itsPLK/ps5-payloads-mirror; the catalog
-          # works without it.
+          # Loader icon (the ps5-linux logo), as itsPLK/ps5-payloads-mirror
+          # serves it; the catalog works without it.
           icon="$(curl -fsSL "$MIRROR/payloads_v2.json" |
             jq -r '.payloads[] | select(.name == "ps5-linux-loader") | .icon_key' || true)"
           if [ -n "$icon" ] && curl -fsSL "$MIRROR/icons.json" |
@@ -151,7 +163,10 @@ jobs:
           } + (if $icons != "" then {icons_url: $icons} else {} end)' > site/payloads.json
           jq -n --arg c "$SHA" --arg v "$VERSION" --arg s "$SDK" \
                 --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-                '{loader_commit: $c, version: $v, sdk: $s, run: $run}' > site/build-info.json
+                --arg src "ps5-linux-loader_$VERSION-source.tar.gz" \
+                --arg sdksrc "ps5-payload-sdk_$SDK-source.tar.gz" \
+                '{loader_commit: $c, version: $v, sdk: $s, run: $run,
+                  source: $src, sdk_source: $sdksrc, license: "GPL-3.0"}' > site/build-info.json
           cat site/payloads.json
 
       - uses: actions/upload-artifact@v4

@@ -66,8 +66,10 @@ lists; this kernel has one module set, so one package provides all names.
 
 %package -n ps5-platform
 Summary:        PS5 platform pin, helpers and stage-1 boot image
-# The ps5-linux-image helpers carry no license statement.
-License:        GPL-2.0-only AND LicenseRef-Not-Stated
+# The ps5-linux-image helpers carry no license statement. Stage-1 holds
+# our init (Apache-2.0), Alpine's busybox and kexec-tools (GPL-2.0-only),
+# musl (MIT) and the compression libraries kexec links against.
+License:        GPL-2.0-only AND MIT AND Apache-2.0 AND LicenseRef-Not-Stated
 AutoReqProv:    no
 Requires:       kernel-ps5 = %{version}-%{release}
 # Every other kernel. A plain "Conflicts: kernel-core" would also match

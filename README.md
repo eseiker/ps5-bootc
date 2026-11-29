@@ -110,3 +110,68 @@ disks in CI (`disk` workflow) or on x86_64.
   `/boot/efi/initrd.img`, which is the stage-1 here, so `kernel/repack.sh`
   leaves it out.
 - Image signing.
+
+## Credits
+
+ps5-bootc only packages other people's work for bootc. Linux on the PS5
+is theirs:
+
+- [ps5-linux](https://github.com/ps5-linux): the kernel patches
+  ([ps5-linux-patches](https://github.com/ps5-linux/ps5-linux-patches)),
+  the image builder and PS5 helpers
+  ([ps5-linux-image](https://github.com/ps5-linux/ps5-linux-image)), the
+  IW620 wifi patches
+  ([ps5-linux-mwifiex](https://github.com/ps5-linux/ps5-linux-mwifiex)),
+  the loader
+  ([ps5-linux-loader](https://github.com/ps5-linux/ps5-linux-loader)) and
+  the logo used as the loader icon. By theflow, c0w, resulknad and the
+  contributors listed in the
+  [loader credits](https://github.com/ps5-linux/ps5-linux-loader#credits).
+- [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) by
+  john-tornblom, which the loader is built with.
+- [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager) and
+  [ps5-payloads-mirror](https://github.com/itsPLK/ps5-payloads-mirror) by
+  itsPLK: the custom repository format, and the mirror the loader icon is
+  fetched from.
+- [Universal Blue](https://universal-blue.org/) (Bazzite, Aurora, Bluefin)
+  and [Fedora](https://fedoraproject.org/) / CentOS bootc for the base
+  images, and [bootc](https://github.com/bootc-dev/bootc).
+- [Alpine Linux](https://alpinelinux.org/): busybox and kexec-tools for
+  stage-1.
+
+## License
+
+The code in this repository (scripts, Containerfiles, the RPM spec and the
+stage-1 init) is under the [Apache License 2.0](LICENSE).
+
+What it builds is not. Each artifact carries the licenses of what is in it:
+
+| Artifact | Contains | Licenses |
+|---|---|---|
+| `ps5-kernel` image, `kernel-ps5*` RPMs | Linux with ps5-linux-patches, NXP mwifiex | GPL-2.0-only |
+| `ps5-platform` RPM | PS5 helpers from ps5-linux-image; stage-1 with busybox, kexec-tools, musl | helpers: no license stated upstream; GPL-2.0-only, MIT and others |
+| `ps5-*` bootc images | The base image plus the above | Those of the base image and its packages |
+| `ps5-linux-loader.elf` on Pages | ps5-linux-loader built with ps5-payload-sdk | GPL-3.0 |
+
+Sources: the loader and the SDK it links are published as tarballs next
+to the ELF on Pages, with the license text (see `build-info.json`). The
+kernel is built from this repository and the upstream commit in the image
+label `dev.ps5-bootc.patches-ref`. busybox and kexec-tools are Alpine
+packages; their source is in Alpine's aports.
+
+## Disclaimer
+
+This is an unofficial hobby project. It is not affiliated with, endorsed
+by or sponsored by Sony Interactive Entertainment. PlayStation and PS5 are
+trademarks of Sony Interactive Entertainment Inc.
+
+ps5-bootc does not endorse or encourage jailbreaking or circumventing the
+protections of any device. This repository has no exploit code of its
+own. The loader on Pages is upstream ps5-linux-loader, built unchanged so
+that users of these images do not have to build it. Whether you may run
+any of this on your console depends on where you live and on the
+agreements you accepted. That is your responsibility.
+
+Running it can void your warranty, get your console or account banned,
+lose data, or damage hardware. The software is provided "as is", without
+warranty of any kind (see sections 7 and 8 of the [license](LICENSE)).
