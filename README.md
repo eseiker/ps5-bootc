@@ -153,6 +153,25 @@ What it builds is not. Each artifact carries the licenses of what is in it:
 | `ps5-*` bootc images | The base image plus the above | Those of the base image and its packages |
 | `ps5-linux-loader.elf` on Pages | ps5-linux-loader built with ps5-payload-sdk | GPL-3.0 |
 
-Sources: the kernel and loader are built from the upstream commits named
-in each image label (`dev.ps5-bootc.patches-ref`) and in
-`build-info.json` on Pages; busybox and kexec-tools are Alpine packages.
+Sources: the loader and the SDK it links are published as tarballs next
+to the ELF on Pages, with the license text (see `build-info.json`). The
+kernel is built from this repository and the upstream commit in the image
+label `dev.ps5-bootc.patches-ref`. busybox and kexec-tools are Alpine
+packages; their source is in Alpine's aports.
+
+## Disclaimer
+
+This is an unofficial hobby project. It is not affiliated with, endorsed
+by or sponsored by Sony Interactive Entertainment. PlayStation and PS5 are
+trademarks of Sony Interactive Entertainment Inc.
+
+ps5-bootc does not endorse or encourage jailbreaking or circumventing the
+protections of any device. This repository has no exploit code of its
+own. The loader on Pages is upstream ps5-linux-loader, built unchanged so
+that users of these images do not have to build it. Whether you may run
+any of this on your console depends on where you live and on the
+agreements you accepted. That is your responsibility.
+
+Running it can void your warranty, get your console or account banned,
+lose data, or damage hardware. The software is provided "as is", without
+warranty of any kind (see sections 7 and 8 of the [license](LICENSE)).
