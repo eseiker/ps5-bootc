@@ -83,8 +83,8 @@ jobs:
           sudo podman run --rm "$IMAGE:latest" rpm -q kernel-ps5 kernel-ps5-core kernel-ps5-modules ps5-platform
           # The stock kernel must be refused, not installed next to ours.
           # Ask for it by NEVRA: the bare name "kernel-core" is already met
-          # by kernel-ps5-core. Some bases (Bazzite) exclude the stock kernel
-          # from their repos; then there is nothing to pull in.
+          # by kernel-ps5-core. If the enabled repos offer no stock kernel,
+          # there is nothing to pull in.
           # --assumeno exits non-zero either way, so read the reason.
           out="$(sudo podman run --rm "$IMAGE:latest" bash -c '
             # dnf4 ends each --qf line with a newline, dnf5 does not.
