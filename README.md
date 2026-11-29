@@ -75,6 +75,9 @@ What the PS5 layer changes on top of the base image:
    decompressed from `.xz` is read-only.
 3. Adds kernel arguments (`build/kargs.toml`), a mount for the FAT
    partition at `/boot/efi`, and the PS5 wifi and Bluetooth helpers.
+   The Bluetooth chips stay out of USB autosuspend
+   (`btusb.enable_autosuspend=0` and `build/bluetooth`): a suspended chip
+   can take the Salina xHCI down with it.
    Reboots go through kexec into stage-1 (`build/warm-reboot`, after
    ps5-linux-tools' `ps5-linux-warm-reboot.sh`): a firmware reboot from
    Linux leaves a PS5 at "no signal". So `bootc upgrade` and a reboot,
