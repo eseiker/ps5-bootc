@@ -1,0 +1,17 @@
+# Grows the root to the whole USB stick on first boot. See ps5-grow-root.
+[Unit]
+Description=Grow the PS5 root partition to fill the disk
+ConditionPathExists=!/var/lib/ps5-bootc/root-grown
+RequiresMountsFor=/sysroot /var
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# ps5-grow-root remounts /sysroot read-write for resize2fs; keep that
+# inside this unit.
+PrivateMounts=yes
+ExecStart=/usr/libexec/ps5/ps5-grow-root
+
+[Install]
+WantedBy=multi-user.target

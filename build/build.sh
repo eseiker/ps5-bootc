@@ -69,6 +69,18 @@ mkdir -p /usr/lib/systemd/system/multi-user.target.wants
 ln -sf ../ps5-warm-reboot.service \
     /usr/lib/systemd/system/multi-user.target.wants/ps5-warm-reboot.service
 
+# Disk images are only as big as their content; grow the root to the
+# whole USB stick on first boot. It needs util-linux and e2fsprogs, which
+# every bootc base has.
+for c in findmnt lsblk blkid sfdisk partx resize2fs; do
+    command -v "$c" >/dev/null || { echo "ps5-grow-root needs $c" >&2; exit 1; }
+done
+install -D -m 0755 /ctx/grow-root/ps5-grow-root /usr/libexec/ps5/ps5-grow-root
+install -D -m 0644 /ctx/grow-root/ps5-grow-root.service \
+    /usr/lib/systemd/system/ps5-grow-root.service
+ln -sf ../ps5-grow-root.service \
+    /usr/lib/systemd/system/multi-user.target.wants/ps5-grow-root.service
+
 # 4. Module index and initramfs for the new kernel.
 #    /root links to /var/roothome, which only exists on a booted system.
 #    dracut fails to copy the dangling link but still exits 0, so create

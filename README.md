@@ -104,8 +104,12 @@ kernel, and refuses anything built for the stock kernel (an akmods
 Every image build also pushes the USB image for a first install, as an OCI
 artifact with the same tags as the container image:
 `ghcr.io/<owner>/ps5-<variant>-disk:latest`, and `:<release>` for the
-BlueBuild-based variants. The image is 28000 MiB, so it fits a 32 GB
-stick, and is compressed with zstd.
+BlueBuild-based variants. Images are compressed with zstd.
+
+An image is only as big as its content, with 2 GiB to spare, so write it
+to any stick it fits on. On first boot, `ps5-grow-root.service` grows the
+root partition and its filesystem to the end of the stick, the way
+ps5-linux-image's `grow-rootfs` does; it leaves M.2 drives alone.
 
 ```sh
 oras pull ghcr.io/eseiker/ps5-bazzite-disk:latest          # or:
@@ -124,9 +128,10 @@ On an x86_64 Linux host with root podman:
 sudo bash kernel/build.sh                 # or STAGING=<kernel-builder staging dir>
 sudo podman build --build-arg BASE_IMAGE=ghcr.io/ublue-os/bazzite:stable \
     --build-arg KERNEL_IMAGE=localhost/ps5-kernel:latest -t ps5-bazzite .
-sudo bash disk/make-disk.sh localhost/ps5-bazzite ps5-bazzite.img 28000
+sudo bash disk/make-disk.sh localhost/ps5-bazzite ps5-bazzite.img   # [size-MB]
 sudo bash tests/stage1-test.sh
 sudo bash tests/kernel-pin-test.sh
+sudo bash tests/disk-test.sh
 ```
 
 On an arm64 host with rosetta (for example OrbStack), image builds work

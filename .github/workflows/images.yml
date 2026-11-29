@@ -157,7 +157,8 @@ jobs:
         # The USB image for a first install, pushed as an OCI artifact to
         # ps5-<variant>-disk with the same tags as the container image.
         # Afterwards the PS5 updates itself with `bootc upgrade`.
-        # 28000 MiB fits a 32 GB stick, which holds about 29500 MiB.
+        # The image is only as big as its content; on first boot the PS5
+        # grows the root to the whole stick (build/grow-root/ps5-grow-root).
         if: github.event_name != 'pull_request'
         env:
           IMAGE: ${{ steps.build.outputs.image }}
@@ -169,7 +170,7 @@ jobs:
           tags=("$TAG")
           [ "$LATEST" = true ] && tags+=(latest)
           # bootc upgrade on the PS5 follows the tag the disk was made from.
-          sudo bash disk/make-disk.sh "$IMAGE:$TAG" "/mnt/$file" 28000
+          sudo bash disk/make-disk.sh "$IMAGE:$TAG" "/mnt/$file"
           sudo zstd -T0 -10 --rm -q "/mnt/$file"
           ls -lh "/mnt/$file.zst"
           for t in "${tags[@]}"; do
