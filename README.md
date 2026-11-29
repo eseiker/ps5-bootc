@@ -32,9 +32,13 @@ with socat.
 
 Updates never touch the FAT partition. To boot the rollback deployment
 once, add `ps5boot.entry=2` to `cmdline.txt` from another computer.
-Kernel arguments after ` -- ` in `cmdline.txt` are added to those of the
-deployment for that boot, for example
-`... ps5boot.root=LABEL=ps5root -- systemd.unit=multi-user.target`.
+`cmdline.txt` is upstream's line with `root=LABEL=ps5root`. Stage-1 adds
+every other argument in it to those of the deployment, unless the
+deployment already has it, so one-off kernel arguments go at its end, for
+example `... preempt=full systemd.unit=multi-user.target`. Arguments that
+belong to the deployment (`root=`, `ostree=`, `rw`, `init=`, ...) are
+dropped. Arguments meant to stay belong in `build/kargs.toml`, which
+updates and rollbacks carry; `cmdline.txt` never changes with them.
 `ps5boot.shell` opens a shell in stage-1 (serial console only: stage-1
 has no USB keyboard driver). See `stage1/init`.
 

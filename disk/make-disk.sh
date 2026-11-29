@@ -94,9 +94,12 @@ mount "${LOOP}p2" "$MNT/boot-fat"
 cp "$IMG_MNT"/usr/lib/modules/*/vmlinuz "$MNT/boot-fat/bzImage"
 cp "$IMG_MNT/usr/lib/ps5-boot/stage1.img" "$MNT/boot-fat/initrd.img"
 cp "$HERE/vram.txt" "$MNT/boot-fat/vram.txt"
-# Stage-1 only needs a console and the root. The deployment's own
-# kernel arguments come from its BLS entry.
-echo "console=ttyTitania0 console=tty0 ps5boot.root=LABEL=ps5root" > "$MNT/boot-fat/cmdline.txt"
+# ps5-linux-image's boot/cmdline.txt with our root label. Stage-1 takes
+# the root from it and adds the rest to the BLS entry's options where the
+# entry lacks them; the deployment's own kernel arguments stay in its BLS
+# entry (build/kargs.toml).
+echo "root=LABEL=ps5root rw rootwait console=ttyTitania0 console=tty0 video=DP-1:1920x1080@60 mitigations=off idle=halt preempt=full" \
+    > "$MNT/boot-fat/cmdline.txt"
 ls -la "$MNT/boot-fat"
 umount "$MNT/boot-fat"
 
