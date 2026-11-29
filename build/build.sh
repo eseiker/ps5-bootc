@@ -84,6 +84,12 @@ install -D -m 0644 /ctx/grow-root/ps5-grow-root.service \
 ln -sf ../ps5-grow-root.service \
     /usr/lib/systemd/system/multi-user.target.wants/ps5-grow-root.service
 
+# Installer for the M.2 SSD, run by hand on a PS5 (build/m2).
+for c in curl zstd gzip sha256sum e2fsck tune2fs resize2fs blockdev lsblk findmnt; do
+    command -v "$c" >/dev/null || { echo "ps5-m2-install needs $c" >&2; exit 1; }
+done
+install -D -m 0755 /ctx/m2/ps5-m2-install /usr/bin/ps5-m2-install
+
 # 4. Module index and initramfs for the new kernel.
 #    /root links to /var/roothome, which only exists on a booted system.
 #    dracut fails to copy the dangling link but still exits 0, so create

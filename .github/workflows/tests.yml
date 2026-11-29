@@ -5,9 +5,9 @@ name: tests
 on:
   push:
     branches: [main]
-    paths: ["kernel/**", "stage1/**", "disk/**", "build/grow-root/**", "payload/**", "tests/**", ".github/workflows/tests.yml"]
+    paths: ["kernel/**", "stage1/**", "disk/**", "build/grow-root/**", "build/m2/**", "payload/**", "tests/**", ".github/workflows/tests.yml"]
   pull_request:
-    paths: ["kernel/**", "stage1/**", "disk/**", "build/grow-root/**", "payload/**", "tests/**", ".github/workflows/tests.yml"]
+    paths: ["kernel/**", "stage1/**", "disk/**", "build/grow-root/**", "build/m2/**", "payload/**", "tests/**", ".github/workflows/tests.yml"]
   workflow_dispatch:
 
 permissions:
@@ -55,3 +55,12 @@ jobs:
           bash tests/reinstall-test.sh
       - name: Reinstall payload's HTTPS client against ghcr.io
         run: bash tests/reinstall-net-test.sh
+
+  m2:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: M.2 installer on files
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs fdisk zstd >/dev/null
+          sudo bash tests/m2-test.sh
