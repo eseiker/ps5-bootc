@@ -24,6 +24,7 @@ esac
 #    as packages, so the package database knows it and layering a package
 #    later does not pull the stock kernel back in.
 install_ps5_kernel
+install_kexec_tools
 KVER="$(ps5_kver)"
 [ -n "$KVER" ] && [ -f "/usr/lib/modules/$KVER/vmlinuz" ]
 # Leftovers of the stock kernel that no package owned, such as its
@@ -56,6 +57,17 @@ install -D -m 0644 /ctx/kargs.toml /usr/lib/bootc/kargs.d/10-ps5.toml
 install -D -m 0644 /ctx/boot-efi.mount /usr/lib/systemd/system/boot-efi.mount
 mkdir -p /usr/lib/systemd/system/local-fs.target.wants
 ln -sf ../boot-efi.mount /usr/lib/systemd/system/local-fs.target.wants/boot-efi.mount
+# Warm reboot: a firmware reboot leaves a PS5 at "no signal", so every
+# reboot kexecs into stage-1 instead. Bazzite's first-boot hardware setup
+# and `bootc upgrade` both end in a reboot.
+install -D -m 0755 /ctx/warm-reboot/ps5-warm-reboot-load /usr/libexec/ps5/ps5-warm-reboot-load
+install -D -m 0644 /ctx/warm-reboot/ps5-warm-reboot.service \
+    /usr/lib/systemd/system/ps5-warm-reboot.service
+install -D -m 0644 /ctx/warm-reboot/10-ps5-kexec.conf \
+    /usr/lib/systemd/system/systemd-reboot.service.d/10-ps5-kexec.conf
+mkdir -p /usr/lib/systemd/system/multi-user.target.wants
+ln -sf ../ps5-warm-reboot.service \
+    /usr/lib/systemd/system/multi-user.target.wants/ps5-warm-reboot.service
 
 # 4. Module index and initramfs for the new kernel.
 #    /root links to /var/roothome, which only exists on a booted system.

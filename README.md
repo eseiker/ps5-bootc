@@ -32,7 +32,11 @@ with socat.
 
 Updates never touch the FAT partition. To boot the rollback deployment
 once, add `ps5boot.entry=2` to `cmdline.txt` from another computer.
-`ps5boot.shell` opens a shell in stage-1. See `stage1/init`.
+Kernel arguments after ` -- ` in `cmdline.txt` are added to those of the
+deployment for that boot, for example
+`... ps5boot.root=LABEL=ps5root -- systemd.unit=multi-user.target`.
+`ps5boot.shell` opens a shell in stage-1 (serial console only: stage-1
+has no USB keyboard driver). See `stage1/init`.
 
 ## Layout
 
@@ -71,6 +75,11 @@ What the PS5 layer changes on top of the base image:
    decompressed from `.xz` is read-only.
 3. Adds kernel arguments (`build/kargs.toml`), a mount for the FAT
    partition at `/boot/efi`, and the PS5 wifi and Bluetooth helpers.
+   Reboots go through kexec into stage-1 (`build/warm-reboot`, after
+   ps5-linux-tools' `ps5-linux-warm-reboot.sh`): a firmware reboot from
+   Linux leaves a PS5 at "no signal". So `bootc upgrade` and a reboot,
+   or Bazzite's first-boot hardware setup, work as on a PC. Installs
+   `kexec-tools` if the base image lacks it.
 4. Rebuilds the initramfs.
 
 ### Kernel packages
