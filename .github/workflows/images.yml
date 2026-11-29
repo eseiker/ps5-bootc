@@ -54,9 +54,23 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/$owner/ps5-${{ matrix.name }}"
           echo "image=$image" >> "$GITHUB_OUTPUT"
+          kernel="ghcr.io/$owner/ps5-kernel:latest"
+          # Transition: a kernel image from before the RPM layout has no
+          # /rpm. Package its tree here rather than wait for a kernel build.
+          # Remove once the published kernel image has /rpm.
+          sudo podman pull -q "$kernel" >/dev/null
+          mnt="$(sudo podman image mount "$kernel")"
+          has_rpm=false
+          [ -d "$mnt/rpm" ] && has_rpm=true
+          sudo podman image unmount "$kernel" >/dev/null
+          if [ "$has_rpm" = false ]; then
+            sudo env ROOTFS_IMAGE="$kernel" KERNEL_IMAGE=localhost/ps5-kernel \
+              RPM_RELEASE="0.ci${{ github.run_number }}" bash kernel/build.sh work/kernel
+            kernel=localhost/ps5-kernel:latest
+          fi
           sudo podman build \
             --build-arg BASE_IMAGE="${{ matrix.base }}" \
-            --build-arg KERNEL_IMAGE="ghcr.io/$owner/ps5-kernel:latest" \
+            --build-arg KERNEL_IMAGE="$kernel" \
             --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
             --label "org.opencontainers.image.title=ps5-${{ matrix.name }}" \
             --label "dev.ps5-bootc.base=${{ matrix.base }}" \
