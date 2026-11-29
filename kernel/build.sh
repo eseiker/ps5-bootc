@@ -15,7 +15,7 @@
 #                  ps5-kernel image from before the RPM layout
 #   KERNEL_IMAGE   output image name (default: localhost/ps5-kernel)
 #   RPM_RELEASE    RPM release, no "-" (default: 0.local)
-#   RPMBUILD_IMAGE image that runs rpmbuild (default: quay.io/fedora/fedora:44)
+#   RPMBUILD_IMAGE image that runs rpmbuild (default: quay.io/fedora/fedora:45)
 #   PODMAN         container engine (default: podman)
 set -euo pipefail
 
@@ -105,7 +105,7 @@ mkdir -p "$W/image/rpm"
 "$PODMAN" run --rm \
     -e RPM_RELEASE="${RPM_RELEASE:-0.local}" \
     -v "$HERE:/src:ro" -v "$W/rootfs:/rootfs:ro" -v "$W/image/rpm:/out" \
-    "${RPMBUILD_IMAGE:-quay.io/fedora/fedora:44}" \
+    "${RPMBUILD_IMAGE:-quay.io/fedora/fedora:45}" \
     bash -c 'dnf -y -q install rpm-build >/dev/null && bash /src/rpm.sh /rootfs /out'
 
 echo "=== image $KERNEL_IMAGE:$KVER ==="

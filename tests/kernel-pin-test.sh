@@ -20,7 +20,7 @@ ROOT="$(dirname "$HERE")"
 if [ "${1:-}" != --inside ]; then
     PODMAN="${PODMAN:-podman}"
     exec "$PODMAN" run --rm -v "$ROOT:/src:ro" \
-        "${TEST_IMAGE:-quay.io/fedora/fedora:44}" \
+        "${TEST_IMAGE:-quay.io/fedora/fedora:45}" \
         bash -c 'dnf -y -q install rpm-build createrepo_c >/dev/null && bash /src/tests/kernel-pin-test.sh --inside'
 fi
 
@@ -82,7 +82,7 @@ fake needs-kernel 1 1 "Requires: kernel"
 fake needs-kernel-modules 1 1 "Requires: kernel-modules"
 createrepo_c -q "$W/repo"
 
-DNF=(dnf -y -q --releasever 44 --setopt=reposdir=/dev/null --setopt=protect_running_kernel=False
+DNF=(dnf -y -q --releasever 45 --setopt=reposdir=/dev/null --setopt=protect_running_kernel=False
      --repofrompath "fake,file://$W/repo" --nogpgcheck)
 newroot() { # a root holding the given stand-in packages
     local r
