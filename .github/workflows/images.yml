@@ -133,3 +133,38 @@ jobs:
             [ "$t" = latest ] || sudo podman tag "$IMAGE:latest" "$IMAGE:$t"
             sudo podman push "$IMAGE:$t"
           done
+
+      - name: Disk image
+        # The USB image for a first install, pushed next to the container
+        # image as an OCI artifact (:disk, :<release>-disk). Same package,
+        # so it has the same visibility. Afterwards the PS5 updates itself
+        # with `bootc upgrade`.
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+          NAME: ps5-${{ matrix.name }}
+          TAG: ${{ matrix.tag }}
+          LATEST: ${{ matrix.latest }}
+        run: |
+          if [ "$TAG" = latest ]; then file="$NAME.img"; tags=(disk)
+          else file="$NAME-$TAG.img"; tags=("$TAG-disk"); fi
+          [ "$LATEST" = true ] && tags+=(disk)
+          # bootc upgrade on the PS5 follows the tag the disk was made from.
+          sudo bash disk/make-disk.sh "$IMAGE:$TAG" "/mnt/$file" 32000
+          sudo xz -T0 -3 "/mnt/$file"
+          ls -lh "/mnt/$file.xz"
+          for t in "${tags[@]}"; do
+            sudo podman artifact add "$IMAGE:$t" "/mnt/$file.xz"
+            sudo podman artifact push "$IMAGE:$t"
+          done
+
+      - name: Prune untagged versions
+        # Each push of :disk leaves the previous one untagged. Images keep
+        # their dated tags, so only old disk images go.
+        if: github.event_name != 'pull_request'
+        uses: actions/delete-package-versions@v5
+        with:
+          package-name: ps5-${{ matrix.name }}
+          package-type: container
+          delete-only-untagged-versions: "true"
+          min-versions-to-keep: 0
