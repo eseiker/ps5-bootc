@@ -1,0 +1,22 @@
+name: tests
+
+# Quick checks that need no kernel build and no bootc image.
+
+on:
+  push:
+    branches: [main]
+    paths: ["kernel/**", "tests/**", ".github/workflows/tests.yml"]
+  pull_request:
+    paths: ["kernel/**", "tests/**", ".github/workflows/tests.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kernel-pin:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Kernel RPMs and the stock-kernel pin
+        run: sudo bash tests/kernel-pin-test.sh

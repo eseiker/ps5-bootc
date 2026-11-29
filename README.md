@@ -38,26 +38,44 @@ once, add `ps5boot.entry=2` to `cmdline.txt` from another computer.
 
 | Path | What |
 |---|---|
-| `kernel/` | Kernel build: upstream config + `bootc.config`, repacked as `ghcr.io/<owner>/ps5-kernel` |
+| `kernel/` | Kernel build: upstream config + `bootc.config`, packaged as RPMs (`kernel-ps5.spec`) in `ghcr.io/<owner>/ps5-kernel` |
 | `stage1/` | Stage-1 initramfs (busybox + kexec), shipped inside the kernel image |
 | `Containerfile`, `build/` | The PS5 layer, the same for every variant |
 | `disk/` | Writes the USB image |
-| `tests/` | Stage-1 test with a stub kexec |
+| `tests/` | Stage-1 test with a stub kexec; kernel RPM and pin test with dnf |
 
 A variant is one line in `.github/workflows/images.yml`: a name and a base
 image.
 
 What the PS5 layer changes on top of the base image:
 
-1. Replaces the stock kernel with the PS5 kernel. dnf also removes the
-   akmods `kmod-*` packages that depend on the stock kernel; they cannot
-   load into another kernel version anyway.
+1. Replaces the stock kernel with the PS5 kernel packages, in one dnf
+   transaction. dnf also removes the akmods `kmod-*` packages that depend
+   on the stock kernel; they cannot load into another kernel version
+   anyway. Packages that only need some kernel stay.
 2. Stores the Oberon GPU firmware (`cyan_skillfish*`) uncompressed. The
    PS5 amdgpu patches write into the firmware buffer, and firmware
    decompressed from `.xz` is read-only.
 3. Adds kernel arguments (`build/kargs.toml`), a mount for the FAT
    partition at `/boot/efi`, and the PS5 wifi and Bluetooth helpers.
 4. Rebuilds the initramfs.
+
+### Kernel packages
+
+The kernel image holds four RPMs built from `kernel/kernel-ps5.spec`:
+
+| Package | Holds |
+|---|---|
+| `kernel-ps5` | Metapackage for the two below |
+| `kernel-ps5-core` | `vmlinuz`, `config`, `System.map`; provides `kernel`, `kernel-core`, `kernel-uname-r` |
+| `kernel-ps5-modules` | All modules, including the IW620 wifi driver; provides `kernel-modules`, `kernel-modules-core` |
+| `ps5-platform` | PS5 helpers, units, stage-1; conflicts with every other kernel, protected from removal |
+
+The split follows other Fedora custom kernels, and the pin follows Fedora
+Asahi Remix's `asahi-platform-metapackage`. So `rpm-ostree install` or a
+derived Containerfile's `dnf install` works for packages that need a
+kernel, and refuses anything built for the stock kernel (an akmods
+`kmod-*`, `kernel-devel-matched`) instead of adding a second kernel.
 
 ## Build locally
 
@@ -69,6 +87,7 @@ sudo podman build --build-arg BASE_IMAGE=ghcr.io/ublue-os/bazzite:stable \
     --build-arg KERNEL_IMAGE=localhost/ps5-kernel:latest -t ps5-bazzite .
 sudo bash disk/make-disk.sh localhost/ps5-bazzite ps5-bazzite.img 24000
 sudo bash tests/stage1-test.sh
+sudo bash tests/kernel-pin-test.sh
 ```
 
 On an arm64 host with rosetta (for example OrbStack), image builds work
@@ -86,6 +105,4 @@ disks in CI (`disk` workflow) or on x86_64.
 - PS5 Pro GPU firmware. Upstream `ps5-stage-gpu-firmware` rewrites
   `/boot/efi/initrd.img`, which is the stage-1 here, so `kernel/repack.sh`
   leaves it out.
-- The package database does not know the PS5 kernel. Layering a package
-  that requires `kernel` would pull the stock kernel back in.
 - Image signing.

@@ -54,13 +54,47 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/$owner/ps5-${{ matrix.name }}"
           echo "image=$image" >> "$GITHUB_OUTPUT"
+          kernel="ghcr.io/$owner/ps5-kernel:latest"
+          # Transition: a kernel image from before the RPM layout has no
+          # /rpm. Package its tree here rather than wait for a kernel build.
+          # Remove once the published kernel image has /rpm.
+          sudo podman pull -q "$kernel" >/dev/null
+          mnt="$(sudo podman image mount "$kernel")"
+          has_rpm=false
+          [ -d "$mnt/rpm" ] && has_rpm=true
+          sudo podman image unmount "$kernel" >/dev/null
+          if [ "$has_rpm" = false ]; then
+            sudo env ROOTFS_IMAGE="$kernel" KERNEL_IMAGE=localhost/ps5-kernel \
+              RPM_RELEASE="0.ci${{ github.run_number }}" bash kernel/build.sh work/kernel
+            kernel=localhost/ps5-kernel:latest
+          fi
           sudo podman build \
             --build-arg BASE_IMAGE="${{ matrix.base }}" \
-            --build-arg KERNEL_IMAGE="ghcr.io/$owner/ps5-kernel:latest" \
+            --build-arg KERNEL_IMAGE="$kernel" \
             --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
             --label "org.opencontainers.image.title=ps5-${{ matrix.name }}" \
             --label "dev.ps5-bootc.base=${{ matrix.base }}" \
             -t "$image:latest" .
+
+      - name: Check the kernel pin
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: |
+          sudo podman run --rm "$IMAGE:latest" rpm -q kernel-ps5 kernel-ps5-core kernel-ps5-modules ps5-platform
+          # The stock kernel must be refused, not installed next to ours.
+          # Ask for it by NEVRA: the bare name "kernel-core" is already met
+          # by kernel-ps5-core. If the enabled repos offer no stock kernel,
+          # there is nothing to pull in.
+          # --assumeno exits non-zero either way, so read the reason.
+          out="$(sudo podman run --rm "$IMAGE:latest" bash -c '
+            # dnf4 ends each --qf line with a newline, dnf5 does not.
+            nevra="$(dnf -q repoquery --available --latest-limit=1 \
+              --qf "%{name}-%{evr}.%{arch} " kernel-core | tr -s " " "\n" | grep "^kernel-core-" | head -n 1)"
+            if [ -z "$nevra" ]; then echo "no stock kernel-core in the enabled repos"; exit 0; fi
+            echo "stock kernel: $nevra"
+            dnf --assumeno install "$nevra"' 2>&1 || true)"
+          echo "$out"
+          echo "$out" | grep -q -e 'ps5-platform.*conflicts' -e '^no stock kernel-core in the enabled repos$'
 
       - name: Push
         if: github.event_name != 'pull_request'

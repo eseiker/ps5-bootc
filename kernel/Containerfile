@@ -1,4 +1,5 @@
-# Context: the tree that repack.sh writes. Variants copy it with
-#   COPY --from=<this image> / /
+# Context: /rpm/*.rpm from rpm.sh (kernel-ps5, -core, -modules,
+# ps5-platform). Variants mount this image and install the RPMs; see
+# build/family-rpm.sh.
 FROM scratch
 COPY . /
