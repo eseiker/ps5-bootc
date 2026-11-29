@@ -81,6 +81,23 @@ derived Containerfile's `dnf install` works for packages that need a
 kernel, and refuses anything built for the stock kernel (an akmods
 `kmod-*`, `kernel-devel-matched`) instead of adding a second kernel.
 
+## Download a disk image
+
+Every image build also pushes the USB image for a first install, as an OCI
+artifact with the same tags as the container image:
+`ghcr.io/<owner>/ps5-<variant>-disk:latest`, and for fedora
+`ps5-fedora-disk:<release>` (`:latest` is the newest). The image is
+28000 MiB, so it fits a 32 GB stick.
+
+```sh
+oras pull ghcr.io/eseiker/ps5-bazzite-disk:latest          # or:
+podman artifact pull ghcr.io/eseiker/ps5-bazzite-disk:latest &&
+    podman artifact extract ghcr.io/eseiker/ps5-bazzite-disk:latest .
+xz -d ps5-bazzite.img.xz
+```
+
+The `disk` workflow still writes one by hand, as a run artifact.
+
 ## Build locally
 
 On an x86_64 Linux host with root podman:
