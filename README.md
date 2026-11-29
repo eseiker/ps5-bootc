@@ -27,7 +27,8 @@ p1 ext4 "ps5root"  bootc/ostree root, BLS entries in /boot/loader/entries
 ```
 
 The loader itself (`ps5-linux-loader.elf`) is built daily from upstream
-main by the `loader` workflow and served on GitHub Pages as a
+main by the `loader` workflow and served on GitHub Pages, together with
+this repository's reinstall payload, as a
 [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager)
 custom repository. Add `https://eseiker.github.io/ps5-bootc/payloads.json`
 under Settings → Manage Sources, or fetch
@@ -55,6 +56,7 @@ has no USB keyboard driver). See `stage1/init`.
 | `stage1/` | Stage-1 initramfs (busybox + kexec), shipped inside the kernel image |
 | `Containerfile`, `build/` | The PS5 layer, the same for every variant |
 | `disk/` | Writes the USB image |
+| `payload/reinstall/` | PS5 payload that reinstalls a disk image onto the stick from PS5 OS |
 | `tests/` | Stage-1 test with a stub kexec; kernel RPM and pin test with dnf |
 
 A variant is one line in `.github/workflows/images.yml`: a name and a base
@@ -141,6 +143,16 @@ zstd -d ps5-bazzite.img.zst
 
 The `disk` workflow still writes one by hand, as a run artifact.
 
+### Reinstall from the PS5
+
+Once a stick has been flashed, a new disk image can go onto it from PS5
+OS: run `ps5-bootc-reinstall` from ps5-payload-manager (or send
+`ps5-bootc-reinstall.elf` to the ELF loader). It downloads the disk
+image of the image the stick's install follows (or the one named in
+`ps5-reinstall.txt` on the FAT partition) and writes its root partition
+onto the stick's. **This erases the Linux install on the
+stick.** See [payload/reinstall](payload/reinstall/README.md).
+
 ## Build locally
 
 On an x86_64 Linux host with root podman:
@@ -190,7 +202,12 @@ is theirs:
   contributors listed in the
   [loader credits](https://github.com/ps5-linux/ps5-linux-loader#credits).
 - [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) by
-  john-tornblom, which the loader is built with.
+  john-tornblom, which the loader and the reinstall payload are built
+  with. [zstd](https://github.com/facebook/zstd), which the reinstall
+  payload decompresses the disk images with, and
+  [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) and the Mozilla CA list
+  as [certifi](https://github.com/certifi/python-certifi) packages it,
+  which it downloads them with.
 - [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager) and
   [ps5-payloads-mirror](https://github.com/itsPLK/ps5-payloads-mirror) by
   itsPLK: the custom repository format, and the mirror the loader icon is
@@ -216,9 +233,11 @@ What it builds is not. Each artifact carries the licenses of what is in it:
 | `ps5-platform` RPM | PS5 helpers from ps5-linux-image; stage-1 with busybox, kexec-tools, musl | helpers: no license stated upstream; GPL-2.0-only, MIT and others |
 | `ps5-*` bootc images | The base image plus the above | Those of the base image and its packages |
 | `ps5-linux-loader.elf` on Pages | ps5-linux-loader built with ps5-payload-sdk | GPL-3.0 |
+| `ps5-bootc-reinstall.elf` on Pages | `payload/reinstall` built with ps5-payload-sdk, zstd and Mbed TLS, with the Mozilla CA list | GPL-3.0 (SDK), Apache-2.0 (this repository, Mbed TLS), BSD-3-Clause (zstd), MPL-2.0 (CA list) |
 
-Sources: the loader and the SDK it links are published as tarballs next
-to the ELF on Pages, with the license text (see `build-info.json`). The
+Sources: the loader, the reinstall payload, and the SDK, zstd and
+Mbed TLS they link (and the CA list) are published as tarballs next to
+the ELFs on Pages, with the license text (see `build-info.json`). The
 kernel is built from this repository and the upstream commit in the image
 label `dev.ps5-bootc.patches-ref` (and `dev.ps5-bootc.ogc-tag`). busybox and kexec-tools are Alpine
 packages; their source is in Alpine's aports.

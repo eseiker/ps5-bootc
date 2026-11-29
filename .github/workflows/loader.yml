@@ -1,17 +1,19 @@
 name: loader
 
 # Builds ps5-linux-loader.elf from ps5-linux/ps5-linux-loader main with the
-# latest ps5-payload-sdk release, and publishes it on this repository's
-# GitHub Pages as a ps5-payload-manager custom repository:
+# latest ps5-payload-sdk release, and this repository's reinstall payload
+# (payload/reinstall), and publishes both on this repository's GitHub
+# Pages as a ps5-payload-manager custom repository:
 #
 #   https://<owner>.github.io/<repo>/payloads.json
 #
-# The source of the loader and of the SDK it links, and the GPL-3.0
-# license text, are published next to the ELF.
+# The source of the payloads and of the SDK, zstd and Mbed TLS they link
+# (and the CA list the reinstall payload embeds), and the GPL-3.0 license
+# text, are published next to the ELFs.
 #
 # Upstream releases lag far behind main, so this saves building it by
-# hand. Runs daily and only deploys when the loader commit or the SDK
-# version changed. Pages keeps only the newest build; older ones stay in
+# hand. Runs daily and only deploys when the loader commit, the reinstall
+# payload or the SDK version changed. Pages keeps only the newest build; older ones stay in
 # the run artifacts.
 
 on:
@@ -19,9 +21,9 @@ on:
     - cron: "0 0 * * *"
   push:
     branches: [main]
-    paths: [".github/workflows/loader.yml"]
+    paths: [".github/workflows/loader.yml", "payload/reinstall/**"]
   pull_request:
-    paths: [".github/workflows/loader.yml"]
+    paths: [".github/workflows/loader.yml", "payload/reinstall/**"]
   workflow_dispatch:
     inputs:
       loader_ref:
@@ -60,12 +62,19 @@ jobs:
           ref: ${{ inputs.loader_ref || 'main' }}
           path: loader
           fetch-depth: 0   # for git describe
+      - uses: actions/checkout@v5
+        with:
+          path: self
+          fetch-depth: 0   # for the last commit that changed the payload
 
       - name: Resolve versions
         id: v
         run: |
           sha="$(git -C loader rev-parse HEAD)"
           version="$(git -C loader describe --tags --always)"
+          # The reinstall payload: last commit that changed it.
+          rsha="$(git -C self log -1 --format=%H -- payload/reinstall)"
+          rversion="$(git -C self log -1 --format=%cs-g%h -- payload/reinstall)"
           sdk="${{ inputs.sdk_version }}"
           [ -n "$sdk" ] || sdk="$(gh release view -R "$SDK_REPO" --json tagName -q .tagName)"
           [ -n "$sdk" ]
@@ -74,8 +83,11 @@ jobs:
             echo "version=$version"
             echo "sdk=$sdk"
             echo "date=$(git -C loader log -1 --format=%cs)"
+            echo "rsha=$rsha"
+            echo "rversion=$rversion"
+            echo "rdate=$(git -C self log -1 --format=%cs -- payload/reinstall)"
           } >> "$GITHUB_OUTPUT"
-          echo "### ps5-linux-loader $version, SDK $sdk" >> "$GITHUB_STEP_SUMMARY"
+          echo "### ps5-linux-loader $version, ps5-bootc-reinstall $rversion, SDK $sdk" >> "$GITHUB_STEP_SUMMARY"
 
           # Pages already serves this build?
           owner="${GITHUB_REPOSITORY_OWNER,,}"
@@ -83,7 +95,7 @@ jobs:
           echo "site=$site" >> "$GITHUB_OUTPUT"
           deployed="$(curl -fsSL "$site/build-info.json" 2>/dev/null || true)"
           if [ "${{ github.event_name }}" != pull_request ] && [ "${{ inputs.force }}" != true ] &&
-             [ "$(jq -r '.loader_commit + " " + .sdk' <<<"$deployed" 2>/dev/null)" = "$sha $sdk" ]; then
+             [ "$(jq -r '.loader_commit + " " + .reinstall_commit + " " + .sdk' <<<"$deployed" 2>/dev/null)" = "$sha $rsha $sdk" ]; then
             echo "Pages already has this build, nothing to do." >> "$GITHUB_STEP_SUMMARY"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
@@ -98,6 +110,9 @@ jobs:
             -p ps5-payload-sdk.zip -D "$RUNNER_TEMP"
           unzip -q "$RUNNER_TEMP/ps5-payload-sdk.zip" -d "$RUNNER_TEMP"
           echo "PS5_PAYLOAD_SDK=$RUNNER_TEMP/ps5-payload-sdk" >> "$GITHUB_ENV"
+          # zstd, Mbed TLS and the CA list of the reinstall payload, at
+          # the versions pinned there.
+          self/payload/reinstall/deps.sh "$RUNNER_TEMP/deps"
 
       - name: Build
         if: steps.v.outputs.skip != 'true'
@@ -107,8 +122,12 @@ jobs:
           SDK: ${{ steps.v.outputs.sdk }}
           DATE: ${{ steps.v.outputs.date }}
           SITE: ${{ steps.v.outputs.site }}
+          RSHA: ${{ steps.v.outputs.rsha }}
+          RVERSION: ${{ steps.v.outputs.rversion }}
+          RDATE: ${{ steps.v.outputs.rdate }}
         run: |
           make -C loader
+          make -C self/payload/reinstall DEPS="$RUNNER_TEMP/deps"
           mkdir site
           # Versioned file for the catalog (no stale CDN cache), plus a
           # fixed name for socat.
@@ -116,6 +135,10 @@ jobs:
           cp loader/bin/ps5-linux-loader.elf "site/$versioned"
           cp loader/bin/ps5-linux-loader.elf site/ps5-linux-loader.elf
           sum="$(sha256sum site/ps5-linux-loader.elf | cut -d' ' -f1)"
+          rversioned="ps5-bootc-reinstall_$RVERSION.elf"
+          cp self/payload/reinstall/ps5-bootc-reinstall.elf "site/$rversioned"
+          cp self/payload/reinstall/ps5-bootc-reinstall.elf site/ps5-bootc-reinstall.elf
+          rsum="$(sha256sum site/ps5-bootc-reinstall.elf | cut -d' ' -f1)"
 
           # GPL-3.0 corresponding source, next to the binary: the loader at
           # this commit and the SDK it was linked with, plus the license.
@@ -124,8 +147,17 @@ jobs:
           git clone -q --depth 1 --branch "$SDK" "https://github.com/$SDK_REPO" "$RUNNER_TEMP/sdk-src"
           git -C "$RUNNER_TEMP/sdk-src" archive --format=tar.gz --prefix="ps5-payload-sdk-$SDK/" \
             -o "$PWD/site/ps5-payload-sdk_$SDK-source.tar.gz" HEAD
+          git -C self archive --format=tar.gz --prefix="ps5-bootc-reinstall-$RVERSION/" \
+            -o "$PWD/site/ps5-bootc-reinstall_$RVERSION-source.tar.gz" "$RSHA" payload/reinstall LICENSE
+          zstd="$(git -C "$RUNNER_TEMP/deps/zstd" describe --tags --match "v*")"
+          mbedtls="$(git -C "$RUNNER_TEMP/deps/mbedtls" describe --tags --match "v*")"
+          git -C "$RUNNER_TEMP/deps/zstd" archive --format=tar.gz --prefix="zstd-$zstd/" \
+            -o "$PWD/site/zstd_$zstd-source.tar.gz" HEAD
+          git -C "$RUNNER_TEMP/deps/mbedtls" archive --format=tar.gz --prefix="mbedtls-$mbedtls/" \
+            -o "$PWD/site/mbedtls_$mbedtls-source.tar.gz" HEAD
+          cp "$RUNNER_TEMP/deps/cacert.pem" site/cacert.pem
           cp loader/LICENSE site/LICENSE
-          (cd site && sha256sum *.elf *.tar.gz > SHA256SUMS)
+          (cd site && sha256sum *.elf *.tar.gz cacert.pem > SHA256SUMS)
           cat site/SHA256SUMS
 
           # Loader icon (the ps5-linux logo), as itsPLK/ps5-payloads-mirror
@@ -145,6 +177,8 @@ jobs:
           # https://github.com/itsPLK/ps5-payload-manager/blob/main/CUSTOM_REPOSITORIES.md
           jq -n --arg url "$SITE/$versioned" --arg file "$versioned" \
                 --arg version "$VERSION" --arg date "$DATE" --arg sum "$sum" \
+                --arg rurl "$SITE/$rversioned" --arg rfile "$rversioned" \
+                --arg rversion "$RVERSION" --arg rdate "$RDATE" --arg rsum "$rsum" \
                 --arg sdk "$SDK" --arg icons "$icons_url" '{
             name: "ps5-bootc",
             payloads: [{
@@ -159,14 +193,32 @@ jobs:
               category: "Loaders",
               checksum: $sum,
               details_url: "https://raw.githubusercontent.com/\(env.UPSTREAM)/main/README.md"
-            } + (if $icons != "" then {icon_key: "ps5-linux-loader"} else {} end)]
+            } + (if $icons != "" then {icon_key: "ps5-linux-loader"} else {} end), {
+              id: "ps5-bootc-reinstall",
+              name: "ps5-bootc-reinstall",
+              filename: $rfile,
+              url: $rurl,
+              source: "https://github.com/\(env.GITHUB_REPOSITORY)",
+              description: "ERASES the Linux install on the USB stick and installs the newest disk image of the ps5-bootc image it follows (or the one in ps5-reinstall.txt on its FAT partition), straight from ghcr.io.",
+              last_update: $rdate,
+              version: $rversion,
+              category: "Tools",
+              checksum: $rsum,
+              details_url: "https://raw.githubusercontent.com/\(env.GITHUB_REPOSITORY)/main/payload/reinstall/README.md"
+            }]
           } + (if $icons != "" then {icons_url: $icons} else {} end)' > site/payloads.json
           jq -n --arg c "$SHA" --arg v "$VERSION" --arg s "$SDK" \
+                --arg rc "$RSHA" --arg rv "$RVERSION" --arg z "$zstd" --arg m "$mbedtls" \
                 --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
                 --arg src "ps5-linux-loader_$VERSION-source.tar.gz" \
                 --arg sdksrc "ps5-payload-sdk_$SDK-source.tar.gz" \
                 '{loader_commit: $c, version: $v, sdk: $s, run: $run,
-                  source: $src, sdk_source: $sdksrc, license: "GPL-3.0"}' > site/build-info.json
+                  source: $src, sdk_source: $sdksrc, license: "GPL-3.0",
+                  reinstall_commit: $rc, reinstall_version: $rv, zstd: $z, mbedtls: $m,
+                  reinstall_source: ("ps5-bootc-reinstall_" + $rv + "-source.tar.gz"),
+                  zstd_source: ("zstd_" + $z + "-source.tar.gz"),
+                  mbedtls_source: ("mbedtls_" + $m + "-source.tar.gz"),
+                  ca_list: "cacert.pem"}' > site/build-info.json
           cat site/payloads.json
 
       - uses: actions/upload-artifact@v4
