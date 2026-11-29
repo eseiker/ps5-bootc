@@ -59,6 +59,7 @@ has no USB keyboard driver). See `stage1/init`.
 | `stage1/` | Stage-1 initramfs (busybox + kexec), shipped inside the kernel image |
 | `Containerfile`, `build/` | The PS5 layer, the same for every variant |
 | `disk/` | Writes the USB image |
+| `build/m2/` | `ps5-m2-install`: puts the root on the M.2 SSD |
 | `payload/reinstall/` | PS5 payload that reinstalls a disk image onto the stick from PS5 OS |
 | `tests/` | Stage-1 test with a stub kexec; kernel RPM and pin test with dnf |
 
@@ -156,6 +157,40 @@ image of the image the stick's install follows (or the one named in
 onto the stick's. **This erases the Linux install on the
 stick.** See [payload/reinstall](payload/reinstall/README.md).
 
+### Install to the M.2 SSD
+
+The root can live on the PS5's M.2 SSD instead of the stick. The stick
+stays: the PS5 loader only reads the FAT partition of a USB stick, so
+stage-1 keeps starting from there and finds the root on the SSD by
+`ps5boot.root=LABEL=ps5root-m2` in `cmdline.txt`. The stick's own root
+is left as it is, as a fallback: take that argument out of `cmdline.txt`
+(on any computer) and the PS5 boots from the stick again. **This erases
+the SSD, and PS5 OS cannot use it for games any more.**
+
+1. Fit the SSD and format it in PS5 OS (Settings → Storage → M.2 SSD
+   Storage).
+2. Boot Linux from the stick and run `sudo ps5-m2-install init`. It writes
+   the partition table where the PS5 kernel looks for it on an M.2 drive
+   (the layout of ps5-linux-tools' `m2_init`: PS5 OS keeps the first
+   32 MiB and the last 34224 sectors of the drive, which are left alone).
+3. Boot PS5 OS once. It must not ask to format the SSD. If it does, do
+   not format: that would erase the SSD again.
+4. Boot Linux from the stick and run `sudo ps5-m2-install install`. It
+   writes the root partition of the disk image of the image this install
+   follows (or the one named, e.g.
+   `sudo ps5-m2-install install ghcr.io/eseiker/ps5-aurora:latest`) onto
+   the SSD while it downloads, gives it its own UUID and the label
+   `ps5root-m2`, grows it to the whole partition, and points the BLS
+   entries and `cmdline.txt` at it. It also puts the running kernel and
+   stage-1 onto the FAT partition: stage-1 needs a kernel with NVMe built
+   in, and the FAT files never change otherwise.
+5. Reboot. The first boot from the SSD asks for a user, like a freshly
+   flashed stick. `bootc upgrade` and `bootc rollback` work as on the
+   stick.
+
+PS5 OS may ask to format the SSD later, for example after a crash while
+starting a payload. Do not: it erases the Linux install on it.
+
 ## Build locally
 
 On an x86_64 Linux host with root podman:
@@ -169,6 +204,7 @@ sudo bash disk/make-disk.sh localhost/ps5-bazzite ps5-bazzite.img   # [size-MB]
 sudo bash tests/stage1-test.sh
 sudo bash tests/kernel-pin-test.sh
 sudo bash tests/disk-test.sh
+sudo bash tests/m2-test.sh
 ```
 
 On an arm64 host with rosetta (for example OrbStack), image builds work
