@@ -8,6 +8,10 @@ Fedora base images) with the PS5 kernel. Updates and rollback work as on any boo
 The kernel is [ps5-linux-patches](https://github.com/ps5-linux/ps5-linux-patches),
 compiled with the kernel builder of
 [ps5-linux-image](https://github.com/ps5-linux/ps5-linux-image).
+The Bazzite variants get the same patches on the
+[OGC kernel](https://github.com/OpenGamingCollective/linux) that Bazzite
+stable ships (`uname -r` like `7.3.5-ogc3.ps5`); the other variants get
+them on plain Linux.
 
 ## How it boots
 
@@ -43,6 +47,7 @@ has no USB keyboard driver). See `stage1/init`.
 | Path | What |
 |---|---|
 | `kernel/` | Kernel build: upstream config + `bootc.config`, packaged as RPMs (`kernel-ps5.spec`) in `ghcr.io/<owner>/ps5-kernel` |
+| `kernel/ogc/` | The PS5 patches merged into Bazzite's OGC kernel, for `ghcr.io/<owner>/ps5-kernel-ogc` |
 | `stage1/` | Stage-1 initramfs (busybox + kexec), shipped inside the kernel image |
 | `Containerfile`, `build/` | The PS5 layer, the same for every variant |
 | `disk/` | Writes the USB image |
@@ -138,6 +143,7 @@ On an x86_64 Linux host with root podman:
 
 ```sh
 sudo bash kernel/build.sh                 # or STAGING=<kernel-builder staging dir>
+                                          # OGC_TAG=v7.3.5-ogc3 for the Bazzite kernel
 sudo podman build --build-arg BASE_IMAGE=ghcr.io/ublue-os/bazzite:stable \
     --build-arg KERNEL_IMAGE=localhost/ps5-kernel:latest -t ps5-bazzite .
 sudo bash disk/make-disk.sh localhost/ps5-bazzite ps5-bazzite.img   # [size-MB]
@@ -188,6 +194,8 @@ is theirs:
 - [Universal Blue](https://universal-blue.org/) (Bazzite, Aurora, Bluefin)
   and [Fedora](https://fedoraproject.org/) / CentOS bootc for the base
   images, and [bootc](https://github.com/bootc-dev/bootc).
+- [Open Gaming Collective](https://github.com/OpenGamingCollective): the
+  OGC kernel under the Bazzite variants.
 - [Alpine Linux](https://alpinelinux.org/): busybox and kexec-tools for
   stage-1.
 
@@ -200,7 +208,7 @@ What it builds is not. Each artifact carries the licenses of what is in it:
 
 | Artifact | Contains | Licenses |
 |---|---|---|
-| `ps5-kernel` image, `kernel-ps5*` RPMs | Linux with ps5-linux-patches, NXP mwifiex | GPL-2.0-only |
+| `ps5-kernel`, `ps5-kernel-ogc` images, `kernel-ps5*` RPMs | Linux (OGC for `-ogc`) with ps5-linux-patches, NXP mwifiex | GPL-2.0-only |
 | `ps5-platform` RPM | PS5 helpers from ps5-linux-image; stage-1 with busybox, kexec-tools, musl | helpers: no license stated upstream; GPL-2.0-only, MIT and others |
 | `ps5-*` bootc images | The base image plus the above | Those of the base image and its packages |
 | `ps5-linux-loader.elf` on Pages | ps5-linux-loader built with ps5-payload-sdk | GPL-3.0 |
@@ -208,7 +216,7 @@ What it builds is not. Each artifact carries the licenses of what is in it:
 Sources: the loader and the SDK it links are published as tarballs next
 to the ELF on Pages, with the license text (see `build-info.json`). The
 kernel is built from this repository and the upstream commit in the image
-label `dev.ps5-bootc.patches-ref`. busybox and kexec-tools are Alpine
+label `dev.ps5-bootc.patches-ref` (and `dev.ps5-bootc.ogc-tag`). busybox and kexec-tools are Alpine
 packages; their source is in Alpine's aports.
 
 ## Disclaimer

@@ -38,14 +38,16 @@ jobs:
     steps:
       - id: m
         run: |
-          # name, base, tag pushed as; latest: also push :latest
+          # name, base, tag pushed as; latest: also push :latest;
+          # kernel: ogc for ps5-kernel-ogc, the PS5 patches on the OGC
+          # kernel that Bazzite ships
           variants='[
-            { "name": "bazzite",            "base": "ghcr.io/ublue-os/bazzite:stable",            "tag": "latest" },
-            { "name": "bazzite-gnome",      "base": "ghcr.io/ublue-os/bazzite-gnome:stable",      "tag": "latest" },
-            { "name": "bazzite-deck",       "base": "ghcr.io/ublue-os/bazzite-deck:stable",       "tag": "latest" },
-            { "name": "bazzite-deck-gnome", "base": "ghcr.io/ublue-os/bazzite-deck-gnome:stable", "tag": "latest" },
-            { "name": "bazzite-dx",         "base": "ghcr.io/ublue-os/bazzite-dx:stable",         "tag": "latest" },
-            { "name": "bazzite-dx-gnome",   "base": "ghcr.io/ublue-os/bazzite-dx-gnome:stable",   "tag": "latest" },
+            { "name": "bazzite",            "base": "ghcr.io/ublue-os/bazzite:stable",            "tag": "latest", "kernel": "ogc" },
+            { "name": "bazzite-gnome",      "base": "ghcr.io/ublue-os/bazzite-gnome:stable",      "tag": "latest", "kernel": "ogc" },
+            { "name": "bazzite-deck",       "base": "ghcr.io/ublue-os/bazzite-deck:stable",       "tag": "latest", "kernel": "ogc" },
+            { "name": "bazzite-deck-gnome", "base": "ghcr.io/ublue-os/bazzite-deck-gnome:stable", "tag": "latest", "kernel": "ogc" },
+            { "name": "bazzite-dx",         "base": "ghcr.io/ublue-os/bazzite-dx:stable",         "tag": "latest", "kernel": "ogc" },
+            { "name": "bazzite-dx-gnome",   "base": "ghcr.io/ublue-os/bazzite-dx-gnome:stable",   "tag": "latest", "kernel": "ogc" },
             { "name": "aurora",             "base": "ghcr.io/ublue-os/aurora:stable",             "tag": "latest" },
             { "name": "aurora-dx",          "base": "ghcr.io/ublue-os/aurora-dx:stable",          "tag": "latest" },
             { "name": "bluefin",            "base": "ghcr.io/ublue-os/bluefin:stable",            "tag": "latest" },
@@ -101,13 +103,21 @@ jobs:
 
       - name: Build
         id: build
+        env:
+          KERNEL: ${{ matrix.kernel }}
         run: |
           # Log in first: the kernel image may still be a private package.
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/$owner/ps5-${{ matrix.name }}"
           echo "image=$image" >> "$GITHUB_OUTPUT"
-          kernel="ghcr.io/$owner/ps5-kernel:latest"
+          kernel="ghcr.io/$owner/ps5-kernel${KERNEL:+-$KERNEL}:latest"
+          # A new kernel flavor has no image until kernel has run on main.
+          if [ "${{ github.event_name }}" = pull_request ] &&
+             ! sudo skopeo inspect --raw "docker://$kernel" >/dev/null 2>&1; then
+            echo "::warning::$kernel does not exist yet; building on ps5-kernel"
+            kernel="ghcr.io/$owner/ps5-kernel:latest"
+          fi
           sudo podman build \
             --build-arg BASE_IMAGE="${{ matrix.base }}" \
             --build-arg KERNEL_IMAGE="$kernel" \

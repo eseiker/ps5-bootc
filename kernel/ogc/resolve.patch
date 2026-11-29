@@ -1,0 +1,86 @@
+--- a/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_connector.c
++++ b/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_connector.c
+@@ -1150,16 +1150,6 @@
+ 	if (is_hdmi_ep)
+ 		adjust_colour_depth_from_display_info(timing_out, info);
+ 
+-<<<<<<< HEAD
+-	stream->output_color_space = amdgpu_dm_get_output_color_space(timing_out, connector_state,
+-								      stream->signal);
+-	stream->content_type = get_output_content_type(connector_state);
+-
+-	/* DisplayID Type VII pass-through timings. */
+-	if (mode_in->dsc_passthrough_timings_support && info->dp_dsc_bpp_x16 != 0) {
+-		stream->timing.dsc_fixed_bits_per_pixel_x16 = info->dp_dsc_bpp_x16;
+-	}
+-=======
+ #ifdef CONFIG_X86_PS5
+ 	dm_ps5_set_hdr_timing(timing_out, mode_in, connector_state);
+ 	if (dm_ps5_is_hdmi_connector(connector_state->connector) &&
+@@ -1178,15 +1168,14 @@
+ 	}
+ #endif
+ 
+-	stream->output_color_space = amdgpu_dm_get_output_color_space(timing_out, connector_state);
++	stream->output_color_space = amdgpu_dm_get_output_color_space(timing_out, connector_state,
++								      stream->signal);
+ 	stream->content_type = get_output_content_type(connector_state);
+ 
+-#ifdef CONFIG_X86_PS5
+-	/* Hardcode RGB888. */
+-	// timing_out->pixel_encoding = PIXEL_ENCODING_RGB;
+-	// timing_out->display_color_depth = COLOR_DEPTH_888;
+-#endif
+->>>>>>> ps5-linux-patches
++	/* DisplayID Type VII pass-through timings. */
++	if (mode_in->dsc_passthrough_timings_support && info->dp_dsc_bpp_x16 != 0) {
++		stream->timing.dsc_fixed_bits_per_pixel_x16 = info->dp_dsc_bpp_x16;
++	}
+ }
+ EXPORT_IF_KUNIT(fill_stream_properties_from_drm_display_mode);
+ 
+@@ -4296,7 +4285,6 @@
+ }
+ EXPORT_IF_KUNIT(parse_hdmi_amd_vsdb);
+ 
+-<<<<<<< HEAD
+ static void monitor_range_from_hdmi(struct drm_display_info *display,
+ 				    const struct amdgpu_hdmi_vsdb_info *vsdb)
+ {
+@@ -4365,7 +4353,7 @@
+ 
+ 	return false;
+ }
+-=======
++
+ #ifdef CONFIG_X86_PS5
+ /* No DMUB EDID parser on PS5: read the FreeSync range from the AMD VSDB. */
+ static void dm_ps5_parse_vrr_range(const struct edid *edid, unsigned int *amd_min,
+@@ -4398,7 +4386,6 @@
+ 	}
+ }
+ #endif
+->>>>>>> ps5-linux-patches
+ 
+ /**
+  * amdgpu_dm_update_freesync_caps - Update Freesync capabilities
+--- a/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_freesync.c
++++ b/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_freesync.c
+@@ -37,9 +37,7 @@
+ #include "amdgpu_dm_freesync.h"
+ #include "dm_helpers.h"
+ #include "modules/inc/mod_freesync.h"
+-<<<<<<< HEAD
+ #include "modules/inc/mod_info_packet.h"
+-=======
+ #ifdef CONFIG_X86_PS5
+ #include <linux/ps5.h>
+ #include "ps5-hdmi-recovery.h"
+@@ -80,7 +78,6 @@
+ 	p->valid = true;
+ }
+ #endif
+->>>>>>> ps5-linux-patches
+ 
+ bool amdgpu_dm_is_dc_timing_adjust_needed(struct dm_crtc_state *old_state,
+ 					  struct dm_crtc_state *new_state)
