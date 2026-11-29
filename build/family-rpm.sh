@@ -35,6 +35,41 @@ install_kexec_tools() {
     rpm -q kexec-tools >/dev/null || dnf -y install kexec-tools
 }
 
+ensure_first_user_setup() {
+    # Disk images come from `bootc install`, which writes no user; the
+    # base images expect their installer to make one. Where the desktop
+    # has its own first-boot setup that runs when there is no user, leave
+    # it to that. Elsewhere add Anaconda's initial-setup (text mode), which
+    # runs on the console before the display manager and disables itself
+    # when done.
+    #
+    # All of them make the first user an admin with `usermod -G wheel`,
+    # which reads only /etc/group. Fedora Atomic and EL bootc images keep
+    # wheel in /usr/lib/group (nss-altfiles), so copy it over.
+    if ! grep -q '^wheel:' /etc/group && grep -q '^wheel:' /usr/lib/group 2>/dev/null; then
+        grep '^wheel:' /usr/lib/group >> /etc/group
+        if [ -f /etc/gshadow ] && ! grep -q '^wheel:' /etc/gshadow; then
+            echo 'wheel:!::' >> /etc/gshadow
+        fi
+    fi
+    if rpm -q gdm gnome-initial-setup >/dev/null 2>&1; then
+        echo "first user: GDM runs gnome-initial-setup"
+        return
+    fi
+    # Bazzite's deck images autologin into Game Mode and remove
+    # plasma-setup's autologin, so plasma-setup never shows there.
+    if rpm -q sddm plasma-setup >/dev/null 2>&1 &&
+        systemctl -q is-enabled plasma-setup.service 2>/dev/null &&
+        [ ! -e /usr/lib/systemd/system/bazzite-autologin.service ]; then
+        echo "first user: plasma-setup"
+        return
+    fi
+    echo "first user: Anaconda initial-setup"
+    rpm -q initial-setup >/dev/null 2>&1 || dnf -y install initial-setup
+    # Enabled in /etc, so that it can disable itself after the first run.
+    systemctl enable initial-setup.service
+}
+
 ps5_kver() {
     rpm -ql kernel-ps5-core | sed -n 's#^/usr/lib/modules/\([^/]*\)/vmlinuz$#\1#p'
 }

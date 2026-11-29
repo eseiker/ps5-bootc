@@ -111,6 +111,13 @@ to any stick it fits on. On first boot, `ps5-grow-root.service` grows the
 root partition and its filesystem to the end of the stick, the way
 ps5-linux-image's `grow-rootfs` does; it leaves M.2 drives alone.
 
+The image has no user account: the base images expect their installer to
+make one. On first boot the desktop's own setup asks for one where it
+exists and runs when there is no user (GNOME's `gnome-initial-setup`,
+KDE's `plasma-setup`). Every other variant, Bazzite's deck images
+included, gets Anaconda's `initial-setup` in text mode on the console
+before the login screen.
+
 ```sh
 oras pull ghcr.io/eseiker/ps5-bazzite-disk:latest          # or:
 podman artifact pull ghcr.io/eseiker/ps5-bazzite-disk:latest &&
