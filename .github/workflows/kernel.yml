@@ -2,13 +2,26 @@ name: kernel
 
 # Builds ghcr.io/<owner>/ps5-kernel when ps5-linux-image pins a new
 # ps5-linux-patches ref, or when the kernel or stage-1 inputs here change.
+#
+# Every run ends by starting images (see images.yml), so this is the one
+# entry point for both. Pushes to the image inputs come here too: the
+# kernel build is skipped when nothing in it changed, and images then
+# builds on the new kernel, never next to a kernel build in progress.
 
 on:
   schedule:
     - cron: "0 0 * * *"
   push:
     branches: [main]
-    paths: ["kernel/**", "stage1/**", "tests/kernel-pin-test.sh", ".github/workflows/kernel.yml"]
+    paths:
+      - "kernel/**"
+      - "stage1/**"
+      - "tests/kernel-pin-test.sh"
+      - ".github/workflows/kernel.yml"
+      # images inputs: images runs after this workflow
+      - "Containerfile"
+      - "build/**"
+      - ".github/workflows/images.yml"
   workflow_dispatch:
     inputs:
       patches_ref:

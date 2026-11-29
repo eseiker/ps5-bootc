@@ -8,19 +8,17 @@ name: images
 # with :latest on the newer one. When a new release comes out, the oldest
 # one drops out by itself.
 
-# No schedule of its own: kernel runs daily at 0 0 * * * and this runs once
-# after it, whether kernel rebuilt or found nothing new. That run picks up
-# base image updates. A failed kernel run leaves the last kernel image in
-# place, so images still build on that one.
+# On main this only runs after kernel: kernel runs daily at 0 0 * * * and
+# on pushes to the kernel or image inputs, and this runs once after it,
+# whether kernel rebuilt or found nothing new. So images always build on
+# the newest kernel and never race a kernel build. A failed kernel run
+# leaves the last kernel image in place, so images still build on that one.
 
 on:
   workflow_run:
     workflows: [kernel]
     types: [completed]
     branches: [main]
-  push:
-    branches: [main]
-    paths: ["Containerfile", "build/**", ".github/workflows/images.yml"]
   pull_request:
     paths: ["Containerfile", "build/**", ".github/workflows/images.yml"]
   workflow_dispatch:
