@@ -52,7 +52,7 @@ image. Each is pushed as `ghcr.io/<owner>/ps5-<name>`.
 | `bazzite`, `bazzite-gnome`, `bazzite-deck`, `bazzite-deck-gnome`, `bazzite-dx`, `bazzite-dx-gnome` | `ghcr.io/ublue-os/<name>:stable` | `:latest` |
 | `aurora`, `aurora-dx`, `bluefin`, `bluefin-dx` | `ghcr.io/ublue-os/<name>:stable` | `:latest` |
 | `bluefin-lts`, `bluefin-dx-lts` | `ghcr.io/ublue-os/bluefin(-dx):lts` (EL) | `:latest` |
-| `fedora`, `silverblue`, `kinoite`, `cosmic` | [BlueBuild base images](https://github.com/blue-build/base-images) `fedora-base`, `fedora-silverblue`, `fedora-kinoite`, `fedora-cosmic` | `:<release>`, `:latest` |
+| `fedora-base`, `fedora-silverblue`, `fedora-kinoite`, `fedora-cosmic` | The [BlueBuild base images](https://github.com/blue-build/base-images) of the same name | `:<release>`, `:latest` |
 
 The BlueBuild-based variants follow Fedora's support policy: they are
 built from the two newest current releases (Bodhi), as `:<release>`, with

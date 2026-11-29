@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       variant:
-        description: variant name, as in images.yml, with an optional tag (fedora:44)
+        description: variant name, as in images.yml, with an optional tag (fedora-kinoite:44)
         required: true
         default: bazzite
       size_mb:

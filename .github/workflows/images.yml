@@ -56,10 +56,10 @@ jobs:
 
           # name and base without tag; built for each current Fedora release
           per_release='
-            fedora      ghcr.io/blue-build/base-images/fedora-base
-            silverblue  ghcr.io/blue-build/base-images/fedora-silverblue
-            kinoite     ghcr.io/blue-build/base-images/fedora-kinoite
-            cosmic      ghcr.io/blue-build/base-images/fedora-cosmic
+            fedora-base        ghcr.io/blue-build/base-images/fedora-base
+            fedora-silverblue  ghcr.io/blue-build/base-images/fedora-silverblue
+            fedora-kinoite     ghcr.io/blue-build/base-images/fedora-kinoite
+            fedora-cosmic      ghcr.io/blue-build/base-images/fedora-cosmic
           '
 
           # The two newest current Fedora releases. Bodhi also lists the
