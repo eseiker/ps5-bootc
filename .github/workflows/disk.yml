@@ -40,12 +40,12 @@ jobs:
           # /mnt is a scratch disk on some runners and on / otherwise; ubuntu-26.04
           # has over 100 GB free on / either way.
           sudo bash disk/make-disk.sh "$image" "/mnt/$name.img" "${{ inputs.size_mb }}"
-          sudo xz -T0 -3 "/mnt/$name.img"
-          ls -lh /mnt/*.img.xz
+          sudo zstd -T0 -10 --rm -q "/mnt/$name.img"
+          ls -lh /mnt/*.img.zst
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.write.outputs.name }}
-          path: /mnt/${{ steps.write.outputs.name }}.img.xz
+          path: /mnt/${{ steps.write.outputs.name }}.img.zst
           compression-level: 0
           retention-days: 7

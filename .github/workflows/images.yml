@@ -3,10 +3,12 @@ name: images
 # One job per variant. A variant is a name, a bootc base image and the tag
 # it is pushed as; the Containerfile is the same for all of them.
 #
-# fedora follows Fedora's support policy: one variant for each of the two
-# newest releases Bodhi lists as current, pushed as ps5-fedora:<release>,
-# with :latest on the newer one. When a new release comes out, the oldest
-# one drops out by itself.
+# The Fedora-based families without a desktop of their own choosing
+# (BlueBuild's base images) follow Fedora's support policy: one variant for
+# each of the two newest releases Bodhi lists as current, pushed as
+# ps5-<name>:<release>, with :latest on the newer one. When a new release
+# comes out, the oldest one drops out by itself, and the new one starts as
+# soon as the base image has a tag for it.
 
 # On main this only runs after kernel: kernel runs daily at 0 0 * * * and
 # on pushes to the kernel or image inputs, and this runs once after it,
@@ -42,10 +44,23 @@ jobs:
             { "name": "bazzite-gnome",      "base": "ghcr.io/ublue-os/bazzite-gnome:stable",      "tag": "latest" },
             { "name": "bazzite-deck",       "base": "ghcr.io/ublue-os/bazzite-deck:stable",       "tag": "latest" },
             { "name": "bazzite-deck-gnome", "base": "ghcr.io/ublue-os/bazzite-deck-gnome:stable", "tag": "latest" },
+            { "name": "bazzite-dx",         "base": "ghcr.io/ublue-os/bazzite-dx:stable",         "tag": "latest" },
+            { "name": "bazzite-dx-gnome",   "base": "ghcr.io/ublue-os/bazzite-dx-gnome:stable",   "tag": "latest" },
             { "name": "aurora",             "base": "ghcr.io/ublue-os/aurora:stable",             "tag": "latest" },
+            { "name": "aurora-dx",          "base": "ghcr.io/ublue-os/aurora-dx:stable",          "tag": "latest" },
             { "name": "bluefin",            "base": "ghcr.io/ublue-os/bluefin:stable",            "tag": "latest" },
-            { "name": "bluefin-lts",        "base": "ghcr.io/ublue-os/bluefin:lts",               "tag": "latest" }
+            { "name": "bluefin-dx",         "base": "ghcr.io/ublue-os/bluefin-dx:stable",         "tag": "latest" },
+            { "name": "bluefin-lts",        "base": "ghcr.io/ublue-os/bluefin:lts",               "tag": "latest" },
+            { "name": "bluefin-dx-lts",     "base": "ghcr.io/ublue-os/bluefin-dx:lts",            "tag": "latest" }
           ]'
+
+          # name and base without tag; built for each current Fedora release
+          per_release='
+            fedora      ghcr.io/blue-build/base-images/fedora-base
+            silverblue  ghcr.io/blue-build/base-images/fedora-silverblue
+            kinoite     ghcr.io/blue-build/base-images/fedora-kinoite
+            cosmic      ghcr.io/blue-build/base-images/fedora-cosmic
+          '
 
           # The two newest current Fedora releases. Bodhi also lists the
           # previous one for the few weeks it overlaps a new release.
@@ -54,17 +69,21 @@ jobs:
               jq -r '.releases[] | select(.id_prefix == "FEDORA" and (.name | test("^F[0-9]+$"))) | .version' |
               sort -n | tail -n 2)" && [ -n "$releases" ]; then
             newest="$(echo "$releases" | tail -n 1)"
-            for v in $releases; do
-              base="quay.io/fedora/fedora-bootc:$v"
-              if ! skopeo inspect --raw "docker://$base" >/dev/null; then
-                echo "::warning::$base does not exist yet, skipping"
-                continue
-              fi
-              variants="$(jq -c --arg b "$base" --arg v "$v" --argjson l "$([ "$v" = "$newest" ] && echo true || echo false)" \
-                '. + [{ name: "fedora", base: $b, tag: $v, latest: $l }]' <<<"$variants")"
-            done
+            while read -r name repo; do
+              [ -n "$name" ] || continue
+              for v in $releases; do
+                base="$repo:$v"
+                if ! skopeo inspect --raw "docker://$base" >/dev/null; then
+                  echo "::warning::$base does not exist yet, skipping"
+                  continue
+                fi
+                variants="$(jq -c --arg n "$name" --arg b "$base" --arg v "$v" \
+                  --argjson l "$([ "$v" = "$newest" ] && echo true || echo false)" \
+                  '. + [{ name: $n, base: $b, tag: $v, latest: $l }]' <<<"$variants")"
+              done
+            done <<<"$per_release"
           else
-            echo "::warning::could not read the current Fedora releases from Bodhi; building without fedora"
+            echo "::warning::could not read the current Fedora releases from Bodhi; building without the per-release variants"
           fi
           echo "matrix=$(jq -c . <<<"$variants")" >> "$GITHUB_OUTPUT"
           jq -r '.[] | "\(.name):\(.tag)  \(.base)"' <<<"$variants"
@@ -151,10 +170,10 @@ jobs:
           [ "$LATEST" = true ] && tags+=(latest)
           # bootc upgrade on the PS5 follows the tag the disk was made from.
           sudo bash disk/make-disk.sh "$IMAGE:$TAG" "/mnt/$file" 28000
-          sudo xz -T0 -3 "/mnt/$file"
-          ls -lh "/mnt/$file.xz"
+          sudo zstd -T0 -10 --rm -q "/mnt/$file"
+          ls -lh "/mnt/$file.zst"
           for t in "${tags[@]}"; do
-            sudo podman artifact add "$IMAGE-disk:$t" "/mnt/$file.xz"
+            sudo podman artifact add "$IMAGE-disk:$t" "/mnt/$file.zst"
             sudo podman artifact push "$IMAGE-disk:$t"
           done
 

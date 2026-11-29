@@ -17,7 +17,7 @@
 #   INSTALLER      image whose bootc runs the install (default: <image>).
 #                  On an arm64 host, rosetta cannot run bootc ("Function
 #                  not implemented (os error 38)"); set this to a native
-#                  bootc image such as quay.io/fedora/fedora-bootc:44.
+#                  bootc image such as quay.io/fedora/fedora-bootc:45.
 set -euo pipefail
 
 IMAGE="$1"
