@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds the PS5 kernel and packs it as an OCI image that every variant
-# copies from.
+# Builds the PS5 kernel, packages it as RPMs (kernel-ps5.spec) and puts
+# them in an OCI image that every variant installs from.
 #
 # The compile step reuses docker/kernel-builder from ps5-linux-image, so
 # its out-of-tree wifi driver and PS5 helpers stay in step with upstream.
@@ -12,6 +12,8 @@
 #   PATCHES_REF    ps5-linux-patches ref (default: the one UPSTREAM_REF pins)
 #   STAGING        skip the compile and repack this existing staging dir
 #   KERNEL_IMAGE   output image name (default: localhost/ps5-kernel)
+#   RPM_RELEASE    RPM release, no "-" (default: 0.local)
+#   RPMBUILD_IMAGE image that runs rpmbuild (default: quay.io/fedora/fedora:44)
 #   PODMAN         container engine (default: podman)
 set -euo pipefail
 
@@ -77,12 +79,23 @@ KVER="$(ls "$W/rootfs/usr/lib/modules")"
 echo "=== stage-1 initramfs ==="
 "$ROOT/stage1/build.sh" "$W/rootfs/usr/lib/ps5-boot/stage1.img"
 
+echo "=== rpms ==="
+# rpmbuild from Fedora, whatever the build host is. The packages hold no
+# compiled code, so the container runs natively and rpmbuild --target
+# x86_64 just labels them.
+rm -rf "$W/image"
+mkdir -p "$W/image/rpm"
+"$PODMAN" run --rm \
+    -e RPM_RELEASE="${RPM_RELEASE:-0.local}" \
+    -v "$HERE:/src:ro" -v "$W/rootfs:/rootfs:ro" -v "$W/image/rpm:/out" \
+    "${RPMBUILD_IMAGE:-quay.io/fedora/fedora:44}" \
+    bash -c 'dnf -y -q install rpm-build >/dev/null && bash /src/rpm.sh /rootfs /out'
+
 echo "=== image $KERNEL_IMAGE:$KVER ==="
-# The content is x86_64 whatever the build host is.
 "$PODMAN" build --platform linux/amd64 \
     -t "$KERNEL_IMAGE:$KVER" -t "$KERNEL_IMAGE:latest" \
     --label "org.opencontainers.image.version=$KVER" \
     --label "dev.ps5-bootc.patches-ref=${PATCHES_REF:-unknown}" \
     ${IMAGE_SOURCE:+--label "org.opencontainers.image.source=$IMAGE_SOURCE"} \
-    -f "$HERE/Containerfile" "$W/rootfs"
+    -f "$HERE/Containerfile" "$W/image"
 echo "$KVER" > "$W/VERSION"

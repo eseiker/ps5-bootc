@@ -62,6 +62,17 @@ jobs:
             --label "dev.ps5-bootc.base=${{ matrix.base }}" \
             -t "$image:latest" .
 
+      - name: Check the kernel pin
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: |
+          sudo podman run --rm "$IMAGE:latest" rpm -q kernel-ps5 kernel-ps5-core kernel-ps5-modules ps5-platform
+          # The stock kernel must be refused, not installed next to ours.
+          # --assumeno exits non-zero either way, so read the reason.
+          out="$(sudo podman run --rm "$IMAGE:latest" dnf --assumeno install kernel-core 2>&1 || true)"
+          echo "$out"
+          echo "$out" | grep -q 'ps5-platform.*conflicts'
+
       - name: Push
         if: github.event_name != 'pull_request'
         env:

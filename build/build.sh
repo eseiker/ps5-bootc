@@ -1,7 +1,7 @@
 #!/bin/bash
 # Turns a bootc base image into a PS5 image. Runs inside the image build.
 #   /ctx         this directory
-#   /ctx-kernel  the ps5-kernel image (see kernel/)
+#   /ctx-kernel  the ps5-kernel image: /rpm/*.rpm (see kernel/)
 #
 # Rule for this file: change as little of the base image as possible.
 # Anything that only some variants need belongs in a separate script.
@@ -20,13 +20,18 @@ esac
 . "/ctx/family-$FAMILY.sh"
 
 # 1. Replace the kernel. The stock kernel cannot boot a PS5, and ostree
-#    needs exactly one kernel in /usr/lib/modules.
-remove_stock_kernel
-rm -rf /usr/lib/modules/*
-cp -a /ctx-kernel/usr/. /usr/
-[ -d /ctx-kernel/etc ] && cp -a /ctx-kernel/etc/. /etc/
-KVER="$(ls /usr/lib/modules)"
-[ "$(echo "$KVER" | wc -w)" -eq 1 ]
+#    needs exactly one kernel in /usr/lib/modules. The PS5 kernel comes
+#    as packages, so the package database knows it and layering a package
+#    later does not pull the stock kernel back in.
+install_ps5_kernel
+KVER="$(ps5_kver)"
+[ -n "$KVER" ] && [ -f "/usr/lib/modules/$KVER/vmlinuz" ]
+# Leftovers of the stock kernel that no package owned, such as its
+# initramfs.
+for d in /usr/lib/modules/*; do
+    [ "$(basename "$d")" = "$KVER" ] || rm -rf "$d"
+done
+[ "$(ls /usr/lib/modules)" = "$KVER" ]
 
 # 2. The PS5 amdgpu patches write into the firmware buffer. Firmware
 #    decompressed from .xz lands in read-only pages, and amdgpu oopses in

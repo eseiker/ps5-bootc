@@ -8,7 +8,7 @@ on:
     - cron: "17 3 * * *"
   push:
     branches: [main]
-    paths: ["kernel/**", "stage1/**", ".github/workflows/kernel.yml"]
+    paths: ["kernel/**", "stage1/**", "tests/kernel-pin-test.sh", ".github/workflows/kernel.yml"]
   workflow_dispatch:
     inputs:
       patches_ref:
@@ -32,6 +32,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+
+      - name: Test the kernel RPMs
+        # A fake kernel tree, so this takes a minute and runs even when the
+        # kernel build below is skipped.
+        run: sudo bash tests/kernel-pin-test.sh
 
       - name: Resolve refs
         id: ref
@@ -71,6 +76,7 @@ jobs:
           PATCHES_REF: ${{ steps.ref.outputs.patches_ref }}
           KERNEL_IMAGE: ${{ steps.ref.outputs.image }}
           IMAGE_SOURCE: ${{ github.server_url }}/${{ github.repository }}
+          RPM_RELEASE: ${{ github.run_number }}.g${{ steps.ref.outputs.inputs }}
         run: |
           # Rootful podman, so the push step sees the same image store.
           sudo -E env "PATH=$PATH" bash kernel/build.sh work/kernel

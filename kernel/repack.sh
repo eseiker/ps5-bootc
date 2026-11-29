@@ -72,8 +72,16 @@ done
 done
 
 # Point units and helpers at the new helper paths.
-grep -rlE '/usr/local/(s?bin|libexec)/' "$O/usr/libexec" "$O/usr/lib/systemd" "$O/etc" 2>/dev/null |
-    xargs -r sed -i -E 's#/usr/local/(s?bin|libexec)/#/usr/libexec/ps5/#g'
+# Only directories that exist: grep exits 2 on a missing one, and pipefail
+# would end the script (there is no /etc when upstream ships no config).
+dirs=()
+for d in "$O/usr/libexec" "$O/usr/lib/systemd" "$O/etc"; do
+    [ -d "$d" ] && dirs+=("$d")
+done
+if [ "${#dirs[@]}" -gt 0 ]; then
+    { grep -rlE '/usr/local/(s?bin|libexec)/' "${dirs[@]}" || true; } |
+        xargs -r sed -i -E 's#/usr/local/(s?bin|libexec)/#/usr/libexec/ps5/#g'
+fi
 
 if left="$(grep -rl '/usr/local' "$O" --exclude-dir=modules 2>/dev/null)"; then
     echo "repack: /usr/local is still referenced in:" >&2
