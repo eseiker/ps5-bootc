@@ -37,6 +37,8 @@ case "\$1 \$2" in
         for i in 1 2 3; do head -c 100M /dev/urandom > "\$target/ostree/repo/obj\$i"; done
         # Space the install needs only while it runs.
         head -c 500M /dev/zero > "\$target/scratch"; sync; rm "\$target/scratch"
+        # bootc install finalizes by remounting the target read-only.
+        mount -o remount,ro "\$target"
         ;;
     *) echo "unexpected: \$*" >&2; exit 1 ;;
 esac
