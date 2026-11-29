@@ -23,12 +23,6 @@ jobs:
   disk:
     runs-on: ubuntu-26.04
     steps:
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          sudo docker image prune -af >/dev/null
-          df -h / /mnt
-
       - uses: actions/checkout@v5
 
       - name: Write image
@@ -43,7 +37,8 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-$ref"
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           sudo podman pull "$image"
-          # /mnt has more free space than / on hosted runners.
+          # /mnt is a scratch disk on some runners and on / otherwise; ubuntu-26.04
+          # has over 100 GB free on / either way.
           sudo bash disk/make-disk.sh "$image" "/mnt/$name.img" "${{ inputs.size_mb }}"
           sudo xz -T0 -3 "/mnt/$name.img"
           ls -lh /mnt/*.img.xz

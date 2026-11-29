@@ -80,13 +80,6 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.variants.outputs.matrix) }}
     steps:
-      - name: Free disk space
-        # ublue base images unpack to 15 GB and more.
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          sudo docker image prune -af >/dev/null
-          df -h /
-
       - uses: actions/checkout@v5
 
       - name: Build
