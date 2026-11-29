@@ -25,6 +25,7 @@ esac
 #    later does not pull the stock kernel back in.
 install_ps5_kernel
 install_kexec_tools
+ensure_first_user_setup
 KVER="$(ps5_kver)"
 [ -n "$KVER" ] && [ -f "/usr/lib/modules/$KVER/vmlinuz" ]
 # Leftovers of the stock kernel that no package owned, such as its

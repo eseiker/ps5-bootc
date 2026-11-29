@@ -1,0 +1,18 @@
+#!/bin/bash
+# Runs initial-setup's own script, which starts the GUI when the default
+# target is graphical.target. If the GUI fails, that script gives up and
+# leaves the unit enabled, and the next boot fails the same way. Then
+# ask again in text mode, here on the console.
+set -u
+
+IS=/usr/libexec/initial-setup
+
+"$IS/run-initial-setup" && exit 0
+
+[ -f "$IS/initial-setup-graphical" ] &&
+    [ "$(readlink -e /etc/systemd/system/default.target)" = \
+        /usr/lib/systemd/system/graphical.target ] || exit 1
+
+echo "Initial Setup GUI failed, starting TUI" | systemd-cat -t initial-setup -p 4
+"$IS/initial-setup-text" --no-stdout-log || exit 1
+systemctl disable initial-setup.service

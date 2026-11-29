@@ -35,6 +35,71 @@ install_kexec_tools() {
     rpm -q kexec-tools >/dev/null || dnf -y install kexec-tools
 }
 
+ensure_first_user_setup() {
+    # Disk images come from `bootc install`, which writes no user; the
+    # base images expect their installer to make one. Where the desktop
+    # has its own first-boot setup that runs when there is no user, leave
+    # it to that. Elsewhere add Anaconda's initial-setup, which runs
+    # before the display manager and disables itself when done.
+    #
+    # All of them make the first user an admin with `usermod -G wheel`,
+    # which reads only /etc/group. Fedora Atomic and EL bootc images keep
+    # wheel in /usr/lib/group (nss-altfiles), so copy it over.
+    if ! grep -q '^wheel:' /etc/group && grep -q '^wheel:' /usr/lib/group 2>/dev/null; then
+        grep '^wheel:' /usr/lib/group >> /etc/group
+        if [ -f /etc/gshadow ] && ! grep -q '^wheel:' /etc/gshadow; then
+            echo 'wheel:!::' >> /etc/gshadow
+        fi
+    fi
+    # For the build log: what the choice below is made from.
+    rpm -q gdm gnome-initial-setup sddm plasma-login-manager plasma-setup || true
+    if rpm -q gdm gnome-initial-setup >/dev/null 2>&1; then
+        echo "first user: GDM runs gnome-initial-setup"
+        return
+    fi
+    # Only plasma-setup itself is checked: Fedora 44's KDE replaced SDDM
+    # with Plasma Login Manager. Bazzite's deck images autologin into Game Mode and remove
+    # plasma-setup's autologin, so plasma-setup never shows there.
+    if rpm -q plasma-setup >/dev/null 2>&1 &&
+        systemctl -q is-enabled plasma-setup.service 2>/dev/null &&
+        [ ! -e /usr/lib/systemd/system/bazzite-autologin.service ]; then
+        echo "first user: plasma-setup"
+        return
+    fi
+    # initial-setup shows its GUI (in a Weston kiosk) only when
+    # /etc/systemd/system/default.target links to graphical.target, so
+    # set that link on images with a display manager. Fedora's systemd
+    # makes graphical.target the default even without one (fedora-base).
+    if [ "$(systemctl get-default)" = graphical.target ] &&
+        [ -e /etc/systemd/system/display-manager.service ]; then
+        echo "first user: Anaconda initial-setup, GUI first"
+        dnf -y install initial-setup-gui-wayland-generic
+        systemctl set-default graphical.target
+        install_initial_setup_text_fallback
+    else
+        echo "first user: Anaconda initial-setup, text mode"
+        rpm -q initial-setup >/dev/null 2>&1 || dnf -y install initial-setup
+    fi
+    # Enabled in /etc, so that it can disable itself after the first run.
+    systemctl enable initial-setup.service
+}
+
+install_initial_setup_text_fallback() {
+    # Run ps5-run-initial-setup in place of initial-setup's script, the
+    # rest of ExecStart (kmscon on tty7) kept as the package has it.
+    local unit=/usr/lib/systemd/system/initial-setup.service cmd
+    cmd="$(sed -n 's#^ExecStart=\(.*\)/usr/libexec/initial-setup/run-initial-setup$#\1/usr/libexec/ps5/ps5-run-initial-setup#p' "$unit")"
+    if [ -z "$cmd" ]; then
+        echo "initial-setup.service: no ExecStart running run-initial-setup" >&2
+        return 1
+    fi
+    install -D -m 0755 /ctx/initial-setup/ps5-run-initial-setup \
+        /usr/libexec/ps5/ps5-run-initial-setup
+    mkdir -p /usr/lib/systemd/system/initial-setup.service.d
+    printf '[Service]\nExecStart=\nExecStart=%s\n' "$cmd" \
+        > /usr/lib/systemd/system/initial-setup.service.d/10-ps5-text-fallback.conf
+}
+
 ps5_kver() {
     rpm -ql kernel-ps5-core | sed -n 's#^/usr/lib/modules/\([^/]*\)/vmlinuz$#\1#p'
 }
