@@ -114,10 +114,11 @@ ps5-linux-image's `grow-rootfs` does; it leaves M.2 drives alone.
 The image has no user account: the base images expect their installer to
 make one. On first boot the desktop's own setup asks for one where it
 exists and runs when there is no user (GNOME's `gnome-initial-setup`,
-KDE's `plasma-setup`). Every other variant, Bazzite's deck images
-included, gets Anaconda's `initial-setup` before the login screen: its
-GUI where the image has a display manager, falling back to text mode on
-the console if the GUI fails, and text mode elsewhere.
+KDE's `plasma-setup`). Every other variant, all of Bazzite's included
+(Bazzite ships neither), gets Anaconda's `initial-setup` before the
+login screen: its GUI where the image has a display manager, falling
+back to text mode on the console if the GUI fails, and text mode
+elsewhere.
 
 ```sh
 oras pull ghcr.io/eseiker/ps5-bazzite-disk:latest          # or:
