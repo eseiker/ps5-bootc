@@ -121,21 +121,21 @@ is theirs:
   the image builder and PS5 helpers
   ([ps5-linux-image](https://github.com/ps5-linux/ps5-linux-image)), the
   IW620 wifi patches
-  ([ps5-linux-mwifiex](https://github.com/ps5-linux/ps5-linux-mwifiex))
-  and the loader
-  ([ps5-linux-loader](https://github.com/ps5-linux/ps5-linux-loader)), by
-  theflow, c0w, resulknad and the contributors listed in the
+  ([ps5-linux-mwifiex](https://github.com/ps5-linux/ps5-linux-mwifiex)),
+  the loader
+  ([ps5-linux-loader](https://github.com/ps5-linux/ps5-linux-loader)) and
+  the logo used as the loader icon. By theflow, c0w, resulknad and the
+  contributors listed in the
   [loader credits](https://github.com/ps5-linux/ps5-linux-loader#credits).
 - [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) by
   john-tornblom, which the loader is built with.
 - [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager) and
   [ps5-payloads-mirror](https://github.com/itsPLK/ps5-payloads-mirror) by
-  itsPLK: the custom repository format and the loader icon.
+  itsPLK: the custom repository format, and the mirror the loader icon is
+  fetched from.
 - [Universal Blue](https://universal-blue.org/) (Bazzite, Aurora, Bluefin)
   and [Fedora](https://fedoraproject.org/) / CentOS bootc for the base
   images, and [bootc](https://github.com/bootc-dev/bootc).
-- [Fedora Asahi Remix](https://asahilinux.org/fedora/): the kernel pin
-  follows its `asahi-platform-metapackage`.
 - [Alpine Linux](https://alpinelinux.org/): busybox and kexec-tools for
   stage-1.
 

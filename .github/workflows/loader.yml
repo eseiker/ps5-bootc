@@ -128,8 +128,8 @@ jobs:
           (cd site && sha256sum *.elf *.tar.gz > SHA256SUMS)
           cat site/SHA256SUMS
 
-          # Reuse the loader icon of itsPLK/ps5-payloads-mirror; the catalog
-          # works without it.
+          # Loader icon (the ps5-linux logo), as itsPLK/ps5-payloads-mirror
+          # serves it; the catalog works without it.
           icon="$(curl -fsSL "$MIRROR/payloads_v2.json" |
             jq -r '.payloads[] | select(.name == "ps5-linux-loader") | .icon_key' || true)"
           if [ -n "$icon" ] && curl -fsSL "$MIRROR/icons.json" |
