@@ -5,9 +5,9 @@ name: tests
 on:
   push:
     branches: [main]
-    paths: ["kernel/**", "stage1/**", "disk/**", "build/grow-root/**", "tests/**", ".github/workflows/tests.yml"]
+    paths: ["kernel/**", "stage1/**", "disk/**", "build/grow-root/**", "payload/**", "tests/**", ".github/workflows/tests.yml"]
   pull_request:
-    paths: ["kernel/**", "stage1/**", "disk/**", "build/grow-root/**", "tests/**", ".github/workflows/tests.yml"]
+    paths: ["kernel/**", "stage1/**", "disk/**", "build/grow-root/**", "payload/**", "tests/**", ".github/workflows/tests.yml"]
   workflow_dispatch:
 
 permissions:
@@ -44,3 +44,14 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq dosfstools e2fsprogs fdisk >/dev/null
           sudo bash tests/disk-test.sh
+
+  reinstall:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Reinstall payload's writer on the host
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs fdisk libzstd-dev zstd >/dev/null
+          bash tests/reinstall-test.sh
+      - name: Reinstall payload's HTTPS client against ghcr.io
+        run: bash tests/reinstall-net-test.sh
