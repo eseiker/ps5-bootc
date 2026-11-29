@@ -92,7 +92,11 @@ jobs:
           RPM_RELEASE: ${{ github.run_number }}.g${{ steps.ref.outputs.inputs }}
         run: |
           # Rootful podman, so the push step sees the same image store.
-          sudo -E env "PATH=$PATH" bash kernel/build.sh work/kernel
+          # Pass the variables by name: sudo on ubuntu-26.04 (sudo-rs) drops
+          # them with -E, and the image came out as localhost/ps5-kernel.
+          sudo env "PATH=$PATH" PATCHES_REF="$PATCHES_REF" KERNEL_IMAGE="$KERNEL_IMAGE" \
+            IMAGE_SOURCE="$IMAGE_SOURCE" RPM_RELEASE="$RPM_RELEASE" \
+            bash kernel/build.sh work/kernel
           sudo chown -R "$(id -u):$(id -g)" work
 
       - name: Push
