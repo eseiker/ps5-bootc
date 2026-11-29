@@ -68,7 +68,9 @@ if [ -L /root ] && [ ! -e /root ]; then
     mkdir -p "$(readlink -f /root)"
     made_roothome="$(readlink -f /root)"
 fi
-DRACUT_NO_XATTR=1 dracut --no-hostonly --reproducible --force \
+# --add ostree: fedora-bootc turns the module on in its dracut.conf.d,
+# BlueBuild's base images do not; ublue's own builds pass it too.
+DRACUT_NO_XATTR=1 dracut --no-hostonly --reproducible --force --add ostree \
     --kver "$KVER" "$INITRAMFS"
 [ -n "$made_roothome" ] && rmdir "$made_roothome"
 lsinitrd "$INITRAMFS" > /tmp/initramfs.list

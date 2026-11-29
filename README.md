@@ -1,8 +1,8 @@
 # ps5-bootc
 
 bootc images for the PlayStation 5: any Fedora or EL bootc image
-(Bazzite, Aurora, Bluefin, Bluefin LTS, plain fedora-bootc) with the PS5
-kernel. Updates and rollback work as on any bootc system
+(Bazzite, Aurora, Bluefin, Bluefin LTS and their -dx images, BlueBuild's
+Fedora base images) with the PS5 kernel. Updates and rollback work as on any bootc system
 (`bootc upgrade`, `bootc rollback`).
 
 The kernel is [ps5-linux-patches](https://github.com/ps5-linux/ps5-linux-patches),
@@ -45,11 +45,20 @@ once, add `ps5boot.entry=2` to `cmdline.txt` from another computer.
 | `tests/` | Stage-1 test with a stub kexec; kernel RPM and pin test with dnf |
 
 A variant is one line in `.github/workflows/images.yml`: a name and a base
-image. `fedora` is the exception: it follows Fedora's support policy and
-is built from the two newest current releases (Bodhi), as
-`ps5-fedora:<release>`, with `:latest` on the newer one. When a new Fedora
-release comes out, the oldest one stops getting builds; move to a newer
-one with `bootc switch ghcr.io/<owner>/ps5-fedora:<release>`.
+image. Each is pushed as `ghcr.io/<owner>/ps5-<name>`.
+
+| Variants | Base | Tags |
+|---|---|---|
+| `bazzite`, `bazzite-gnome`, `bazzite-deck`, `bazzite-deck-gnome`, `bazzite-dx`, `bazzite-dx-gnome` | `ghcr.io/ublue-os/<name>:stable` | `:latest` |
+| `aurora`, `aurora-dx`, `bluefin`, `bluefin-dx` | `ghcr.io/ublue-os/<name>:stable` | `:latest` |
+| `bluefin-lts`, `bluefin-dx-lts` | `ghcr.io/ublue-os/bluefin(-dx):lts` (EL) | `:latest` |
+| `fedora-base`, `fedora-silverblue`, `fedora-kinoite`, `fedora-cosmic` | The [BlueBuild base images](https://github.com/blue-build/base-images) of the same name | `:<release>`, `:latest` |
+
+The BlueBuild-based variants follow Fedora's support policy: they are
+built from the two newest current releases (Bodhi), as `:<release>`, with
+`:latest` on the newer one. When a new Fedora release comes out, the
+oldest one stops getting builds; move to a newer one with
+`bootc switch ghcr.io/<owner>/ps5-<name>:<release>`.
 
 What the PS5 layer changes on top of the base image:
 
@@ -85,15 +94,15 @@ kernel, and refuses anything built for the stock kernel (an akmods
 
 Every image build also pushes the USB image for a first install, as an OCI
 artifact with the same tags as the container image:
-`ghcr.io/<owner>/ps5-<variant>-disk:latest`, and for fedora
-`ps5-fedora-disk:<release>` (`:latest` is the newest). The image is
-28000 MiB, so it fits a 32 GB stick.
+`ghcr.io/<owner>/ps5-<variant>-disk:latest`, and `:<release>` for the
+BlueBuild-based variants. The image is 28000 MiB, so it fits a 32 GB
+stick, and is compressed with zstd.
 
 ```sh
 oras pull ghcr.io/eseiker/ps5-bazzite-disk:latest          # or:
 podman artifact pull ghcr.io/eseiker/ps5-bazzite-disk:latest &&
     podman artifact extract ghcr.io/eseiker/ps5-bazzite-disk:latest .
-xz -d ps5-bazzite.img.xz
+zstd -d ps5-bazzite.img.zst
 ```
 
 The `disk` workflow still writes one by hand, as a run artifact.
@@ -106,7 +115,7 @@ On an x86_64 Linux host with root podman:
 sudo bash kernel/build.sh                 # or STAGING=<kernel-builder staging dir>
 sudo podman build --build-arg BASE_IMAGE=ghcr.io/ublue-os/bazzite:stable \
     --build-arg KERNEL_IMAGE=localhost/ps5-kernel:latest -t ps5-bazzite .
-sudo bash disk/make-disk.sh localhost/ps5-bazzite ps5-bazzite.img 24000
+sudo bash disk/make-disk.sh localhost/ps5-bazzite ps5-bazzite.img 28000
 sudo bash tests/stage1-test.sh
 sudo bash tests/kernel-pin-test.sh
 ```
