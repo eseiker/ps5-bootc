@@ -50,6 +50,20 @@ updates and rollbacks carry; `cmdline.txt` never changes with them.
 `ps5boot.shell` opens a shell in stage-1 (serial console only: stage-1
 has no USB keyboard driver). See `stage1/init`.
 
+Sticks made before fc9cd23 never apply an update: at shutdown
+`ostree-finalize-staged` fails with "Remounting /boot read-write:
+Invalid argument", because systemd-gpt-auto-generator puts an automount
+for the FAT on `/boot`. The fix, `systemd.gpt_auto=no` in `kargs.toml`,
+is in the image that never boots. Once per stick:
+
+1. Append ` -- systemd.gpt_auto=no` to `cmdline.txt` (just
+   ` systemd.gpt_auto=no` if it already has `--`; older stage-1 passes
+   only what follows `--`).
+2. Boot from the PS5 loader, then create the mount point for the FAT:
+   `sudo unshare -m sh -c 'mount -o remount,rw /sysroot && mkdir -p /sysroot/boot/efi'`
+3. `sudo bootc upgrade`, reboot. From then on `kargs.toml` carries the
+   argument, and it can come out of `cmdline.txt`.
+
 ## Layout
 
 | Path | What |
