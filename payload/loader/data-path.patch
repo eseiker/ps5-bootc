@@ -1,0 +1,14 @@
+diff --git a/source/loader.c b/source/loader.c
+index 4f5d799..82b69ee 100644
+--- a/source/loader.c
++++ b/source/loader.c
+@@ -16,6 +16,9 @@ const char *file_paths[] = {
+     "/mnt/usb0/",           "/mnt/usb1/",           "/mnt/usb2/",
+     "/mnt/usb3/",           "/mnt/usb0/PS5/Linux/", "/mnt/usb1/PS5/Linux/",
+     "/mnt/usb2/PS5/Linux/", "/mnt/usb3/PS5/Linux/",
++    // ps5-bootc: without a stick, boot from the console's own storage.
++    // Stage-1 there finds the root on the M.2 SSD.
++    "/data/ps5-linux/",
+ };
+ 
+ long find_and_get_size_of_file(const char *filename, char *found_path);

@@ -316,6 +316,8 @@ cmd_install() {
     cat "$EFI/cmdline.txt"
     log "done. Reboot to start from the M.2 SSD. To start from the stick again, remove"
     log "ps5boot.root=LABEL=$LABEL from cmdline.txt on the FAT partition."
+    log "To start without the stick: boot from the SSD once with the stick in, then run"
+    log "ps5-bootc-data-boot in PS5 OS and take the stick out."
 }
 
 YES=
