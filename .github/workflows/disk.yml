@@ -11,9 +11,9 @@ on:
         required: true
         default: bazzite
       size_mb:
-        description: disk image size in MiB
-        required: true
-        default: "28000"
+        description: disk image size in MiB; empty fits it to its content
+        required: false
+        default: ""
 
 permissions:
   contents: read
