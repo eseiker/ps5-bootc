@@ -22,6 +22,14 @@ p2 FAT  "boot"     bzImage, initrd.img (stage-1), cmdline.txt, vram.txt
 p1 ext4 "ps5root"  bootc/ostree root, BLS entries in /boot/loader/entries
 ```
 
+The loader itself (`ps5-linux-loader.elf`) is built daily from upstream
+main by the `loader` workflow and served on GitHub Pages as a
+[ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager)
+custom repository. Add `https://eseiker.github.io/ps5-bootc/payloads.json`
+under Settings → Manage Sources, or fetch
+`https://eseiker.github.io/ps5-bootc/ps5-linux-loader.elf` and send it
+with socat.
+
 Updates never touch the FAT partition. To boot the rollback deployment
 once, add `ps5boot.entry=2` to `cmdline.txt` from another computer.
 `ps5boot.shell` opens a shell in stage-1. See `stage1/init`.

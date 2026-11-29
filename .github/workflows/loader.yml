@@ -1,0 +1,181 @@
+name: loader
+
+# Builds ps5-linux-loader.elf from ps5-linux/ps5-linux-loader main with the
+# latest ps5-payload-sdk release, and publishes it on this repository's
+# GitHub Pages as a ps5-payload-manager custom repository:
+#
+#   https://<owner>.github.io/<repo>/payloads.json
+#
+# Upstream releases lag far behind main, so this saves building it by
+# hand. Runs daily and only deploys when the loader commit or the SDK
+# version changed. Pages keeps only the newest build; older ones stay in
+# the run artifacts.
+
+on:
+  schedule:
+    - cron: "29 4 * * *"
+  push:
+    branches: [main]
+    paths: [".github/workflows/loader.yml"]
+  pull_request:
+    paths: [".github/workflows/loader.yml"]
+  workflow_dispatch:
+    inputs:
+      loader_ref:
+        description: ps5-linux-loader branch, tag or commit (empty = main)
+        required: false
+      sdk_version:
+        description: ps5-payload-sdk release tag (empty = latest)
+        required: false
+      force:
+        description: deploy even if Pages already has this build
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: loader-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: ps5-linux/ps5-linux-loader
+  SDK_REPO: ps5-payload-dev/sdk
+  MIRROR: https://raw.githubusercontent.com/itsPLK/ps5-payloads-mirror/main
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      skip: ${{ steps.v.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ env.UPSTREAM }}
+          ref: ${{ inputs.loader_ref || 'main' }}
+          path: loader
+          fetch-depth: 0   # for git describe
+
+      - name: Resolve versions
+        id: v
+        run: |
+          sha="$(git -C loader rev-parse HEAD)"
+          version="$(git -C loader describe --tags --always)"
+          sdk="${{ inputs.sdk_version }}"
+          [ -n "$sdk" ] || sdk="$(gh release view -R "$SDK_REPO" --json tagName -q .tagName)"
+          [ -n "$sdk" ]
+          {
+            echo "sha=$sha"
+            echo "version=$version"
+            echo "sdk=$sdk"
+            echo "date=$(git -C loader log -1 --format=%cs)"
+          } >> "$GITHUB_OUTPUT"
+          echo "### ps5-linux-loader $version, SDK $sdk" >> "$GITHUB_STEP_SUMMARY"
+
+          # Pages already serves this build?
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          site="https://$owner.github.io/${GITHUB_REPOSITORY#*/}"
+          echo "site=$site" >> "$GITHUB_OUTPUT"
+          deployed="$(curl -fsSL "$site/build-info.json" 2>/dev/null || true)"
+          if [ "${{ github.event_name }}" != pull_request ] && [ "${{ inputs.force }}" != true ] &&
+             [ "$(jq -r '.loader_commit + " " + .sdk' <<<"$deployed" 2>/dev/null)" = "$sha $sdk" ]; then
+            echo "Pages already has this build, nothing to do." >> "$GITHUB_STEP_SUMMARY"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install the SDK
+        if: steps.v.outputs.skip != 'true'
+        run: |
+          command -v xxd >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq xxd; }
+          # The SDK wraps clang-18 and ld.lld-18, which the runner image ships.
+          clang-18 --version | head -1
+          gh release download "${{ steps.v.outputs.sdk }}" -R "$SDK_REPO" \
+            -p ps5-payload-sdk.zip -D "$RUNNER_TEMP"
+          unzip -q "$RUNNER_TEMP/ps5-payload-sdk.zip" -d "$RUNNER_TEMP"
+          echo "PS5_PAYLOAD_SDK=$RUNNER_TEMP/ps5-payload-sdk" >> "$GITHUB_ENV"
+
+      - name: Build
+        if: steps.v.outputs.skip != 'true'
+        env:
+          SHA: ${{ steps.v.outputs.sha }}
+          VERSION: ${{ steps.v.outputs.version }}
+          SDK: ${{ steps.v.outputs.sdk }}
+          DATE: ${{ steps.v.outputs.date }}
+          SITE: ${{ steps.v.outputs.site }}
+        run: |
+          make -C loader
+          mkdir site
+          # Versioned file for the catalog (no stale CDN cache), plus a
+          # fixed name for socat.
+          versioned="ps5-linux-loader_$VERSION.elf"
+          cp loader/bin/ps5-linux-loader.elf "site/$versioned"
+          cp loader/bin/ps5-linux-loader.elf site/ps5-linux-loader.elf
+          sum="$(sha256sum site/ps5-linux-loader.elf | cut -d' ' -f1)"
+          (cd site && sha256sum *.elf > SHA256SUMS)
+          cat site/SHA256SUMS
+
+          # Reuse the loader icon of itsPLK/ps5-payloads-mirror; the catalog
+          # works without it.
+          icon="$(curl -fsSL "$MIRROR/payloads_v2.json" |
+            jq -r '.payloads[] | select(.name == "ps5-linux-loader") | .icon_key' || true)"
+          if [ -n "$icon" ] && curl -fsSL "$MIRROR/icons.json" |
+               jq --arg k "$icon" -e '{icons: {"ps5-linux-loader": .icons[$k]}} | select(.icons[] != null)' \
+               > site/icons.json; then
+            icons_url=icons.json
+          else
+            rm -f site/icons.json; icons_url=""
+          fi
+
+          # ps5-payload-manager custom repository, same schema and fields as
+          # payloads_v2.json of ps5-payloads-mirror. See
+          # https://github.com/itsPLK/ps5-payload-manager/blob/main/CUSTOM_REPOSITORIES.md
+          jq -n --arg url "$SITE/$versioned" --arg file "$versioned" \
+                --arg version "$VERSION" --arg date "$DATE" --arg sum "$sum" \
+                --arg sdk "$SDK" --arg icons "$icons_url" '{
+            name: "ps5-bootc",
+            payloads: [{
+              id: "ps5-linux-loader",
+              name: "ps5-linux-loader",
+              filename: $file,
+              url: $url,
+              source: "https://github.com/\(env.UPSTREAM)",
+              description: ("Linux payload implementing HV exploits to run a custom bootloader. Built from upstream main with ps5-payload-sdk " + $sdk + "."),
+              last_update: $date,
+              version: $version,
+              category: "Loaders",
+              checksum: $sum,
+              details_url: "https://raw.githubusercontent.com/\(env.UPSTREAM)/main/README.md"
+            } + (if $icons != "" then {icon_key: "ps5-linux-loader"} else {} end)]
+          } + (if $icons != "" then {icons_url: $icons} else {} end)' > site/payloads.json
+          jq -n --arg c "$SHA" --arg v "$VERSION" --arg s "$SDK" \
+                --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+                '{loader_commit: $c, version: $v, sdk: $s, run: $run}' > site/build-info.json
+          cat site/payloads.json
+
+      - uses: actions/upload-artifact@v4
+        if: steps.v.outputs.skip != 'true'
+        with:
+          name: ps5-linux-loader-${{ steps.v.outputs.version }}-sdk-${{ steps.v.outputs.sdk }}
+          path: site/
+          retention-days: 90
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.v.outputs.skip != 'true' && github.event_name != 'pull_request'
+        with:
+          path: site/
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.skip != 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}payloads.json
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
