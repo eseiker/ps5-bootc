@@ -1,8 +1,18 @@
 # Fedora and EL bootc images. Sourced by build.sh.
 
 install_ps5_kernel() {
-    # Bazzite version-locks its kernel. Not every image has the plugin.
-    dnf -y versionlock delete 'kernel*' >/dev/null 2>&1 || true
+    # Bazzite version-locks its kernel; drop those locks, they pin a kernel
+    # that is about to go. dnf5 keeps them in versionlock.toml and deletes
+    # only exact names. dnf4 takes a glob, and not every image has it.
+    local locked
+    if [ -f /etc/dnf/versionlock.toml ]; then
+        locked="$(sed -nE 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*"(kernel[^"]*)".*/\1/p' \
+            /etc/dnf/versionlock.toml | sort -u)"
+        # shellcheck disable=SC2086 # one name per word
+        [ -z "$locked" ] || dnf -y versionlock delete $locked
+    else
+        dnf -y versionlock delete 'kernel*' >/dev/null 2>&1 || true
+    fi
 
     # One transaction swaps the kernels. ps5-platform conflicts with every
     # other kernel, so --allowerasing removes the stock kernel and what
