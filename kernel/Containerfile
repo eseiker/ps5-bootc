@@ -1,0 +1,4 @@
+# Context: the tree that repack.sh writes. Variants copy it with
+#   COPY --from=<this image> / /
+FROM scratch
+COPY . /

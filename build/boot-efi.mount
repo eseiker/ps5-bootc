@@ -1,0 +1,16 @@
+# The FAT partition the PS5 loader reads. Mounted at /boot/efi because
+# the PS5 helpers from the kernel image look for loader-dumped firmware
+# and Bluetooth pairings there.
+# The PS5 does not boot through UEFI, so systemd-gpt-auto-generator does
+# not find this partition by itself.
+[Unit]
+Description=PS5 boot partition
+
+[Mount]
+What=/dev/disk/by-partlabel/ps5boot
+Where=/boot/efi
+Type=vfat
+Options=umask=0077,shortname=winnt
+
+[Install]
+WantedBy=local-fs.target

@@ -1,0 +1,15 @@
+# Kernel arguments for every PS5 deployment. bootc applies this file at
+# install and on every update.
+# Taken from ps5-linux-image boot/cmdline.txt. amdgpu options are kargs
+# rather than modprobe.d so they do not depend on the initramfs.
+kargs = [
+    "console=ttyTitania0",
+    "console=tty0",
+    "video=DP-1:1920x1080@60",
+    "mitigations=off",
+    "idle=halt",
+    "preempt=full",
+    "amdgpu.dpm=0",
+    "amdgpu.gpu_recovery=0",
+]
+match-architectures = ["x86_64"]

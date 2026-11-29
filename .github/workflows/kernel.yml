@@ -1,0 +1,90 @@
+name: kernel
+
+# Builds ghcr.io/<owner>/ps5-kernel when ps5-linux-image pins a new
+# ps5-linux-patches ref, or when the kernel or stage-1 inputs here change.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  push:
+    branches: [main]
+    paths: ["kernel/**", "stage1/**", ".github/workflows/kernel.yml"]
+  workflow_dispatch:
+    inputs:
+      patches_ref:
+        description: ps5-linux-patches ref (empty = the one ps5-linux-image main pins)
+        required: false
+      force:
+        description: rebuild even if the image for this ref exists
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: kernel
+  cancel-in-progress: false
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Resolve refs
+        id: ref
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          ref="${{ inputs.patches_ref }}"
+          if [ -z "$ref" ]; then
+            ref="$(curl -fsSL https://raw.githubusercontent.com/ps5-linux/ps5-linux-image/main/build_image.sh |
+              sed -nE 's/^PATCHES_REF="([^"]+)".*/\1/p')"
+          fi
+          [ -n "$ref" ]
+          echo "image=ghcr.io/$owner/ps5-kernel" >> "$GITHUB_OUTPUT"
+          echo "patches_ref=$ref" >> "$GITHUB_OUTPUT"
+          # Content hash, so edits here produce a new tag without full history.
+          echo "inputs=$(cat kernel/* stage1/* | sha256sum | cut -c1-8)" >> "$GITHUB_OUTPUT"
+
+      - name: Check for an existing build
+        id: exists
+        run: |
+          tag="${{ steps.ref.outputs.patches_ref }}-${{ steps.ref.outputs.inputs }}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.force }}" != true ] &&
+             skopeo inspect --raw "docker://${{ steps.ref.outputs.image }}:$tag" >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/cache@v4
+        if: steps.exists.outputs.skip != 'true'
+        with:
+          path: work/kernel/ccache
+          key: ccache-${{ steps.ref.outputs.patches_ref }}-${{ github.run_id }}
+          restore-keys: ccache-
+
+      - name: Build
+        if: steps.exists.outputs.skip != 'true'
+        env:
+          PATCHES_REF: ${{ steps.ref.outputs.patches_ref }}
+          KERNEL_IMAGE: ${{ steps.ref.outputs.image }}
+          IMAGE_SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          # Rootful podman, so the push step sees the same image store.
+          sudo -E env "PATH=$PATH" bash kernel/build.sh work/kernel
+          sudo chown -R "$(id -u):$(id -g)" work
+
+      - name: Push
+        if: steps.exists.outputs.skip != 'true' && github.event_name != 'pull_request'
+        env:
+          IMAGE: ${{ steps.ref.outputs.image }}
+          TAG: ${{ steps.exists.outputs.tag }}
+        run: |
+          kver="$(cat work/kernel/VERSION)"
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for t in "$TAG" "$kver" latest; do
+            sudo podman tag "$IMAGE:latest" "$IMAGE:$t"
+            sudo podman push "$IMAGE:$t"
+          done

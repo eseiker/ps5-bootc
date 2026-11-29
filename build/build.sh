@@ -1,0 +1,75 @@
+#!/bin/bash
+# Turns a bootc base image into a PS5 image. Runs inside the image build.
+#   /ctx         this directory
+#   /ctx-kernel  the ps5-kernel image (see kernel/)
+#
+# Rule for this file: change as little of the base image as possible.
+# Anything that only some variants need belongs in a separate script.
+set -xeuo pipefail
+
+. /etc/os-release
+case " ${ID:-} ${ID_LIKE:-} " in
+    *" fedora "*|*" rhel "*|*" centos "*) FAMILY=rpm ;;
+    *)
+        echo "unsupported base image: ID=${ID:-} ID_LIKE=${ID_LIKE:-}" >&2
+        echo "only Fedora and EL bootc images are supported so far" >&2
+        exit 1
+        ;;
+esac
+# shellcheck source=build/family-rpm.sh
+. "/ctx/family-$FAMILY.sh"
+
+# 1. Replace the kernel. The stock kernel cannot boot a PS5, and ostree
+#    needs exactly one kernel in /usr/lib/modules.
+remove_stock_kernel
+rm -rf /usr/lib/modules/*
+cp -a /ctx-kernel/usr/. /usr/
+[ -d /ctx-kernel/etc ] && cp -a /ctx-kernel/etc/. /etc/
+KVER="$(ls /usr/lib/modules)"
+[ "$(echo "$KVER" | wc -w)" -eq 1 ]
+
+# 2. The PS5 amdgpu patches write into the firmware buffer. Firmware
+#    decompressed from .xz lands in read-only pages, and amdgpu oopses in
+#    gfx_v10_0_early_init. Store the Oberon firmware uncompressed.
+#    linux-firmware dedupes blobs as symlinks, and bootc images hardlink
+#    identical files, so `xz -d` in place fails. Decompress everything
+#    first, then swap, so no symlink loses its target midway.
+if cd /usr/lib/firmware/amdgpu 2>/dev/null; then
+    for f in cyan_skillfish*.xz; do
+        [ -e "$f" ] && xz -dc "$(readlink -f "$f")" > "${f%.xz}.new"
+    done
+    for f in cyan_skillfish*.xz; do
+        [ -e "${f%.xz}.new" ] || continue
+        rm -f "$f"
+        mv "${f%.xz}.new" "${f%.xz}"
+    done
+    cd /
+fi
+
+# 3. Boot configuration.
+install -D -m 0644 /ctx/kargs.toml /usr/lib/bootc/kargs.d/10-ps5.toml
+install -D -m 0644 /ctx/boot-efi.mount /usr/lib/systemd/system/boot-efi.mount
+mkdir -p /usr/lib/systemd/system/local-fs.target.wants
+ln -sf ../boot-efi.mount /usr/lib/systemd/system/local-fs.target.wants/boot-efi.mount
+
+# 4. Module index and initramfs for the new kernel.
+#    /root links to /var/roothome, which only exists on a booted system.
+#    dracut fails to copy the dangling link but still exits 0, so create
+#    the target for the run and check the result.
+depmod -a "$KVER"
+INITRAMFS="/usr/lib/modules/$KVER/initramfs.img"
+made_roothome=
+if [ -L /root ] && [ ! -e /root ]; then
+    mkdir -p "$(readlink -f /root)"
+    made_roothome="$(readlink -f /root)"
+fi
+DRACUT_NO_XATTR=1 dracut --no-hostonly --reproducible --force \
+    --kver "$KVER" "$INITRAMFS"
+[ -n "$made_roothome" ] && rmdir "$made_roothome"
+lsinitrd "$INITRAMFS" > /tmp/initramfs.list
+for f in usr/lib/systemd/systemd usr/lib/ostree/ostree-prepare-root; do
+    grep -q " $f\$" /tmp/initramfs.list ||
+        { echo "initramfs for $KVER lacks $f" >&2; exit 1; }
+done
+
+check_base_intact

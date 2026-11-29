@@ -1,0 +1,73 @@
+name: images
+
+# One job per variant. A variant is a name and a bootc base image; the
+# Containerfile is the same for all of them.
+
+on:
+  schedule:
+    - cron: "41 5 * * *"   # pick up base image updates daily
+  workflow_run:
+    workflows: [kernel]
+    types: [completed]
+  push:
+    branches: [main]
+    paths: ["Containerfile", "build/**", ".github/workflows/images.yml"]
+  pull_request:
+    paths: ["Containerfile", "build/**", ".github/workflows/images.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: fedora,             base: "quay.io/fedora/fedora-bootc:44" }
+          - { name: bazzite,            base: "ghcr.io/ublue-os/bazzite:stable" }
+          - { name: bazzite-gnome,      base: "ghcr.io/ublue-os/bazzite-gnome:stable" }
+          - { name: bazzite-deck,       base: "ghcr.io/ublue-os/bazzite-deck:stable" }
+          - { name: bazzite-deck-gnome, base: "ghcr.io/ublue-os/bazzite-deck-gnome:stable" }
+          - { name: aurora,             base: "ghcr.io/ublue-os/aurora:stable" }
+          - { name: bluefin,            base: "ghcr.io/ublue-os/bluefin:stable" }
+          - { name: bluefin-lts,        base: "ghcr.io/ublue-os/bluefin:lts" }
+    steps:
+      - name: Free disk space
+        # ublue base images unpack to 15 GB and more.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune -af >/dev/null
+          df -h /
+
+      - uses: actions/checkout@v5
+
+      - name: Build
+        id: build
+        run: |
+          # Log in first: the kernel image may still be a private package.
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          image="ghcr.io/$owner/ps5-${{ matrix.name }}"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          sudo podman build \
+            --build-arg BASE_IMAGE="${{ matrix.base }}" \
+            --build-arg KERNEL_IMAGE="ghcr.io/$owner/ps5-kernel:latest" \
+            --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
+            --label "org.opencontainers.image.title=ps5-${{ matrix.name }}" \
+            --label "dev.ps5-bootc.base=${{ matrix.base }}" \
+            -t "$image:latest" .
+
+      - name: Push
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: |
+          date_tag="$(date -u +%Y%m%d)"
+          sudo podman tag "$IMAGE:latest" "$IMAGE:$date_tag"
+          sudo podman push "$IMAGE:latest"
+          sudo podman push "$IMAGE:$date_tag"

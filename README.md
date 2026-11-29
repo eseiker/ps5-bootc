@@ -1,0 +1,83 @@
+# ps5-bootc
+
+bootc images for the PlayStation 5: any Fedora or EL bootc image
+(Bazzite, Aurora, Bluefin, Bluefin LTS, plain fedora-bootc) with the PS5
+kernel. Updates and rollback work as on any bootc system
+(`bootc upgrade`, `bootc rollback`).
+
+The kernel is [ps5-linux-patches](https://github.com/ps5-linux/ps5-linux-patches),
+compiled with the kernel builder of
+[ps5-linux-image](https://github.com/ps5-linux/ps5-linux-image).
+
+## How it boots
+
+The PS5 loader starts `bzImage` + `initrd.img` + `cmdline.txt` from a FAT
+partition. It knows nothing about bootc. So the FAT partition holds a
+fixed stage-1 (the PS5 kernel and a 1 MB busybox initramfs). Stage-1
+mounts the root, picks the default BLS entry that bootc wrote, and
+kexecs into that deployment's kernel and initramfs.
+
+```
+p2 FAT  "boot"     bzImage, initrd.img (stage-1), cmdline.txt, vram.txt
+p1 ext4 "ps5root"  bootc/ostree root, BLS entries in /boot/loader/entries
+```
+
+Updates never touch the FAT partition. To boot the rollback deployment
+once, add `ps5boot.entry=2` to `cmdline.txt` from another computer.
+`ps5boot.shell` opens a shell in stage-1. See `stage1/init`.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `kernel/` | Kernel build: upstream config + `bootc.config`, repacked as `ghcr.io/<owner>/ps5-kernel` |
+| `stage1/` | Stage-1 initramfs (busybox + kexec), shipped inside the kernel image |
+| `Containerfile`, `build/` | The PS5 layer, the same for every variant |
+| `disk/` | Writes the USB image |
+| `tests/` | Stage-1 test with a stub kexec |
+
+A variant is one line in `.github/workflows/images.yml`: a name and a base
+image.
+
+What the PS5 layer changes on top of the base image:
+
+1. Replaces the stock kernel with the PS5 kernel. dnf also removes the
+   akmods `kmod-*` packages that depend on the stock kernel; they cannot
+   load into another kernel version anyway.
+2. Stores the Oberon GPU firmware (`cyan_skillfish*`) uncompressed. The
+   PS5 amdgpu patches write into the firmware buffer, and firmware
+   decompressed from `.xz` is read-only.
+3. Adds kernel arguments (`build/kargs.toml`), a mount for the FAT
+   partition at `/boot/efi`, and the PS5 wifi and Bluetooth helpers.
+4. Rebuilds the initramfs.
+
+## Build locally
+
+On an x86_64 Linux host with root podman:
+
+```sh
+sudo bash kernel/build.sh                 # or STAGING=<kernel-builder staging dir>
+sudo podman build --build-arg BASE_IMAGE=ghcr.io/ublue-os/bazzite:stable \
+    --build-arg KERNEL_IMAGE=localhost/ps5-kernel:latest -t ps5-bazzite .
+sudo bash disk/make-disk.sh localhost/ps5-bazzite ps5-bazzite.img 24000
+sudo bash tests/stage1-test.sh
+```
+
+On an arm64 host with rosetta (for example OrbStack), image builds work
+with `--build-arg LINT=0`. Disks cannot be built there:
+`bootc container lint` and `bootc install` fail under rosetta with
+`Function not implemented (os error 38)`, and under qemu-user with
+`setns: Invalid argument` (bootc enters the host mount namespace). Build
+disks in CI (`disk` workflow) or on x86_64.
+
+## Not done yet
+
+- Not booted on a PS5 yet.
+- Debian (bootcrew/mono) and other non-RPM bases. They use the composefs
+  backend, where `bootc install --bootloader=none` is not supported.
+- PS5 Pro GPU firmware. Upstream `ps5-stage-gpu-firmware` rewrites
+  `/boot/efi/initrd.img`, which is the stage-1 here, so `kernel/repack.sh`
+  leaves it out.
+- The package database does not know the PS5 kernel. Layering a package
+  that requires `kernel` would pull the stock kernel back in.
+- Image signing.
