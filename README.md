@@ -45,7 +45,11 @@ once, add `ps5boot.entry=2` to `cmdline.txt` from another computer.
 | `tests/` | Stage-1 test with a stub kexec |
 
 A variant is one line in `.github/workflows/images.yml`: a name and a base
-image.
+image. `fedora` is the exception: it follows Fedora's support policy and
+is built from the two newest current releases (Bodhi), as
+`ps5-fedora:<release>`, with `:latest` on the newer one. When a new Fedora
+release comes out, the oldest one stops getting builds; move to a newer
+one with `bootc switch ghcr.io/<owner>/ps5-fedora:<release>`.
 
 What the PS5 layer changes on top of the base image:
 

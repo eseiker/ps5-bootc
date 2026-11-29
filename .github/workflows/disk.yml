@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       variant:
-        description: variant name, as in images.yml
+        description: variant name, as in images.yml, with an optional tag (fedora:44)
         required: true
         default: bazzite
       size_mb:
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   disk:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Free disk space
         run: |
@@ -32,19 +32,25 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Write image
+        id: write
+        env:
+          VARIANT: ${{ inputs.variant }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq dosfstools e2fsprogs >/dev/null
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-${{ inputs.variant }}:latest"
+          case "$VARIANT" in *:*) ref="$VARIANT" ;; *) ref="$VARIANT:latest" ;; esac
+          name="ps5-${VARIANT//:/-}"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-$ref"
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           sudo podman pull "$image"
           # /mnt has more free space than / on hosted runners.
-          sudo bash disk/make-disk.sh "$image" "/mnt/ps5-${{ inputs.variant }}.img" "${{ inputs.size_mb }}"
-          sudo xz -T0 -3 "/mnt/ps5-${{ inputs.variant }}.img"
+          sudo bash disk/make-disk.sh "$image" "/mnt/$name.img" "${{ inputs.size_mb }}"
+          sudo xz -T0 -3 "/mnt/$name.img"
           ls -lh /mnt/*.img.xz
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ps5-${{ inputs.variant }}
-          path: /mnt/ps5-${{ inputs.variant }}.img.xz
+          name: ${{ steps.write.outputs.name }}
+          path: /mnt/${{ steps.write.outputs.name }}.img.xz
           compression-level: 0
           retention-days: 7
