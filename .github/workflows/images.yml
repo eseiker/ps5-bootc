@@ -82,10 +82,19 @@ jobs:
         run: |
           sudo podman run --rm "$IMAGE:latest" rpm -q kernel-ps5 kernel-ps5-core kernel-ps5-modules ps5-platform
           # The stock kernel must be refused, not installed next to ours.
+          # Ask for it by NEVRA: the bare name "kernel-core" is already met
+          # by kernel-ps5-core. Some bases (Bazzite) exclude the stock kernel
+          # from their repos; then there is nothing to pull in.
           # --assumeno exits non-zero either way, so read the reason.
-          out="$(sudo podman run --rm "$IMAGE:latest" dnf --assumeno install kernel-core 2>&1 || true)"
+          out="$(sudo podman run --rm "$IMAGE:latest" bash -c '
+            # dnf4 ends each --qf line with a newline, dnf5 does not.
+            nevra="$(dnf -q repoquery --available --latest-limit=1 \
+              --qf "%{name}-%{evr}.%{arch} " kernel-core | tr -s " " "\n" | grep "^kernel-core-" | head -n 1)"
+            if [ -z "$nevra" ]; then echo "no stock kernel-core in the enabled repos"; exit 0; fi
+            echo "stock kernel: $nevra"
+            dnf --assumeno install "$nevra"' 2>&1 || true)"
           echo "$out"
-          echo "$out" | grep -q 'ps5-platform.*conflicts'
+          echo "$out" | grep -q -e 'ps5-platform.*conflicts' -e '^no stock kernel-core in the enabled repos$'
 
       - name: Push
         if: github.event_name != 'pull_request'
