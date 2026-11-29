@@ -11,9 +11,12 @@ kargs = [
     "preempt=full",
     "amdgpu.dpm=0",
     "amdgpu.gpu_recovery=0",
-    # Not from upstream cmdline.txt. Bluetooth pairing needs it, and
-    # Bazzite's first-boot hardware setup would otherwise add it and reboot.
-    "bluetooth.disable_ertm=1",
+    # Not from upstream cmdline.txt. With ERTM off the DualSense pairs and
+    # connects but its HID channel never opens, so no input device appears
+    # (seen on a PS5 Slim; ps5-cachyos-setup reports the same). Bazzite's
+    # first-boot hardware setup adds disable_ertm=1 and reboots unless the
+    # kargs already name disable_ertm, so say =0 rather than leave it out.
+    "bluetooth.disable_ertm=0",
     # Not from upstream either: the kernel config turns btusb autosuspend
     # on, and the patches turn it off for the IW620 only. A suspended
     # MediaTek chip can take the Salina xHCI down with it. The udev rules
