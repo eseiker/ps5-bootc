@@ -90,6 +90,8 @@ ls "$MNT/root/boot/loader/entries/"
 # Mount point for boot-efi.mount. /boot is read-only on the booted system,
 # so systemd cannot create it there, and with --bootloader=none bootc
 # does not either. /boot is shared by all deployments, so once is enough.
+# bootc leaves the filesystem remounted read-only when it finishes.
+mount -o remount,rw "$MNT/root"
 mkdir "$MNT/root/boot/efi"
 
 echo "=== PS5 boot partition ==="
