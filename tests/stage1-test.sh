@@ -183,8 +183,8 @@ run "ps5boot.wait=12"
 expect "no ps5boot.root=: falls back to ps5root-m2" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 e2label "$LOOP" "$LABEL"
 
-# The installer layer (stage1/installer), here a stub that records its
-# argument, runs only when the root is missing and the payload's
+# The installer (ps5-m2-install auto), here a stub that records its
+# arguments, runs only when the root is missing and the payload's
 # /ps5-install.conf is there.
 cat > "$W/installer" <<'EOF2'
 #!/bin/busybox sh
@@ -192,13 +192,13 @@ echo "$*" >> /out/installer.log
 EOF2
 chmod +x "$W/installer"
 echo image=ghcr.io/test/ps5-test:latest > "$W/install.conf"
-inst=(-v "$W/installer:/installer/run:ro" -v "$W/install.conf:/ps5-install.conf:ro")
+inst=(-v "$W/installer:/usr/bin/ps5-m2-install:ro" -v "$W/install.conf:/ps5-install.conf:ro")
 rm -f "$W/installer.log"
 run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" "${inst[@]}"
 expect "root there: boots, with the installer in" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 if [ -e "$W/installer.log" ]; then echo "FAIL installer ran with the root there"; fail=1; fi
 run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1" "${inst[@]}"
-if [ "$(cat "$W/installer.log" 2>/dev/null)" = "LABEL=missing$$" ]; then
+if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=missing$$" ]; then
     echo "ok   root missing: installer runs with the root spec"
 else
     echo "FAIL installer: $(cat "$W/installer.log" 2>&1)"; fail=1
@@ -206,22 +206,22 @@ fi
 # dryrun=1: the installer runs first even with the root there, then it boots.
 printf 'image=ghcr.io/test/ps5-test:latest\ndryrun=1\n' > "$W/dry.conf"
 rm -f "$W/installer.log"
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" -v "$W/installer:/installer/run:ro" -v "$W/dry.conf:/ps5-install.conf:ro"
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" -v "$W/installer:/usr/bin/ps5-m2-install:ro" -v "$W/dry.conf:/ps5-install.conf:ro"
 expect "dryrun: boots after the installer" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
-if [ "$(cat "$W/installer.log" 2>/dev/null)" = "LABEL=$LABEL" ]; then
+if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=$LABEL" ]; then
     echo "ok   dryrun: installer ran once"
 else
     echo "FAIL dryrun installer: $(cat "$W/installer.log" 2>&1)"; fail=1
 fi
 rm -f "$W/installer.log"
-run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1" -v "$W/installer:/installer/run:ro" -v "$W/dry.conf:/ps5-install.conf:ro"
-if [ "$(cat "$W/installer.log" 2>/dev/null)" = "LABEL=missing$$" ]; then
+run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1" -v "$W/installer:/usr/bin/ps5-m2-install:ro" -v "$W/dry.conf:/ps5-install.conf:ro"
+if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=missing$$" ]; then
     echo "ok   dryrun with no root: installer only once"
 else
     echo "FAIL dryrun with no root: $(cat "$W/installer.log" 2>&1)"; fail=1
 fi
 rm -f "$W/installer.log"
-run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1" -v "$W/installer:/installer/run:ro"
+run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1" -v "$W/installer:/usr/bin/ps5-m2-install:ro"
 if [ -e "$W/installer.log" ]; then
     echo "FAIL installer ran without /ps5-install.conf"; fail=1
 else

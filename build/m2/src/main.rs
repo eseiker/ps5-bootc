@@ -1,6 +1,8 @@
 //! ps5-m2-install: puts a ps5-bootc install on the PS5's M.2 SSD.
 //! Env (tests): PS5_M2_DISK, PS5_M2_PART, PS5_M2_EFI (none: leave the FAT
 //! alone), PS5_M2_MODULES, PS5_M2_STAGE1, PS5_BOOTC_REGISTRY, PS5_BOOTC_CA.
+mod auto;
+
 use ps5_image::registry::{Image, find, partition, write_partition};
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
@@ -9,6 +11,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, FileTypeExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
+use std::sync::OnceLock;
 
 const USAGE: &str = "\
 Puts a ps5-bootc install on the PS5's M.2 SSD. Run it on a PS5 booted from
@@ -41,8 +44,18 @@ unsafe extern "C" {
 
 type Res<T = ()> = Result<T, String>;
 
+/// The installer's log file, which it serves.
+static LOG_FILE: OnceLock<File> = OnceLock::new();
+
+fn out(line: &str) {
+    println!("{line}");
+    if let Some(mut f) = LOG_FILE.get() {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
 fn log(msg: &str) {
-    println!("ps5-m2-install: {msg}");
+    out(&format!("ps5-m2-install: {msg}"));
 }
 
 fn env(name: &str) -> Option<String> {
@@ -68,13 +81,16 @@ fn main() {
         ["init"] => init(yes),
         ["install"] => install(None, yes, dry),
         ["install", image] => install(Some(image), yes, dry),
+        ["auto", root] => auto::run(root),
+        ["serve-log"] => auto::serve_log(),
+        [event @ ("deconfig" | "bound" | "renew" | "leasefail" | "nak")] => Ok(auto::dhcp_event(event)),
         _ => {
             eprintln!("{USAGE}");
             exit(2);
         }
     };
     if let Err(e) = r {
-        eprintln!("ps5-m2-install: {e}");
+        log(&e);
         exit(1);
     }
 }
@@ -242,7 +258,9 @@ fn mounted(dir: &str) -> bool {
 }
 
 fn run(cmd: &str, args: &[&str], ok_up_to: i32) -> Res {
-    let s = Command::new(cmd).args(args).status().map_err(|e| format!("{cmd}: {e}"))?;
+    let o = Command::new(cmd).args(args).output().map_err(|e| format!("{cmd}: {e}"))?;
+    String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).lines().for_each(out);
+    let s = o.status;
     match s.code() {
         Some(c) if c <= ok_up_to => Ok(()),
         _ => Err(format!("{cmd} {} failed ({s})", args.join(" "))),
@@ -384,7 +402,7 @@ fn fix_entries(dir: &Path) -> Res {
                         .map(|a| if a.starts_with("root=") { format!("root=LABEL={LABEL}") } else { a.to_string() })
                         .collect();
                     let l = format!("options {}", args.join(" "));
-                    println!("{l}");
+                    out(&l);
                     l + "\n"
                 }
                 None => format!("{l}\n"),

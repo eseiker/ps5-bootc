@@ -22,7 +22,7 @@ use std::thread::sleep;
 use std::time::Duration;
 
 const MNT: &str = "/mnt";
-const INSTALLER: &str = "/installer/run";
+const INSTALLER: &str = "/usr/bin/ps5-m2-install";
 const INSTALL_CONF: &str = "/ps5-install.conf";
 const BT_SYNC: &str = "/ps5-bt-sync.json";
 const VIOLA: [&str; 8] = ["ce", "me", "mec", "mec2", "pfp", "rlc", "sdma", "sdma1"];
@@ -84,7 +84,11 @@ fn find(spec: &str) -> Option<PathBuf> {
 
 /// The payload's installer; with no network it reboots after 5 s.
 fn run_installer(root: &str) -> bool {
-    match Command::new(INSTALLER).arg(root).status().map(|s| s.code()) {
+    match Command::new(INSTALLER)
+        .args(["auto", root])
+        .status()
+        .map(|s| s.code())
+    {
         Ok(Some(0)) => true,
         Ok(Some(2)) => {
             log!("rebooting in 5 s");

@@ -8,7 +8,7 @@ W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 mkdir "$W/r"
 (cd "$W/r" && zstd -dc "$IMG" | cpio -id --quiet)
-for f in init installer/run installer/udhcpc installer/modules.list usr/bin/ps5-m2-install; do
+for f in init installer/modules.list usr/bin/ps5-m2-install; do
     [ -e "$W/r/$f" ] || { echo "missing /$f" >&2; exit 1; }
 done
 check='
@@ -21,6 +21,11 @@ check='
     wpa_supplicant -v | head -1
     ps5-m2-install --help | head -1
     ps5-m2-install install ghcr.io/eseiker/ps5-bazzite:latest --dry-run
+    # The installer itself, as far as a container goes: its settings,
+    # ghcr.io and its log on port 80.
+    printf "image=ghcr.io/eseiker/ps5-bazzite:latest\\ndryrun=1\\n" > /ps5-install.conf
+    PS5_M2_NET=eth0 ps5-m2-install auto LABEL=ps5root-m2
+    wget -q -O - http://127.0.0.1/ | grep "dryrun: ghcr.io work"
 '
 # The container's DNS, for the chroot.
 # shellcheck disable=SC2016 # $CHECK expands in the container

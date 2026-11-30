@@ -99,7 +99,7 @@ jobs:
       - name: M.2 installer on files
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs fdisk zstd >/dev/null
-          (cd build/m2 && cargo build --release --locked -q)
+          (cd build/m2 && cargo test --locked -q && cargo build --release --locked -q)
           sudo M2="$PWD/build/m2/target/release/ps5-m2-install" bash tests/m2-test.sh
 
   tests-ok:

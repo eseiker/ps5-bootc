@@ -1,6 +1,6 @@
 #!/bin/sh
 # In an Alpine container: stage-1, and optionally the installer (stage-1
-# + stage1/installer + ps5-m2-install + network modules from $3), and
+# + ps5-m2-install + the modules of stage1/installer/modules from $3), and
 # ps5-m2-install itself next to it.
 # Usage: mkinitramfs.sh <out.img> [<installer.img> <modules root>|none]
 set -eu
@@ -59,11 +59,11 @@ pack "$R" "$1"
 
 [ -n "${2:-}" ] || exit 0
 
-# Installer. busybox-extras: httpd for the progress page.
+# Installer: ps5-m2-install auto.
 build /m2/Cargo.toml ps5-m2-install
 apk add --no-cache e2fsprogs e2fsprogs-extra kmod \
-    wpa_supplicant wireless-regdb busybox-extras linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
-for b in e2fsck tune2fs resize2fs wpa_supplicant busybox-extras; do
+    wpa_supplicant wireless-regdb linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
+for b in e2fsck tune2fs resize2fs wpa_supplicant; do
     p="$(command -v "$b")" || { echo "no $b" >&2; exit 1; }
     copy_bin "$R" "$p"
 done
@@ -77,7 +77,6 @@ ln -s /proc/mounts "$R/etc/mtab"
 for d in "$R/usr/bin" "$(dirname "$2")"; do
     install -m 0755 "/tmp/target/$target/release/ps5-m2-install" "$d/"
 done
-install -m 0755 /src/installer/run /src/installer/udhcpc "$R/installer/"
 
 # Modules and firmware, uncompressed for busybox insmod, in load order.
 : > "$R/installer/modules.list"
