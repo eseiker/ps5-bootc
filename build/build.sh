@@ -76,6 +76,10 @@ ln -sf ../ps5-bt-sync-stage1.service \
     /usr/lib/systemd/system/bluetooth.service.wants/ps5-bt-sync-stage1.service
 mkdir -p /usr/lib/systemd/system/local-fs.target.wants
 ln -sf ../boot-efi.mount /usr/lib/systemd/system/local-fs.target.wants/boot-efi.mount
+for u in bootloader-update greenboot-healthcheck greenboot-set-rollback-trigger; do
+    [ -f "/usr/lib/systemd/system/$u.service" ] || continue
+    install -D -m 0644 /ctx/no-grub.conf "/usr/lib/systemd/system/$u.service.d/10-ps5.conf"
+done
 # Warm reboot: a firmware reboot leaves a PS5 at "no signal", so every
 # reboot kexecs into stage-1 instead. Bazzite's first-boot hardware setup
 # and `bootc upgrade` both end in a reboot.
