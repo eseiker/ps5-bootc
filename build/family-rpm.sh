@@ -82,6 +82,14 @@ ensure_first_user_setup() {
     fi
     # Enabled in /etc, so that it can disable itself after the first run.
     systemctl enable initial-setup.service
+    # Bazzite's deck images write SDDM's autologin user (uid 1000) before
+    # the display manager starts. On the first boot that ran before
+    # initial-setup made the user, so autologin only worked after a reboot.
+    if [ -e /usr/lib/systemd/system/bazzite-autologin.service ]; then
+        mkdir -p /usr/lib/systemd/system/bazzite-autologin.service.d
+        printf '[Unit]\nAfter=initial-setup.service\n' \
+            > /usr/lib/systemd/system/bazzite-autologin.service.d/10-ps5-initial-setup.conf
+    fi
 }
 
 install_initial_setup_text_fallback() {
