@@ -157,6 +157,20 @@ rm -f "$W/initrd.list"
 run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" -e PS5BOOT_PCI=/out/pci-13c0 "${viola[@]}"
 expect "not a Pro: deployment's initramfs as it is" "--initrd=/mnt/boot/ostree/default-new/initramfs-7.3.3.img"
 
+# The IW620 Wi-Fi firmware the loader put into the initramfs (from
+# /data) goes to the deployment's /var.
+echo iw620 > "$W/iw620.bin"
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" \
+    -v "$W/iw620.bin:/lib/firmware/nxp/pcieuartiw620_combo_v1.bin:ro"
+expect "boots with the Wi-Fi firmware" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+mount -o ro "$LOOP" "$W/mnt"
+if cmp -s "$W/iw620.bin" "$W/mnt/ostree/deploy/default/var/lib/ps5-bootc/firmware/nxp/pcieuartiw620_combo_v1.bin"; then
+    echo "ok   Wi-Fi firmware kept in /var"
+else
+    echo "FAIL Wi-Fi firmware not kept"; fail=1
+fi
+umount "$W/mnt"
+
 run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1"
 if [ -e "$W/kexec.log" ]; then
     echo "FAIL missing root: kexec ran"; fail=1

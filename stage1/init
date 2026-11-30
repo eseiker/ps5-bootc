@@ -209,6 +209,21 @@ if is_pro; then
     fi
 fi
 
+# The IW620 Wi-Fi firmware of the first PS5, which the ps5-bootc loader
+# started from /data/ps5-linux/ puts into this initramfs (from a stick,
+# the root reads it on the FAT partition). Keep it in the deployment's
+# /var, where ps5-stage-firmware.service finds it (build/wifi).
+IW620=nxp/pcieuartiw620_combo_v1.bin
+if [ -s "/lib/firmware/$IW620" ] && [ -n "$var" ] &&
+    ! cmp -s "/lib/firmware/$IW620" "$var/lib/ps5-bootc/firmware/$IW620"; then
+    if mount -o remount,rw /mnt && mkdir -p "$var/lib/ps5-bootc/firmware/${IW620%/*}" &&
+        cp "/lib/firmware/$IW620" "$var/lib/ps5-bootc/firmware/$IW620"; then
+        log "kept the Wi-Fi firmware in /var"
+    else
+        log "could not keep the Wi-Fi firmware in /var"
+    fi
+fi
+
 log "booting ${title:-$conf}"
 [ -n "$EXTRA" ] && log "extra kernel arguments: $EXTRA"
 kexec -l "$kernel" --initrd="$initrd" --command-line="$options" ||

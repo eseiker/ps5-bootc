@@ -61,6 +61,11 @@ install -D -m 0644 /ctx/boot-efi-device.conf \
 install -D -m 0644 /ctx/boot-efi.rules /usr/lib/udev/rules.d/70-ps5-boot-efi.rules
 install -D -m 0644 /ctx/bluetooth/70-ps5-bluetooth.rules \
     /usr/lib/udev/rules.d/70-ps5-bluetooth.rules
+# The IW620 Wi-Fi firmware that stage-1 keeps when there is no stick.
+[ -f /usr/lib/systemd/system/ps5-stage-firmware.service ] ||
+    { echo "no ps5-stage-firmware.service" >&2; exit 1; }
+install -D -m 0644 /ctx/wifi/10-ps5-bootc.conf \
+    /usr/lib/systemd/system/ps5-stage-firmware.service.d/10-ps5-bootc.conf
 # PS5 OS pairings that stage-1 passes on when there is no stick.
 [ -x /usr/libexec/ps5/ps5-bt-sync ] || { echo "no /usr/libexec/ps5/ps5-bt-sync" >&2; exit 1; }
 install -D -m 0755 /ctx/bluetooth/ps5-bt-sync-stage1 /usr/libexec/ps5/ps5-bt-sync-stage1

@@ -28,8 +28,9 @@ p1 ext4 "ps5root"  bootc/ostree root, BLS entries in /boot/loader/entries
 
 The loader itself (`ps5-linux-loader.elf`) is built daily from upstream
 main by the `loader` workflow, with the patches in `payload/loader` (it
-also looks in `/data/ps5-linux/`, passes the Bluetooth pairings on
-from there, and passes the PS5 Pro GPU firmware on, see [PS5 Pro](#ps5-pro)),
+also looks in `/data/ps5-linux/`, passes the Bluetooth pairings and the
+first PS5's Wi-Fi firmware on from there, and passes the PS5 Pro GPU
+firmware on, see [PS5 Pro](#ps5-pro)),
 and served on GitHub Pages, together with this repository's payloads, as a
 [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager)
 custom repository. Add `https://eseiker.github.io/ps5-bootc/payloads.json`
@@ -204,15 +205,17 @@ repository). It copies the boot files from the stick to
 when no stick has them. Then the stick can come out. Linux cannot reach
 `/data`, so `cmdline.txt` is edited there from PS5 OS. Bluetooth
 pairings from PS5 OS still come over: the loader puts them into the
-initrd, and stage-1 hands them to the root. See
+initrd, and stage-1 hands them to the root. So does the IW620 Wi-Fi
+firmware of the first PS5, which the loader dumps beside the boot files
+and Linux otherwise copies from the stick. See
 [payload/data-boot](payload/data-boot/README.md).
 
 ### Install with nothing but the PS5
 
 Without any stick, the `ps5-bootc-data-boot` payload and stage-1 do the
-whole install, over ethernet or the Wi-Fi PS5 OS uses (on the PS5 Slim's
-MediaTek MT7961 and the PS5 Pro's MT7925; not yet on the IW620 of the
-first PS5). **This erases
+whole install, over ethernet or the Wi-Fi PS5 OS uses (the PS5 Slim's
+MediaTek MT7961, the PS5 Pro's MT7925 or the first PS5's NXP IW620).
+**This erases
 the SSD, and PS5 OS cannot use it for games any more.**
 
 1. Fit the SSD and format it in PS5 OS (Settings → Storage → M.2 SSD
@@ -384,7 +387,7 @@ protections of any device. This repository has no exploit code of its
 own. The loader on Pages is upstream ps5-linux-loader, built so that users
 of these images do not have to build it, with two patches that only add
 a place to look for the Linux boot files and pass the Bluetooth
-pairings from there and the PS5 Pro GPU firmware on to Linux. Whether you may run
+pairings and the Wi-Fi and PS5 Pro GPU firmware on to Linux. Whether you may run
 any of this on your console depends on where you live and on the
 agreements you accepted. That is your responsibility.
 

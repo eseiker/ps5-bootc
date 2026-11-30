@@ -79,14 +79,16 @@ image="$(get image)"
 [ -n "$image" ] || die "no image= in ps5-install.txt"
 
 # The modules, amdgpu first, so that what follows shows on screen.
-# insmod does not read module arguments from the kernel command line as
-# modprobe does; pass them on. amdgpu gets those of build/kargs.toml,
-# which the command line of a stick-less install does not have.
+# insmod does not read module arguments from modprobe.d or the kernel
+# command line as modprobe does; pass them on. amdgpu gets those of
+# build/kargs.toml, which the command line of a stick-less install does
+# not have, and moal those of the kernel package's modprobe.d.
 for m in $(cat /installer/modules.list); do
     case "$m" in
         amdgpu) args="dpm=0 gpu_recovery=0" ;;
         *) args= ;;
     esac
+    args="$args $(sed -n "s/^$m[[:space:]]\{1,\}//p" /installer/modprobe.conf 2>/dev/null | tr '\n' ' ')"
     for a in $(cat /proc/cmdline); do
         case "$a" in "$(echo "$m" | tr - _)".*) args="$args ${a#*.}" ;; esac
     done
