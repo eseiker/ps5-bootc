@@ -11,7 +11,8 @@
     { "name": "bluefin",            "base": "ghcr.io/ublue-os/bluefin:stable" },
     { "name": "bluefin-dx",         "base": "ghcr.io/ublue-os/bluefin-dx:stable" },
     { "name": "bluefin-lts",        "base": "ghcr.io/ublue-os/bluefin:lts" },
-    { "name": "bluefin-dx-lts",     "base": "ghcr.io/ublue-os/bluefin-dx:lts" }
+    { "name": "bluefin-dx-lts",     "base": "ghcr.io/ublue-os/bluefin-dx:lts" },
+    { "name": "arch",               "base": "ghcr.io/bootcrew/arch-bootc:latest" }
   ],
   "per_release": [
     { "name": "fedora-base",       "base": "ghcr.io/blue-build/base-images/fedora-base" },

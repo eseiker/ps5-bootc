@@ -21,27 +21,9 @@ STOCK=6.17.9-300.fc44.x86_64
 KVER=7.3.3-ps5
 
 echo "=== fake kernel tree ==="
-S="$W/staging"
-M="$S/lib/modules/$KVER"
-mkdir -p "$M/kernel/drivers/gpu" "$M/extra/ps5-iw620" "$S/boot" "$S/usr/local/sbin" \
-    "$S/etc/systemd/system/multi-user.target.wants" "$S/etc/modprobe.d" "$S/etc/modules-load.d"
-echo ko > "$M/kernel/drivers/gpu/amdgpu.ko.xz"
-echo ko > "$M/extra/ps5-iw620/moal.ko"
-for f in modules.order modules.builtin modules.builtin.modinfo modules.dep modules.dep.bin modules.alias; do
-    echo x > "$M/$f"
-done
-echo bzImage > "$S/boot/bzImage"
-echo map > "$S/System.map"
-echo config > "$S/.config"
-printf '#!/bin/sh\n' > "$S/usr/local/sbin/ps5-bt-quiet"
-chmod +x "$S/usr/local/sbin/ps5-bt-quiet"
-printf '[Service]\nExecStart=/usr/local/sbin/ps5-bt-quiet\n' > "$S/etc/systemd/system/ps5-bt-quiet.service"
-ln -s ../ps5-bt-quiet.service "$S/etc/systemd/system/multi-user.target.wants/ps5-bt-quiet.service"
-echo 'options moal x' > "$S/etc/modprobe.d/moal.conf"
-echo moal > "$S/etc/modules-load.d/moal"
-bash "$ROOT/kernel/repack.sh" "$S" "$W/rootfs"
-mkdir -p "$W/rootfs/usr/lib/ps5-boot"
-echo stage1 > "$W/rootfs/usr/lib/ps5-boot/stage1.img"
+# shellcheck source=tests/fake-kernel.sh
+. "$HERE/fake-kernel.sh"
+fake_kernel "$W" "$KVER"
 RPM_RELEASE=1.test bash "$ROOT/kernel/rpm.sh" "$W/rootfs" "$W/ps5" >/dev/null 2>"$W/rpmbuild.log" ||
     { cat "$W/rpmbuild.log" >&2; exit 1; }
 

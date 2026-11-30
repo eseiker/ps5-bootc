@@ -104,6 +104,7 @@ Each is `ghcr.io/<owner>/ps5-<name>`, one line in
 | `aurora`, `aurora-dx`, `bluefin`, `bluefin-dx` | `ghcr.io/ublue-os/<name>:stable` | `:latest` |
 | `bluefin-lts`, `bluefin-dx-lts` | `ghcr.io/ublue-os/bluefin(-dx):lts` (EL) | `:latest` |
 | `fedora-base`, `fedora-silverblue`, `fedora-kinoite`, `fedora-cosmic` | [BlueBuild base images](https://github.com/blue-build/base-images) | `:<release>`, `:latest` |
+| `arch` | bootcrew's `ghcr.io/bootcrew/arch-bootc:latest` | `:latest` |
 
 BlueBuild variants are built for the two newest current Fedora releases;
 move on with `bootc switch ghcr.io/<owner>/ps5-<name>:<release>`.
@@ -113,6 +114,10 @@ drops akmods built for the stock one) and adds kernel arguments, warm
 reboot and the Wi-Fi/Bluetooth helpers. `ps5-platform` conflicts with every
 other kernel, so `dnf install` and `rpm-ostree install` never pull the
 stock kernel back in.
+
+`arch` gets the same files as one pacman package, `linux-ps5`, which
+provides `linux` and conflicts with Arch's kernels. It has no desktop:
+wired DHCP and SSH, and first boot asks for a user on the console.
 
 ## Install
 
@@ -261,7 +266,7 @@ ps5-bootc only packages other people's work:
   [ps5-payloads-mirror](https://github.com/itsPLK/ps5-payloads-mirror) by
   itsPLK.
 - [Universal Blue](https://universal-blue.org/), [Fedora](https://fedoraproject.org/),
-  CentOS, [bootc](https://github.com/bootc-dev/bootc),
+  CentOS, [bootcrew](https://github.com/bootcrew/mono), [bootc](https://github.com/bootc-dev/bootc),
   [Open Gaming Collective](https://github.com/OpenGamingCollective),
   [Alpine Linux](https://alpinelinux.org/).
 - [Inter](https://rsms.me/inter/) by Rasmus Andersson, the boot menu's

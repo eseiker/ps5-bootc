@@ -5,9 +5,10 @@ set -xeuo pipefail
 . /etc/os-release
 case " ${ID:-} ${ID_LIKE:-} " in
     *" fedora "*|*" rhel "*|*" centos "*) FAMILY=rpm ;;
+    *" arch "*) FAMILY=pacman ;;
     *)
         echo "unsupported base image: ID=${ID:-} ID_LIKE=${ID_LIKE:-}" >&2
-        echo "only Fedora and EL bootc images are supported so far" >&2
+        echo "only Fedora, EL and Arch bootc images are supported so far" >&2
         exit 1
         ;;
 esac
@@ -26,15 +27,20 @@ done
 [ "$(ls /usr/lib/modules)" = "$KVER" ]
 
 # The PS5 amdgpu patches write into the firmware buffer, read-only when
-# decompressed from .xz. Blobs are linked, so decompress all, then swap.
+# decompressed from .xz or .zst (Arch). Blobs are linked, so decompress all,
+# then swap.
 if cd /usr/lib/firmware/amdgpu 2>/dev/null; then
-    for f in cyan_skillfish*.xz; do
-        [ -e "$f" ] && xz -dc "$(readlink -f "$f")" > "${f%.xz}.new"
+    for f in cyan_skillfish*.xz cyan_skillfish*.zst; do
+        [ -e "$f" ] || continue
+        case "$f" in
+            *.xz) xz -dc "$(readlink -f "$f")" > "${f%.*}.new" ;;
+            *) zstd -q -dc "$(readlink -f "$f")" > "${f%.*}.new" ;;
+        esac
     done
-    for f in cyan_skillfish*.xz; do
-        [ -e "${f%.xz}.new" ] || continue
+    for f in cyan_skillfish*.xz cyan_skillfish*.zst; do
+        [ -e "${f%.*}.new" ] || continue
         rm -f "$f"
-        mv "${f%.xz}.new" "${f%.xz}"
+        mv "${f%.*}.new" "${f%.*}"
     done
     cd /
 fi

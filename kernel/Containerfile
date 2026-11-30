@@ -1,3 +1,4 @@
-# /rpm/*.rpm from rpm.sh; variants install them (build/family-rpm.sh).
+# /rpm/*.rpm from rpm.sh, /pacman/*.pkg.tar.zst from pacman.sh: the same files
+# for each family's package manager (build/family-*.sh).
 FROM scratch
 COPY . /
