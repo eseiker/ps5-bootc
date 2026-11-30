@@ -46,18 +46,17 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq dosfstools e2fsprogs fdisk >/dev/null
           sudo bash tests/disk-test.sh
 
-  reinstall:
+  ps5-bootc:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
-      - name: Reinstall payload's writer on the host
+      - name: Toolchain
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs fdisk libzstd-dev zstd dosfstools mtools >/dev/null
-          bash tests/reinstall-test.sh
-      - name: Data-boot payload's boot files out of a disk image, on the host
-        run: bash tests/data-boot-test.sh
-      - name: Reinstall payload's HTTPS client against ghcr.io
-        run: bash tests/reinstall-net-test.sh
+          sudo apt-get update -qq && sudo apt-get install -y -qq zstd cpio dosfstools mtools fdisk e2fsprogs >/dev/null
+          rustup toolchain install
+        working-directory: payload/ps5-bootc
+      - name: The payload on the host, against a stand-in registry, then ghcr.io
+        run: GHCR_IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-bazzite:latest" bash tests/ps5-bootc-test.sh
 
   m2:
     runs-on: ubuntu-26.04

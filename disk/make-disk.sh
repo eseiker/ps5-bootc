@@ -2,7 +2,7 @@
 # Usage: sudo disk/make-disk.sh <image> <out.img> [size-MB]
 #   p1 ext4 ps5root  bootc root
 #   p2 vfat ps5boot  bzImage, initrd.img (stage-1), cmdline.txt, vram.txt,
-#                    install.img (for data-boot)
+#                    install.img (for the payload)
 # Without a size: content + MARGIN_MB; ps5-grow-root grows it on first boot.
 # Env: TARGET_IMGREF, BOOT_MB, MARGIN_MB, WORK_MB, PODMAN, INSTALLER (a
 # native bootc image where the host cannot run <image>'s bootc).
@@ -79,7 +79,7 @@ IMG_MNT="$("$PODMAN" image mount "$IMAGE")"
 mount "${LOOP}p2" "$MNT/boot-fat"
 cp "$IMG_MNT"/usr/lib/modules/*/vmlinuz "$MNT/boot-fat/bzImage"
 cp "$IMG_MNT/usr/lib/ps5-boot/stage1.img" "$MNT/boot-fat/initrd.img"
-# For data-boot; an 8.3 name, as it reads the FAT without long names.
+# For the payload; an 8.3 name, as it reads the FAT without long names.
 if [ -f "$IMG_MNT/usr/lib/ps5-boot/installer.img" ]; then
     cp "$IMG_MNT/usr/lib/ps5-boot/installer.img" "$MNT/boot-fat/install.img"
 fi

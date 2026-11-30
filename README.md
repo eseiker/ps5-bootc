@@ -35,9 +35,12 @@ line. Reboots kexec into stage-1, since a firmware reboot leaves a PS5 at
 
 The loader (`ps5-linux-loader.elf`) is built daily from upstream main,
 with `payload/loader`'s patches (look in `/data/ps5-linux/`, pass the
-Bluetooth pairings and Wi-Fi/GPU firmware on), and served on Pages with
-this repository's payloads as a
-[ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager)
+Bluetooth pairings and Wi-Fi/GPU firmware on). The `ps5-bootc` payload
+has it built in and starts it from a web UI in the PS5 browser (also at
+`http://<PS5>:8085/`), which also reinstalls the stick, sets up booting
+without one and edits `cmdline.txt`; see
+[payload/ps5-bootc](payload/ps5-bootc/README.md). Both are on Pages, the
+payload as a [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager)
 repository: add `https://eseiker.github.io/ps5-bootc/payloads.json` under
 Settings → Manage Sources.
 
@@ -80,10 +83,9 @@ Anaconda's `initial-setup` where the desktop has none (all of Bazzite).
 
 ### Reinstall from the PS5
 
-`ps5-bootc-reinstall` (Payload Manager) writes the newest disk image of
-the image the stick follows, or the one in `ps5-reinstall.txt` on the FAT,
-onto the stick. **It erases the Linux install on the stick.** See
-[payload/reinstall](payload/reinstall/README.md).
+In the `ps5-bootc` payload, "Erase and reinstall" writes the newest disk
+image of the image the stick follows, or another one, onto the stick.
+**It erases the Linux install on the stick.**
 
 ### M.2 SSD
 
@@ -97,25 +99,25 @@ The root can live on the M.2 SSD; stage-1 finds it by
 5. Reboot. Take `ps5boot.root=` out of `cmdline.txt` to boot the stick
    again.
 
-Then `ps5-bootc-data-boot` in PS5 OS copies the boot files to
+Then the `ps5-bootc` payload's "Without a stick" copies the boot files to
 `/data/ps5-linux/`, where our loader looks when no stick has them, and the
 stick can come out.
 
 ### With nothing but the PS5
 
 1. Format the SSD in PS5 OS.
-2. Put `image=ghcr.io/eseiker/ps5-bazzite:latest` into
-   `/data/ps5-linux/ps5-install.txt` (over FTP). `wifi_ssid=` and
-   `wifi_psk=` lines are optional; otherwise PS5 OS's Wi-Fi is used.
-3. Run `ps5-bootc-data-boot`: it takes the kernel and the installer out of
-   that image's disk image on ghcr.io.
-4. Start ps5-linux-loader with ethernet or that Wi-Fi. After a 30 s
+2. In the `ps5-bootc` payload, under "Without a stick", set `image=` in
+   `ps5-install.txt` and get the boot files: the kernel and the installer
+   from that image's disk image on ghcr.io. `wifi_ssid=` and `wifi_psk=`
+   lines are optional; otherwise PS5 OS's Wi-Fi is used.
+3. Start Linux with ethernet or that Wi-Fi. After a 30 s
    countdown (turn the PS5 off to keep the SSD) it partitions the SSD,
    installs and boots the image. Progress is on screen and at
    `http://<the PS5's address>/`.
 
-It only writes an SSD with no finished install. See
-[payload/data-boot](payload/data-boot/README.md).
+It only writes an SSD with no finished install. Run again, the payload
+brings the kernel and stage-1 in `/data/ps5-linux/` up to date. Linux
+cannot read `/data`: to change `cmdline.txt` there, use the payload.
 
 ## PS5 Pro
 
@@ -158,10 +160,8 @@ ps5-bootc only packages other people's work:
   the kernel patches, image builder and helpers, IW620 driver, loader and
   logo.
 - [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) by
-  john-tornblom; [zstd](https://github.com/facebook/zstd),
-  [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) and
-  [certifi](https://github.com/certifi/python-certifi)'s CA list in the
-  payloads.
+  john-tornblom, [ps5-rust](https://github.com/neokuze/ps5-rust) by
+  neokuze, and the Rust crates in `payload/ps5-bootc/Cargo.lock`.
 - [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager) and
   [ps5-payloads-mirror](https://github.com/itsPLK/ps5-payloads-mirror) by
   itsPLK.
@@ -181,10 +181,10 @@ the licenses of what is in it:
 | `ps5-platform` RPM (helpers, stage-1, installer) | helpers: none stated upstream; GPL-2.0, GPL-3.0, MIT, Apache-2.0, BSD and others; linux-firmware's |
 | `ps5-*` bootc images | the base image's, plus the above |
 | `ps5-linux-loader.elf` | GPL-3.0 |
-| `ps5-bootc-*.elf` payloads | GPL-3.0 (SDK), Apache-2.0, BSD-3-Clause (zstd), MPL-2.0 (CA list) |
+| `ps5-bootc.elf` payload | GPL-3.0 (SDK, ps5-rust, the loader in it), and its crates' MIT, Apache-2.0, ISC and others |
 
-The sources of the loader, payloads, SDK, zstd and Mbed TLS are published
-next to the ELFs on Pages. The kernel source is this repository plus the
+The sources of the loader, the payload (with its crates) and the SDK are
+published next to the ELFs on Pages. The kernel source is this repository plus the
 upstream commit in the image label `dev.ps5-bootc.patches-ref` (and
 `dev.ps5-bootc.ogc-tag`); Alpine packages come from Alpine's aports.
 

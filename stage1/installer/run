@@ -1,6 +1,6 @@
 #!/bin/busybox sh
 # Stick-less installer, run by stage-1 when LABEL=ps5root-m2 is missing.
-# /ps5-install.conf (from data-boot): image=, time= (no RTC, TLS needs a
+# /ps5-install.conf (from the ps5-bootc payload): image=, time= (no RTC, TLS needs a
 # clock), wifi_ssid=, wifi_psk=. Only writes an SSD with no finished
 # Linux on it. Log on screen and at http://<address>/.
 # Usage: run <root spec of stage-1>
