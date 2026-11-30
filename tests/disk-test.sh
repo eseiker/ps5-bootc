@@ -63,7 +63,7 @@ before="$(df -m --output=size "$WORK/sysroot" | tail -n 1)"
 [ "$(cat "$WORK/sysroot/boot/loader/entries/ostree-1.conf")" = "title test" ]
 [ -d "$WORK/sysroot/boot/efi" ]
 
-SYSROOT="$WORK/sysroot" STAMP="$WORK/stamp" bash "$HERE/build/grow-root/ps5-grow-root"
+SYSROOT="$WORK/sysroot" STAMP="$WORK/stamp" bash "$HERE/build/rootfs/usr/libexec/ps5/ps5-grow-root"
 after="$(df -m --output=size "$WORK/sysroot" | tail -n 1)"
 echo "root: $before MiB -> $after MiB"
 [ -e "$WORK/stamp" ]
@@ -73,7 +73,7 @@ sfdisk --verify "$LOOP"
 
 echo "=== second boot: nothing to do ==="
 rm "$WORK/stamp"
-SYSROOT="$WORK/sysroot" STAMP="$WORK/stamp" bash "$HERE/build/grow-root/ps5-grow-root"
+SYSROOT="$WORK/sysroot" STAMP="$WORK/stamp" bash "$HERE/build/rootfs/usr/libexec/ps5/ps5-grow-root"
 [ -e "$WORK/stamp" ]
 [ "$(df -m --output=size "$WORK/sysroot" | tail -n 1)" = "$after" ]
 

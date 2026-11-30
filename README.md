@@ -27,7 +27,7 @@ The FAT is mounted at `/boot/efi`; updates never touch it. In
 - `ps5boot.root=` names the root: `LABEL=`, `UUID=`, `PARTLABEL=` or
   `/dev/...` (default `LABEL=ps5root`, after 10 s `LABEL=ps5root-m2`).
 - Any other argument is added to the deployment's, for one-off arguments.
-  Lasting ones belong in `build/kargs.toml`.
+  Lasting ones belong in `build/rootfs/usr/lib/bootc/kargs.d/10-ps5.toml`.
 - `ps5boot.shell` opens a shell in stage-1 (serial console only).
 
 Keep the file: without it the loader falls back to its built-in command

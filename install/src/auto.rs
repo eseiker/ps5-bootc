@@ -85,7 +85,7 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// insmod reads neither modprobe.d nor the command line. amdgpu's: build/kargs.toml.
+/// insmod reads neither modprobe.d nor the command line. amdgpu's: 10-ps5.toml.
 fn module_args(module: &str, modprobe: &str, cmdline: &str) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     if module == "amdgpu" {
