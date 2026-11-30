@@ -19,6 +19,8 @@ const CONF: &str = "/ps5-install.conf";
 const MODULES: &str = "/installer";
 pub const LOG: &str = "/tmp/ps5-install.log";
 const WPA_LOG: &str = "/tmp/wpa.log";
+/// The address udhcpc got, from dhcp_event.
+const ADDR: &str = "/tmp/ps5-install.addr";
 
 fn offline(msg: &str) -> ! {
     log(msg);
@@ -64,14 +66,10 @@ pub fn run(root: &str) -> Res {
     }
     let ssid = get(&conf, "wifi_ssid");
     let (up, wifi) = network(ssid.as_deref(), get(&conf, "wifi_psk").as_deref());
-    let addr = Command::new("ip").args(["-4", "addr", "show", "dev", &up]).output().ok().and_then(|o| {
-        let out = String::from_utf8_lossy(&o.stdout).into_owned();
-        Some(out.split_once("inet ")?.1.split(['/', ' ']).next()?.to_string())
-    });
+    let addr = fs::read_to_string(ADDR).ok();
     log(&format!("network on {up}: {}", addr.as_deref().unwrap_or("?")));
     // Its own process: the log stays there when the install fails.
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    if Command::new(me).arg("serve-log").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() {
+    if Command::new(me()).arg("serve-log").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() {
         log(&format!("progress: http://{}/", addr.as_deref().unwrap_or("?")));
     }
     if dry {
@@ -83,6 +81,10 @@ pub fn run(root: &str) -> Res {
         return Ok(());
     }
     install(Some(&image), true, false).map_err(|e| format!("{e}; install failed, start the loader again to retry"))
+}
+
+fn me() -> std::path::PathBuf {
+    std::env::current_exe().unwrap_or_else(|_| "/usr/bin/ps5-m2-install".into())
 }
 
 fn now() -> u64 {
@@ -210,7 +212,7 @@ fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>) {
     }
     // Five rounds: the cable when it has a link, then the Wi-Fi, which
     // joins in the background meanwhile.
-    let me = std::env::current_exe().unwrap_or_default();
+    let me = me();
     let wired = interfaces().into_iter().filter(|n| Some(n) != wifi.as_ref());
     let all: Vec<String> = wired.chain(wifi.clone()).collect();
     for round in 1..=5 {
@@ -244,6 +246,7 @@ pub fn dhcp_event(event: &str) {
         ok("ip", &["link", "set", &iface, "up"]);
         return;
     }
+    let _ = fs::write(ADDR, &ip);
     let (mask, bcast) = (var("mask"), var("broadcast"));
     let addr = format!("{ip}/{}", if mask.is_empty() { "24" } else { &mask });
     let mut args = vec!["addr", "add", &addr];
