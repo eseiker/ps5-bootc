@@ -168,9 +168,11 @@ if [ -n "$ssid" ]; then
         } > /tmp/wpa.conf
         ip link set "$w" up
         log "joining the Wi-Fi $ssid on $w"
-        # Its log is on the web page (keys show as [REMOVED]).
-        wpa_supplicant -B -d -t -f "$WWW/wpa.txt" -D nl80211 -i "$w" -c /tmp/wpa.conf ||
-            log "wpa_supplicant failed on $w"
+        # Its log is on the web page (keys show as [REMOVED]). Alpine's
+        # has no -f, so it stays in the foreground, in the background.
+        wpa_supplicant -d -t -D nl80211 -i "$w" -c /tmp/wpa.conf > "$WWW/wpa.txt" 2>&1 &
+        sleep 1
+        kill -0 $! 2> /dev/null || log "wpa_supplicant failed on $w: $(tail -n 3 "$WWW/wpa.txt")"
         break
     done
 fi
