@@ -215,7 +215,9 @@ fn refused(req: &Request) -> Option<&'static str> {
         return Some("open ps5-bootc by the PS5's IP address, not by a name");
     }
     let json = header("Content-Type").is_some_and(|c| c.starts_with("application/json"));
-    (*req.method() == Method::Post && !json).then_some("not a request of the ps5-bootc page")
+    // Origin too: a browser sends it with every cross-site POST.
+    let own = header("Origin").is_none_or(|o| o.strip_prefix("http://") == Some(host));
+    (*req.method() == Method::Post && !(json && own)).then_some("not a request of the ps5-bootc page")
 }
 
 fn handle(mut req: Request) {

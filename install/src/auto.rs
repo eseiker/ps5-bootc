@@ -286,6 +286,7 @@ pub fn serve_log() -> Res {
     let l = TcpListener::bind("0.0.0.0:80").map_err(|e| format!("port 80: {e}"))?;
     for mut s in l.incoming().flatten() {
         let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
         let mut line = String::new();
         if BufReader::new(&s).read_line(&mut line).is_err() {
             continue;

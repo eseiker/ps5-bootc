@@ -25,10 +25,12 @@ check='
     # ghcr.io and its log on port 80.
     printf "image=ghcr.io/eseiker/ps5-bazzite:latest\\ndryrun=1\\n" > /ps5-install.conf
     PS5_M2_NET=eth0 ps5-m2-install auto LABEL=ps5root-m2
-    wget -q -O - http://127.0.0.1/ | grep "dryrun: ghcr.io work"
+    for _ in 1 2 3 4 5; do wget -q -O /tmp/page http://127.0.0.1/ && break; sleep 1; done
+    grep "dryrun: ghcr.io work" /tmp/page
 '
-# The container's DNS, for the chroot.
+# The container's DNS and /dev/null, for the chroot.
 # shellcheck disable=SC2016 # $CHECK expands in the container
 "$PODMAN" run --rm --platform linux/amd64 -v "$W/r:/r" -e CHECK="$check" docker.io/library/alpine:3.24 \
-    sh -c 'cp /etc/resolv.conf /r/etc/resolv.conf && exec chroot /r /bin/busybox sh -euc "$CHECK"'
+    sh -c 'cp /etc/resolv.conf /r/etc/resolv.conf && cp -a /dev/null /dev/urandom /r/dev/ &&
+        exec chroot /r /bin/busybox sh -euc "$CHECK"'
 echo "=== installer initramfs ok ==="

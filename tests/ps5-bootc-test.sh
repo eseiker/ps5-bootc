@@ -159,6 +159,9 @@ code() { curl -s -o /dev/null -w '%{http_code}' "${@:2}" "localhost:8085/api/$1"
 [ "$(code status -H 'Host: ps5.example.com:8085')" = 403 ]
 [ "$(code cancel -XPOST -d '{}')" = 403 ]
 [ "$(code cancel -XPOST -d '{}' -H 'Content-Type: text/plain')" = 403 ]
+json=(-XPOST -d '{}' -H 'Content-Type: application/json')
+[ "$(code cancel "${json[@]}" -H 'Origin: http://example.com')" = 403 ]
+[ "$(code cancel "${json[@]}" -H 'Origin: http://localhost:8085')" = 200 ]
 
 echo "=== reinstall ==="
 job reinstall
