@@ -2,12 +2,15 @@
 # ps5-m2-install on files: init's GPT against a Python copy of the PS5
 # kernel's checks, a blank drive refused; install from a stand-in registry
 # that cuts the first download off, with and without a FAT.
-# Usage: sudo tests/m2-test.sh   (needs cargo, e2fsprogs, fdisk, zstd, python3)
+# Usage: sudo tests/m2-test.sh   (needs e2fsprogs, fdisk, zstd, python3,
+# and cargo unless M2 is the ps5-m2-install binary)
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-(cd "$HERE/build/m2" && cargo build --release --locked -q)
-M2="$HERE/build/m2/target/release/ps5-m2-install"
+if [ -z "${M2:-}" ]; then
+    (cd "$HERE/build/m2" && cargo build --release --locked -q)
+    M2="$HERE/build/m2/target/release/ps5-m2-install"
+fi
 WORK="$(mktemp -d)"
 trap 'kill $(jobs -p) 2>/dev/null; mountpoint -q "$WORK/mnt" && umount "$WORK/mnt"; rm -rf "$WORK"' EXIT
 cd "$WORK"
