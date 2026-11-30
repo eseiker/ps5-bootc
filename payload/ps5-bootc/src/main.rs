@@ -204,20 +204,23 @@ fn json_reply(code: u16, v: Value) -> Resp {
 /// Only this UI may ask: a page of another site, in a browser on the LAN,
 /// can send requests here too. Its POSTs cannot be JSON, and a name it
 /// points at this address (DNS rebinding) is not an address.
-fn trusted(req: &Request) -> bool {
+fn refused(req: &Request) -> Option<&'static str> {
     let header = |n: &'static str| req.headers().iter().find(|h| h.field.equiv(n)).map(|h| h.value.as_str());
     let host = header("Host").unwrap_or("");
     let name = match host.strip_prefix('[') {
         Some(v6) => v6.split(']').next().unwrap_or(""),
         None => host.rsplit_once(':').map_or(host, |(h, _)| h),
     };
+    if name != "localhost" && name.parse::<IpAddr>().is_err() {
+        return Some("open ps5-bootc by the PS5's IP address, not by a name");
+    }
     let json = header("Content-Type").is_some_and(|c| c.starts_with("application/json"));
-    (name == "localhost" || name.parse::<IpAddr>().is_ok()) && (*req.method() != Method::Post || json)
+    (*req.method() == Method::Post && !json).then_some("not a request of the ps5-bootc page")
 }
 
 fn handle(mut req: Request) {
-    if !trusted(&req) {
-        let _ = req.respond(reply(403, "text/plain", b"not from the ps5-bootc page".to_vec()));
+    if let Some(why) = refused(&req) {
+        let _ = req.respond(reply(403, "text/plain", why.as_bytes().to_vec()));
         return;
     }
     let url = req.url().to_string();
