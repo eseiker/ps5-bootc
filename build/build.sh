@@ -93,10 +93,12 @@ install -D -m 0644 /ctx/grow-root/ps5-grow-root.service \
 ln -sf ../ps5-grow-root.service \
     /usr/lib/systemd/system/multi-user.target.wants/ps5-grow-root.service
 
-for c in curl zstd gzip sha256sum e2fsck tune2fs resize2fs blockdev lsblk findmnt; do
+# ps5-m2-install comes with ps5-platform; kernels built before it was
+# Rust lack it (pull requests build on the published kernel).
+command -v ps5-m2-install >/dev/null || echo "warning: this kernel has no ps5-m2-install" >&2
+for c in e2fsck tune2fs resize2fs mount umount; do
     command -v "$c" >/dev/null || { echo "ps5-m2-install needs $c" >&2; exit 1; }
 done
-install -D -m 0755 /ctx/m2/ps5-m2-install /usr/bin/ps5-m2-install
 
 # 4. Initramfs. dracut silently skips the dangling /root link
 #    (/var/roothome), so create its target and check the result.

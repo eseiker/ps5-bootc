@@ -37,25 +37,8 @@ page() {
 }
 
 progress() {
-    w0=0 n=0
-    while sleep 10; do
-        n=$((n + 1))
-        if [ $((n % 6)) -eq 0 ] && [ -r "/sys/class/block/${PART#/dev/}/stat" ]; then
-            w="$(awk '{ print int($7 / 2048) }' "/sys/class/block/${PART#/dev/}/stat")"
-            [ "$w" -gt "$w0" ] && log "$w MiB written to $PART"
-            w0="$w"
-        fi
-        page
-    done
+    while sleep 10; do page; done
 }
-
-# devtmpfs has no /dev/fd; curl writes to /dev/fd/3.
-[ -e /dev/fd ] || ln -s /proc/self/fd /dev/fd
-i=0
-for n in stdin stdout stderr; do
-    [ -e "/dev/$n" ] || ln -s "/proc/self/fd/$i" "/dev/$n"
-    i=$((i + 1))
-done
 
 DRY="$(get dryrun)"
 [ "$DRY" != 0 ] || DRY=
@@ -187,11 +170,7 @@ PROGRESS=$!
 trap 'page; kill "$PROGRESS" 2> /dev/null' EXIT
 
 if [ -n "$DRY" ]; then
-    repo="${image#ghcr.io/}"
-    code="$(curl -sS -o /dev/null -w '%{http_code}' \
-        "https://ghcr.io/token?service=ghcr.io&scope=repository:${repo%%[:@]*}-disk:pull" 2>&1)"
-    log "ghcr.io answers: $code"
-    [ "$code" = 200 ] || offline "dryrun: ghcr.io not reached"
+    ps5-m2-install install "$image" --dry-run || offline "dryrun: could not look $image up on ghcr.io"
     via=
     [ "$up" != "$wifi" ] || via="the Wi-Fi $ssid and "
     log "dryrun: ${via}ghcr.io work. Remove dryrun= and get the boot files again to install"

@@ -79,6 +79,8 @@ KVER="$(ls "$W/rootfs/usr/lib/modules")"
 echo "=== stage-1 and installer initramfs ==="
 "$ROOT/stage1/build.sh" "$W/rootfs/usr/lib/ps5-boot/stage1.img" \
     "$W/rootfs/usr/lib/ps5-boot/installer.img" "$W/rootfs/usr/lib/modules/$KVER"
+install -D -m 0755 "$W/rootfs/usr/lib/ps5-boot/ps5-m2-install" "$W/rootfs/usr/bin/ps5-m2-install"
+rm "$W/rootfs/usr/lib/ps5-boot/ps5-m2-install"
 
 echo "=== rpms ==="
 rm -rf "$W/image"

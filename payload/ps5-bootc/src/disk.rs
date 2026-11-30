@@ -1,14 +1,12 @@
 //! The stick: its root is the one /dev/daNpM with the ext4 label
 //! "ps5root". Only daNpM nodes are opened, never whole disks, the SSD or
 //! the flash. Its FAT is where the loader finds bzImage.
-use crate::registry::{Blob, Image, partition};
+use crate::registry::{Blob, Image, partition, write_partition};
 use crate::{log, sys};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
-use std::sync::mpsc::sync_channel;
-use std::time::Instant;
 
 pub struct Root {
     pub dev: PathBuf,
@@ -99,10 +97,9 @@ pub fn reinstall(image: &str) -> Result<(), String> {
             log(&format!("cannot save {LAST}: {e}"));
         }
     }
-    let io = |e: std::io::Error| format!("download: {e}");
     let mut img = Image::new(&blob);
     let mut gpt = vec![0; 1 << 20];
-    img.read_exact(&mut gpt).map_err(io)?;
+    img.read_exact(&mut gpt).map_err(|e| format!("download: {e}"))?;
     let (start, size) = partition(&gpt, "ps5root")?;
     if size > root.size {
         return Err(format!("the image's root ({} MiB) does not fit {dev} ({} MiB)", size >> 20, root.size >> 20));
@@ -110,51 +107,7 @@ pub fn reinstall(image: &str) -> Result<(), String> {
     let f = OpenOptions::new().read(true).write(true).open(&root.dev).map_err(|e| format!("{dev}: {e}"))?;
     crate::toast(&format!("Installing {image} to {dev}. Keep the PS5 on."));
     log(&format!("{}: {} MiB download, root {} MiB", blob.title, blob.size >> 20, size >> 20));
-    img.skip(start - gpt.len() as u64).map_err(io)?;
-    let mut head = gpt;
-    img.read_exact(&mut head).map_err(io)?;
-    // The stick writes in its own thread, so the download doesn't wait.
-    // Progress is what is written: the image's free space at the end is
-    // GiBs of zeros in the last MiB of the download.
-    img.src.show = None;
-    let t = Instant::now();
-    std::thread::scope(|sc| {
-        let (tx, rx) = sync_channel::<(u64, Vec<u8>)>(8);
-        let writer = sc.spawn(|| {
-            let mut shown = Instant::now();
-            for (off, buf) in rx {
-                f.write_all_at(&buf, off).map_err(|e| format!("{dev}: write at {off}: {e}"))?;
-                if shown.elapsed().as_millis() >= 500 {
-                    shown = Instant::now();
-                    let done = off + buf.len() as u64;
-                    crate::progress(done, size, done as f64 / 1048576.0 / t.elapsed().as_secs_f64().max(0.001));
-                }
-            }
-            Ok::<_, String>(())
-        });
-        let mut off = head.len() as u64;
-        let read = loop {
-            if off >= size {
-                break std::io::copy(&mut img, &mut std::io::sink()).map(|_| ()).map_err(io);
-            }
-            let mut buf = vec![0; (size - off).min(4 << 20) as usize];
-            if let Err(e) = img.read_exact(&mut buf) {
-                break Err(io(e));
-            }
-            let n = buf.len() as u64;
-            if tx.send((off, buf)).is_err() {
-                break Ok(());
-            }
-            off += n;
-        };
-        drop(tx);
-        writer.join().unwrap().and(read)
-    })?;
-    log(&format!("{}; {} MiB written in {:.0} s", img.src.summary(), size >> 20, t.elapsed().as_secs_f64()));
-    img.src.verify()?;
-    if let Err(e) = f.sync_all() {
-        log(&format!("{dev}: fsync: {e}"));
-    }
+    let head = write_partition(&mut img, start, size, &f, &dev)?;
     f.write_all_at(&head, 0).map_err(|e| format!("{dev}: writing the first MiB: {e}"))?;
     let _ = f.sync_all();
     let mut check = vec![0; head.len()];

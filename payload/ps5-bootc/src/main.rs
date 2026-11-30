@@ -7,13 +7,13 @@ use ps5_std_rt as _;
 mod databoot;
 mod disk;
 mod ext4;
-mod registry;
 
+use ps5_image::{CANCEL, registry};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::{TcpStream, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server};
@@ -35,8 +35,6 @@ struct State {
 static STATE: Mutex<State> = Mutex::new(State { log: Vec::new(), job: None, progress: None });
 static START: OnceLock<Instant> = OnceLock::new();
 static SSID: OnceLock<Option<String>> = OnceLock::new();
-/// Set to stop the running job's download.
-pub static CANCEL: AtomicBool = AtomicBool::new(false);
 
 fn uptime() -> u64 {
     START.get_or_init(Instant::now).elapsed().as_secs()
@@ -146,6 +144,7 @@ fn local_ip() -> String {
 fn main() {
     std::panic::set_hook(Box::new(|info| toast(&format!("panic: {info}"))));
     uptime();
+    ps5_image::set_hooks(ps5_image::Hooks { log, progress, tick: power_tick });
     let Some(server) = listen() else {
         // Another one is busy with a job.
         ps5os::open_browser();
