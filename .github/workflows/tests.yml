@@ -25,8 +25,9 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
-      - name: Build the stage-1 initramfs
-        run: sudo bash stage1/build.sh work/initrd.img && ls -l work/initrd.img
+      - name: Build the stage-1 and installer initramfs
+        # The installer without modules: those come from the kernel build.
+        run: sudo bash stage1/build.sh work/initrd.img work/installer.img none && ls -l work/*.img
       # To try a stage-1 change on a PS5 without a new disk: copy this
       # file over initrd.img on the FAT partition.
       - uses: actions/upload-artifact@v4
@@ -35,6 +36,8 @@ jobs:
           path: work/initrd.img
       - name: Stage-1 init with a stub kexec
         run: sudo bash tests/stage1-test.sh
+      - name: What the installer carries runs
+        run: sudo bash tests/installer-test.sh work/installer.img
 
   disk:
     runs-on: ubuntu-26.04
@@ -51,8 +54,10 @@ jobs:
       - uses: actions/checkout@v5
       - name: Reinstall payload's writer on the host
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs fdisk libzstd-dev zstd >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs fdisk libzstd-dev zstd dosfstools mtools >/dev/null
           bash tests/reinstall-test.sh
+      - name: Data-boot payload's boot files out of a disk image, on the host
+        run: bash tests/data-boot-test.sh
       - name: Reinstall payload's HTTPS client against ghcr.io
         run: bash tests/reinstall-net-test.sh
 

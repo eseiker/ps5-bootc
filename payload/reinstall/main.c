@@ -27,6 +27,7 @@
 
 #include "ext4.h"
 #include "http.h"
+#include "registry.h"
 #include "writer.h"
 
 #define CONFIG "ps5-reinstall.txt"
@@ -140,52 +141,15 @@ static int find_root(char *path, size_t n, uint64_t *size) {
   return found ? 0 : -1;
 }
 
-/* "value" of "key": "value" (or a number) after from in json. */
-static int json_str(const char *json, const char *from, const char *key,
-                    char *out, size_t n) {
-  char k[64];
-  snprintf(k, sizeof(k), "\"%s\"", key);
-  const char *p = strstr(from ? from : json, k);
-  if (!p)
-    return -1;
-  p += strlen(k);
-  while (*p == ' ' || *p == ':' || *p == '\n' || *p == '\t')
-    p++;
-  if (*p == '"')
-    p++;
-  size_t i = 0;
-  while (p[i] && p[i] != '"' && p[i] != ',' && p[i] != '}' && i + 1 < n)
-    out[i] = p[i], i++;
-  out[i] = 0;
-  return i ? 0 : -1;
-}
-
-/* An anonymous pull token for repo, as "Bearer <token>" into auth. */
-static int get_token(const char *repo, char *auth, size_t n, char *err,
-                     size_t errlen) {
-  static char url[512], json[16384];
-  snprintf(url, sizeof(url),
-           "https://ghcr.io/token?scope=repository:%s:pull&service=ghcr.io",
-           repo);
-  if (http_get_small(url, NULL, NULL, json, sizeof(json), err, errlen))
-    return -1;
-  if (json_str(json, NULL, "token", auth + 7, n - 7)) {
-    snprintf(err, errlen, "no token in the answer of ghcr.io");
-    return -1;
-  }
-  memcpy(auth, "Bearer ", 7);
-  return 0;
-}
-
 /* Attempts in a row that may bring no new data before the download
  * gives up. One that does resets the count. */
 #define RETRIES 5
 
 static int run(void) {
-  static char ref[512], repo[256], tag[128], url[1024], auth[4096];
-  static char json[16384], digest[80], num[32], title[128], err[512];
+  static char ref[512], err[512];
   static char dev[32];
   static uint8_t buf[256 * 1024];
+  static struct disk_blob blob;
   uint64_t target_size = 0, blob_size, len;
 
   int r = find_root(dev, sizeof(dev), &target_size);
@@ -223,46 +187,16 @@ static int run(void) {
       close(fd);
   }
 
-  /* ghcr.io/<owner>/<name>[:tag] -> repo <owner>/<name>-disk, tag */
-  if (strncmp(ref, "ghcr.io/", 8)) {
-    notify("ps5-bootc reinstall: only ghcr.io images are supported: %s", ref);
-    return 1;
-  }
-  snprintf(repo, sizeof(repo), "%s", ref + 8);
-  char *colon = strrchr(repo, ':');
-  snprintf(tag, sizeof(tag), "%s", colon ? colon + 1 : "latest");
-  if (colon)
-    *colon = 0;
-  size_t rl = strlen(repo);
-  if (rl < 5 || strcmp(repo + rl - 5, "-disk"))
-    strncat(repo, "-disk", sizeof(repo) - rl - 1);
-
   if (http_init()) {
     notify("ps5-bootc reinstall: network init failed");
     return 1;
   }
-  if (get_token(repo, auth, sizeof(auth), err, sizeof(err))) {
-    notify("ps5-bootc reinstall: no registry token: %s", err);
+  if (disk_blob_find(ref, &blob, err, sizeof(err))) {
+    notify("ps5-bootc reinstall: %s", err);
     return 1;
   }
-
-  snprintf(url, sizeof(url), "https://ghcr.io/v2/%s/manifests/%s", repo, tag);
-  if (http_get_small(url, auth, "application/vnd.oci.image.manifest.v1+json",
-                     json, sizeof(json), err, sizeof(err))) {
-    notify("ps5-bootc reinstall: ghcr.io/%s:%s: %s", repo, tag, err);
-    return 1;
-  }
-  const char *layers = strstr(json, "\"layers\"");
-  if (!layers || json_str(json, layers, "digest", digest, sizeof(digest)) ||
-      json_str(json, layers, "size", num, sizeof(num))) {
-    notify("ps5-bootc reinstall: ghcr.io/%s:%s is not a disk image", repo,
-           tag);
-    return 1;
-  }
-  blob_size = strtoull(num, NULL, 10);
-  if (json_str(json, layers, "org.opencontainers.image.title", title,
-               sizeof(title)))
-    snprintf(title, sizeof(title), "%s:%s", repo, tag);
+  blob_size = blob.size;
+  const char *title = blob.title, *url = blob.url;
 
   if (dir)
     save_last(dir, ref);
@@ -272,14 +206,13 @@ static int run(void) {
            strerror(errno));
     return 1;
   }
-  struct writer *w = writer_new(fd, target_size, digest, blob_size);
+  struct writer *w = writer_new(fd, target_size, blob.digest, blob_size);
   if (!w) {
     notify("ps5-bootc reinstall: out of memory");
     return 1;
   }
 
-  snprintf(url, sizeof(url), "https://ghcr.io/v2/%s/blobs/%s", repo, digest);
-  int req = http_get(url, auth, NULL, 0, &len, err, sizeof(err));
+  int req = http_get(url, blob.auth, NULL, 0, &len, err, sizeof(err));
   if (req < 0) {
     notify("ps5-bootc reinstall: download failed: %s", err);
     return 1;
@@ -329,9 +262,9 @@ static int run(void) {
            (unsigned long long)(at >> 20), why);
     sleep(5 * tries);
     sceSystemServicePowerTick();
-    req = get_token(repo, auth, sizeof(auth), err, sizeof(err))
+    req = disk_blob_token(&blob, err, sizeof(err))
               ? -1
-              : http_get(url, auth, NULL, at, &len, err, sizeof(err));
+              : http_get(url, blob.auth, NULL, at, &len, err, sizeof(err));
   }
   if (!rc)
     rc = writer_finish(w);

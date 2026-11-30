@@ -8,7 +8,7 @@ name: loader
 #   https://<owner>.github.io/<repo>/payloads.json
 #
 # The source of the payloads and of the SDK, zstd and Mbed TLS they link
-# (and the CA list the reinstall payload embeds), and the GPL-3.0 license
+# (and the CA list the reinstall and data-boot payloads embed), and the GPL-3.0 license
 # text, are published next to the ELFs.
 #
 # The loader gets the patches in payload/loader, so Linux with its root
@@ -141,7 +141,7 @@ jobs:
           done
           make -C loader
           make -C self/payload/reinstall DEPS="$RUNNER_TEMP/deps"
-          make -C self/payload/data-boot
+          make -C self/payload/data-boot DEPS="$RUNNER_TEMP/deps"
           mkdir site
           # Versioned file for the catalog (no stale CDN cache), plus a
           # fixed name for socat.
@@ -230,7 +230,7 @@ jobs:
               filename: $dfile,
               url: $durl,
               source: "https://github.com/\(env.GITHUB_REPOSITORY)",
-              description: "Copies the Linux boot files from the USB stick to /data/ps5-linux/, so ps5-linux-loader starts a ps5-bootc install on the M.2 SSD without the stick.",
+              description: "Puts the Linux boot files into /data/ps5-linux/, so ps5-linux-loader starts a ps5-bootc install on the M.2 SSD without a USB stick: copied from the stick, or without one, with the installer from the image named in /data/ps5-linux/ps5-install.txt, which then ERASES the M.2 SSD and installs that image over ethernet.",
               last_update: $rdate,
               version: $rversion,
               category: "Tools",

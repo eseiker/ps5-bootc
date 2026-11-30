@@ -58,12 +58,12 @@ has no USB keyboard driver). See `stage1/init`.
 |---|---|
 | `kernel/` | Kernel build: upstream config + `bootc.config`, packaged as RPMs (`kernel-ps5.spec`) in `ghcr.io/<owner>/ps5-kernel` |
 | `kernel/ogc/` | The PS5 patches merged into Bazzite's OGC kernel, for `ghcr.io/<owner>/ps5-kernel-ogc` |
-| `stage1/` | Stage-1 initramfs (busybox + kexec), shipped inside the kernel image |
+| `stage1/` | Stage-1 initramfs (busybox + kexec), and the installer layer for an install without a stick (`stage1/installer`), shipped inside the kernel image |
 | `Containerfile`, `build/` | The PS5 layer, the same for every variant |
 | `disk/` | Writes the USB image |
 | `build/m2/` | `ps5-m2-install`: puts the root on the M.2 SSD |
 | `payload/reinstall/` | PS5 payload that reinstalls a disk image onto the stick from PS5 OS |
-| `payload/data-boot/` | PS5 payload that copies the boot files to `/data/ps5-linux/`, to start without the stick |
+| `payload/data-boot/` | PS5 payload that puts the boot files into `/data/ps5-linux/`, to start (or install) without a stick |
 | `payload/loader/` | The patches the loader on Pages is built with |
 | `tests/` | Stage-1 test with a stub kexec; kernel RPM and pin test with dnf |
 
@@ -207,6 +207,48 @@ pairings from PS5 OS still come over: the loader puts them into the
 initrd, and stage-1 hands them to the root. See
 [payload/data-boot](payload/data-boot/README.md).
 
+### Install with nothing but the PS5
+
+Without any stick, the `ps5-bootc-data-boot` payload and stage-1 do the
+whole install, over ethernet or the Wi-Fi PS5 OS uses (on the PS5 Slim's
+MediaTek MT7961; not yet on the IW620 of the first PS5). **This erases
+the SSD, and PS5 OS cannot use it for games any more.**
+
+1. Fit the SSD and format it in PS5 OS (Settings → Storage → M.2 SSD
+   Storage).
+2. Write the image to install into `/data/ps5-linux/ps5-install.txt` from
+   PS5 OS, for example over FTP:
+
+   ```
+   image=ghcr.io/eseiker/ps5-bazzite:latest
+   ```
+
+3. Run `ps5-bootc-data-boot`. With no stick in, it reads the kernel, the
+   installer initramfs (`install.img`: stage-1 plus `stage1/installer`)
+   and `cmdline.txt` out of the start of that image's disk image on
+   ghcr.io, a few dozen MiB of it, and writes them to `/data/ps5-linux/`,
+   with the settings from `ps5-install.txt` in front of the initramfs.
+   It adds the SSID and passphrase of the Wi-Fi PS5 OS has set up, from
+   its registry, unless `ps5-install.txt` has `wifi_ssid=` (and
+   `wifi_psk=`) lines of its own. They stay in `/data/ps5-linux/initrd.img`.
+4. Plug in the ethernet cable, or stay in reach of that Wi-Fi, and start
+   ps5-linux-loader. Stage-1 does
+   not find `LABEL=ps5root-m2` and runs the installer: after a 30 second
+   countdown on screen (turn the PS5 off to keep the SSD), it runs
+   `ps5-m2-install init`, joins the Wi-Fi, gets an address by DHCP and runs
+   `ps5-m2-install install` with the image, then boots it.
+5. Boot PS5 OS once and check that it does not ask to format the SSD. If
+   it does, do not format.
+
+The installer only writes an SSD with no Linux on it yet: one without
+the `ps5root-m2` partition, or with an install that did not finish
+(start the loader again to retry). Once Linux is on it, stage-1 finds
+the root and boots it, so the installer stays in the initramfs without
+doing anything. Running the payload again later brings the kernel and
+stage-1 on `/data` up to date. See
+[stage1/installer/run](stage1/installer/run) and
+[payload/data-boot](payload/data-boot/README.md).
+
 ## Build locally
 
 On an x86_64 Linux host with root podman:
@@ -221,6 +263,7 @@ sudo bash tests/stage1-test.sh
 sudo bash tests/kernel-pin-test.sh
 sudo bash tests/disk-test.sh
 sudo bash tests/m2-test.sh
+bash tests/data-boot-test.sh
 ```
 
 On an arm64 host with rosetta (for example OrbStack), image builds work
@@ -257,9 +300,9 @@ is theirs:
   contributors listed in the
   [loader credits](https://github.com/ps5-linux/ps5-linux-loader#credits).
 - [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) by
-  john-tornblom, which the loader and the reinstall payload are built
-  with. [zstd](https://github.com/facebook/zstd), which the reinstall
-  payload decompresses the disk images with, and
+  john-tornblom, which the loader and the payloads are built
+  with. [zstd](https://github.com/facebook/zstd), which the reinstall and
+  data-boot payloads decompress the disk images with, and
   [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) and the Mozilla CA list
   as [certifi](https://github.com/certifi/python-certifi) packages it,
   which it downloads them with.
@@ -273,7 +316,7 @@ is theirs:
 - [Open Gaming Collective](https://github.com/OpenGamingCollective): the
   OGC kernel under the Bazzite variants.
 - [Alpine Linux](https://alpinelinux.org/): busybox and kexec-tools for
-  stage-1.
+  stage-1, and the packages the installer carries.
 
 ## License
 
@@ -285,10 +328,10 @@ What it builds is not. Each artifact carries the licenses of what is in it:
 | Artifact | Contains | Licenses |
 |---|---|---|
 | `ps5-kernel`, `ps5-kernel-ogc` images, `kernel-ps5*` RPMs | Linux (OGC for `-ogc`) with ps5-linux-patches, NXP mwifiex | GPL-2.0-only |
-| `ps5-platform` RPM | PS5 helpers from ps5-linux-image; stage-1 with busybox, kexec-tools, musl | helpers: no license stated upstream; GPL-2.0-only, MIT and others |
+| `ps5-platform` RPM | PS5 helpers from ps5-linux-image; stage-1 with busybox, kexec-tools, musl; the installer initramfs with those plus bash, curl, OpenSSL, zstd, e2fsprogs, util-linux, wpa_supplicant, the network modules of the kernel and their MediaTek firmware (linux-firmware) | helpers: no license stated upstream; GPL-2.0-only, GPL-3.0, MIT, Apache-2.0, BSD and others; firmware: redistributable, as in linux-firmware |
 | `ps5-*` bootc images | The base image plus the above | Those of the base image and its packages |
 | `ps5-linux-loader.elf` on Pages | ps5-linux-loader with the patches in `payload/loader`, built with ps5-payload-sdk | GPL-3.0 |
-| `ps5-bootc-data-boot.elf` on Pages | `payload/data-boot` built with ps5-payload-sdk | GPL-3.0 (SDK), Apache-2.0 (this repository) |
+| `ps5-bootc-data-boot.elf` on Pages | `payload/data-boot` built with ps5-payload-sdk, zstd and Mbed TLS, with the Mozilla CA list | GPL-3.0 (SDK), Apache-2.0 (this repository, Mbed TLS), BSD-3-Clause (zstd), MPL-2.0 (CA list) |
 | `ps5-bootc-reinstall.elf` on Pages | `payload/reinstall` built with ps5-payload-sdk, zstd and Mbed TLS, with the Mozilla CA list | GPL-3.0 (SDK), Apache-2.0 (this repository, Mbed TLS), BSD-3-Clause (zstd), MPL-2.0 (CA list) |
 
 Sources: the loader (with its patches), this repository's payloads, and
@@ -296,7 +339,8 @@ the SDK, zstd and Mbed TLS they link (and the CA list) are published as
 tarballs next to the ELFs on Pages, with the license text (see `build-info.json`). The
 kernel is built from this repository and the upstream commit in the image
 label `dev.ps5-bootc.patches-ref` (and `dev.ps5-bootc.ogc-tag`). busybox and kexec-tools are Alpine
-packages; their source is in Alpine's aports.
+packages, as is what the installer carries; their source is in Alpine's
+aports.
 
 ## Disclaimer
 

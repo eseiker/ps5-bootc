@@ -1,0 +1,136 @@
+#!/bin/busybox sh
+# The ps5-bootc installer: puts the image named in /ps5-install.conf on
+# the M.2 SSD, with nothing but the PS5.
+#
+# The ps5-bootc-data-boot payload writes this initramfs (stage-1 with
+# this layer) and /ps5-install.conf to /data/ps5-linux/initrd.img. Then
+# stage-1 (stage1/init) runs this when it does not find the root, the
+# SSD's LABEL=ps5root-m2, and boots the root once this returns 0.
+#
+# /ps5-install.conf, key=value lines from ps5-install.txt on /data:
+#   image=ghcr.io/<owner>/ps5-<variant>[:tag]   what to install
+#   time=<seconds since 1970>                   when the payload ran; the
+#                                               PS5 has no RTC driver, and
+#                                               TLS needs a clock
+#   wifi_ssid=, wifi_psk=                       the Wi-Fi to join besides
+#                                               the ethernet; the payload
+#                                               takes PS5 OS's own unless
+#                                               ps5-install.txt sets them
+#
+# It only ever writes a drive that has no Linux on it yet:
+# - no partition named ps5root-m2: the SSD as PS5 OS formatted it.
+#   ps5-m2-install init partitions it, after a countdown on screen.
+# - that partition with no filesystem, or the ext4 "ps5root" of an
+#   install that did not finish: ps5-m2-install install again.
+# Anything else on it (a finished install that stage-1 could not mount,
+# say) is left alone.
+# Usage: run <root spec of stage-1>
+set -u
+CONF=/ps5-install.conf
+DISK=/dev/nvme0n1
+PART=${DISK}p1
+LABEL=ps5root-m2
+
+log() { echo "ps5-install: $*"; }
+die() { log "$*"; exit 1; }
+get() { sed -n "s/^$1=//p" "$CONF" | tr -d '\r' | head -1; }
+
+[ "$1" = "LABEL=$LABEL" ] || die "ps5boot.root is $1, not LABEL=$LABEL; not installing"
+image="$(get image)"
+[ -n "$image" ] || die "no image= in ps5-install.txt"
+
+i=0
+while [ ! -b "$DISK" ] && [ "$i" -lt 10 ]; do sleep 1; i=$((i + 1)); done
+[ -b "$DISK" ] || die "no M.2 SSD ($DISK)"
+
+if [ "$(sed -n 's/^PARTNAME=//p' "/sys/class/block/${PART#/dev/}/uevent" 2>/dev/null)" != "$LABEL" ]; then
+    log "the M.2 SSD has no Linux partition yet."
+    log "It will be ERASED for $image: games and apps PS5 OS keeps on it too."
+    for s in 30 25 20 15 10 5; do
+        log "erasing in $s s; turn the PS5 off to keep the SSD as it is"
+        sleep 5
+    done
+    ps5-m2-install init --yes || die "could not partition the SSD"
+    i=0
+    while [ ! -b "$PART" ] && [ "$i" -lt 10 ]; do sleep 1; i=$((i + 1)); done
+else
+    # busybox blkid: /dev/x: LABEL="..." UUID="..." TYPE="..."
+    fs="$(blkid "$PART" 2>/dev/null)"
+    type="$(echo "$fs" | sed -n 's/.* TYPE="\([^"]*\)".*/\1/p')"
+    label="$(echo "$fs" | sed -n 's/.* LABEL="\([^"]*\)".*/\1/p')"
+    case "$type:$label" in
+        :|ext4:ps5root) log "$PART holds an install that did not finish; installing again" ;;
+        *) die "$PART has a ${type:-?} filesystem labelled '$label'; not touching it" ;;
+    esac
+fi
+
+t="$(get time)"
+if [ -n "$t" ] && [ "$(date +%s)" -lt "$t" ]; then
+    date -u -s "@$t" > /dev/null && log "clock set to $(date -u)"
+fi
+
+for m in $(cat /installer/modules.list); do
+    insmod "/installer/modules/$m.ko" 2> /dev/null || log "could not load $m"
+done
+
+# Wi-Fi: wpa_supplicant joins it, then DHCP below runs on it like on
+# the ethernet. The interface comes up once the firmware is loaded.
+ssid="$(get wifi_ssid)"
+if [ -n "$ssid" ]; then
+    psk="$(get wifi_psk)"
+    i=0
+    while [ -z "$(ls -d /sys/class/net/*/phy80211 2> /dev/null)" ] && [ "$i" -lt 15 ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+    for w in /sys/class/net/*/phy80211; do
+        [ -e "$w" ] || { log "no Wi-Fi device; ethernet only"; break; }
+        w="${w%/phy80211}"
+        w="${w##*/}"
+        # The SSID in hex: any bytes. A passphrase of 8 to 63
+        # characters, or the 64 hex digits of the key itself.
+        {
+            echo "network={"
+            echo "  ssid=$(printf %s "$ssid" | od -An -tx1 | tr -d ' \n')"
+            if [ -z "$psk" ]; then
+                echo "  key_mgmt=NONE"
+            else
+                echo "  key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE"
+                echo "  ieee80211w=1"
+                if printf %s "$psk" | grep -qE '^[0-9a-fA-F]{64}$'; then
+                    printf "  psk=%s\n" "$psk"
+                else
+                    printf "  psk=\"%s\"\n" "$psk"
+                fi
+            fi
+            echo "}"
+        } > /tmp/wpa.conf
+        ip link set "$w" up
+        log "joining the Wi-Fi $ssid on $w"
+        wpa_supplicant -B -q -D nl80211 -i "$w" -c /tmp/wpa.conf > /dev/null 2>&1 ||
+            log "wpa_supplicant failed on $w"
+        break
+    done
+fi
+
+# The first interface with a DHCP lease.
+up=
+i=0
+while [ -z "$up" ] && [ "$i" -lt 4 ]; do
+    for n in /sys/class/net/*; do
+        n="${n##*/}"
+        [ "$n" = lo ] && continue
+        ip link set "$n" up
+        log "DHCP on $n"
+        if udhcpc -i "$n" -n -q -t 5 -T 3 -s /installer/udhcpc > /dev/null 2>&1; then
+            up="$n"
+            break
+        fi
+    done
+    i=$((i + 1))
+    [ -n "$up" ] || sleep 5
+done
+[ -n "$up" ] || die "no network. Plug in the ethernet cable${ssid:+ or check the Wi-Fi $ssid}, then start the loader again"
+log "network on $up: $(ip -4 addr show dev "$up" | sed -n 's/.*inet \([^ ]*\).*/\1/p')"
+
+PS5_M2_EFI=none ps5-m2-install install "$image" --yes || die "install failed; start the loader again to retry"

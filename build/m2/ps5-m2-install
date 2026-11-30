@@ -23,9 +23,14 @@
 # payload does on the stick, then gives it its own UUID and label, grows
 # it to the partition and points the BLS entries and cmdline.txt at it.
 #
+# Stage-1's installer (stage1/installer) runs install with PS5_M2_EFI=none:
+# its FAT files are on PS5 OS's /data, which Linux cannot reach, and
+# the payload that put them there already points them at the SSD.
+#
 # Env, for tests/m2-test.sh: PS5_M2_DISK (default /dev/nvme0n1),
-# PS5_M2_PART (default: its partition 1), PS5_M2_EFI (default /boot/efi),
-# PS5_M2_MODULES (default /usr/lib/modules/$(uname -r)), PS5_M2_STAGE1.
+# PS5_M2_PART (default: its partition 1), PS5_M2_EFI (default /boot/efi;
+# none: leave the FAT alone), PS5_M2_MODULES (default
+# /usr/lib/modules/$(uname -r)), PS5_M2_STAGE1.
 set -euo pipefail
 
 DISK="${PS5_M2_DISK:-/dev/nvme0n1}"
@@ -195,7 +200,10 @@ write_root() {
         return 1
     fi
     take $((start * 512 - 1048576)) > /dev/null
-    take "$size" | dd of="$part" bs=4M iflag=fullblock conv=notrunc,fsync status=progress
+    # busybox dd, in stage-1's installer, may not know status=progress.
+    local progress=status=progress
+    dd if=/dev/null of=/dev/null count=0 "$progress" 2>/dev/null || progress=status=none
+    take "$size" | dd of="$part" bs=4M iflag=fullblock conv=notrunc,fsync "$progress"
     # The backup GPT.
     cat > /dev/null
 }
@@ -213,14 +221,15 @@ cmd_install() {
         [ -f "$PART" ] || die "no $PART. Run: sudo ps5-m2-install init"
         PART_SIZE="$(stat -c %s "$PART")"
     fi
-    findmnt -rn "$EFI" >/dev/null || [ -n "${PS5_M2_EFI:-}" ] || die "the FAT partition is not mounted at $EFI"
-
-    # Stage-1 runs the FAT's kernel, and it has to see the SSD.
-    local kver
+    local kver kdir
     kver="$(uname -r)"
-    local kdir="${PS5_M2_MODULES:-/usr/lib/modules/$kver}"
-    grep -qx 'CONFIG_BLK_DEV_NVME=y' "$kdir/config" ||
-        die "kernel $kver has NVMe as a module, stage-1 could not find the SSD. Update first: sudo bootc upgrade, reboot"
+    kdir="${PS5_M2_MODULES:-/usr/lib/modules/$kver}"
+    if [ "$EFI" != none ]; then
+        findmnt -rn "$EFI" >/dev/null || [ -n "${PS5_M2_EFI:-}" ] || die "the FAT partition is not mounted at $EFI"
+        # Stage-1 runs the FAT's kernel, and it has to see the SSD.
+        grep -qx 'CONFIG_BLK_DEV_NVME=y' "$kdir/config" ||
+            die "kernel $kver has NVMe as a module, stage-1 could not find the SSD. Update first: sudo bootc upgrade, reboot"
+    fi
 
     if [ -z "$ref" ]; then
         ref="$(bootc status --format=json | tr -d ' \n' |
@@ -303,6 +312,11 @@ cmd_install() {
     sed -i -E '/^options /s/(^|[[:space:]])root=[^[:space:]]+/\1root=LABEL='"$LABEL"'/' "$m"/boot/loader/entries/*.conf
     grep -h '^options' "$m"/boot/loader/entries/*.conf
     umount "$m"
+    if [ "$EFI" = none ]; then
+        sync
+        log "done"
+        return 0
+    fi
 
     log "FAT partition: kernel and stage-1 of $kver, ps5boot.root=LABEL=$LABEL"
     cp "$kdir/vmlinuz" "$EFI/bzImage.new"

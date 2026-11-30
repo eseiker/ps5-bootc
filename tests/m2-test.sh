@@ -5,7 +5,8 @@
 # refused. install: a stand-in curl serves a disk image laid out like
 # disk/make-disk.sh as a registry would, cutting the first download off;
 # the root must end up on the partition with its own UUID and label,
-# grown, with the BLS entry and cmdline.txt pointing at it.
+# grown, with the BLS entry and cmdline.txt pointing at it; and without
+# a FAT partition (PS5_M2_EFI=none), as stage-1's installer runs it.
 # Usage: sudo tests/m2-test.sh   (needs e2fsprogs, fdisk, zstd, python3)
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
@@ -164,6 +165,15 @@ cmp mnt/data data.bin
 umount mnt
 [ "$(cat efi/bzImage)" = new-kernel ] && [ "$(cat efi/initrd.img)" = new-stage1 ]
 [ "$(cat efi/cmdline.txt)" = "root=LABEL=ps5root rw console=tty0 ps5boot.root=LABEL=ps5root-m2" ]
+
+echo "=== install for stage-1's installer: no FAT partition ==="
+truncate -s 0 part.img && truncate -s 200M part.img
+cp -a efi efi.before
+rm -f cut
+PATH="$WORK/bin:$PATH" PS5_M2_PART=part.img PS5_M2_EFI=none PS5_M2_MODULES=/nonexistent \
+    "$M2" install ghcr.io/test/ps5-test:latest --yes
+[ "$(blkid -o value -s LABEL part.img)" = ps5root-m2 ]
+diff -r efi efi.before
 
 echo "=== install refuses an image that does not fit ==="
 truncate -s 32M small.img
