@@ -1,6 +1,4 @@
 #!/bin/sh
-# Imports the pairings stage-1 put into /var/lib/ps5-bootc (boot from
-# /data) with ps5-bt-sync, which deletes the file.
 set -eu
 conf=/run/ps5-bt-sync-stage1.conf
 sed 's|^boot_directory[[:space:]]*=.*|boot_directory = /var/lib/ps5-bootc|' \

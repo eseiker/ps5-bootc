@@ -1,6 +1,5 @@
 #!/bin/bash
-# Builds the kernel-ps5 RPMs from repack.sh's output.
-# Usage: rpm.sh <rootfs> <out-dir>   Env: RPM_RELEASE
+# Usage: rpm.sh <rootfs> <out-dir>
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -44,7 +43,6 @@ grep -q "^$M/vmlinuz\$" "$T/core.list" || { echo "no $M/vmlinuz" >&2; exit 1; }
 (cd "$R" && find ".$M" -mindepth 1 -type d | sed 's#^\.##' | sort) |
     sed 's#^#%dir #' >> "$T/modules.list"
 
-# ps5-platform: the rest; shared directories stay with their packages.
 (cd "$R" && find . \( -type f -o -type l \) -not -path "./usr/lib/modules/*" | sed 's#^\.##' | sort) |
     while read -r f; do
         case "$f" in

@@ -1,4 +1,3 @@
-# Every variant: podman build --build-arg BASE_IMAGE=<x86_64 Fedora/EL bootc image> .
 ARG BASE_IMAGE=quay.io/fedora/fedora-bootc:45
 ARG KERNEL_IMAGE=ghcr.io/eseiker/ps5-kernel:latest
 

@@ -1,6 +1,4 @@
 #!/bin/bash
-# Builds ps5-bootc.elf with neokuze/ps5-rust (std on the PS5 payload SDK).
-# Env: PS5_PAYLOAD_SDK
 set -euo pipefail
 cd "$(dirname "$0")"
 ./deps.sh

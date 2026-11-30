@@ -1,4 +1,4 @@
-# Fedora and EL bootc images. Sourced by build.sh.
+# shellcheck shell=bash
 
 install_ps5_kernel() {
     # Bazzite version-locks its kernel. dnf5 deletes exact names only.
@@ -12,8 +12,7 @@ install_ps5_kernel() {
         dnf -y versionlock delete 'kernel*' >/dev/null 2>&1 || true
     fi
 
-    # ps5-platform conflicts with every other kernel, so this also drops
-    # what needs the stock one exactly (akmods kmod-*).
+    # Also drops what needs the stock kernel (akmods kmod-*).
     dnf -y --disablerepo='*' --setopt=protect_running_kernel=False \
         install --allowerasing /ctx-kernel/rpm/*.rpm
 
@@ -28,9 +27,8 @@ install_kexec_tools() {
 }
 
 ensure_first_user_setup() {
-    # `bootc install` makes no user. Use the desktop's own first-boot setup
-    # where it has one, else Anaconda's initial-setup.
-    # They all run `usermod -G wheel`, which only reads /etc/group.
+    # `bootc install` makes no user. All the setups run `usermod -G wheel`,
+    # which only reads /etc/group.
     if ! grep -q '^wheel:' /etc/group && grep -q '^wheel:' /usr/lib/group 2>/dev/null; then
         grep '^wheel:' /usr/lib/group >> /etc/group
         if [ -f /etc/gshadow ] && ! grep -q '^wheel:' /etc/gshadow; then

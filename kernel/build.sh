@@ -1,9 +1,5 @@
 #!/bin/bash
-# Builds the PS5 kernel with ps5-linux-image's kernel-builder, as RPMs in
-# an OCI image. OGC_TAG (e.g. v7.3.5-ogc3) builds on Bazzite's OGC kernel.
-# Usage: kernel/build.sh [workdir]
-# Env: UPSTREAM_REPO/REF, PATCHES_REF, OGC_TAG, STAGING (skip the compile),
-# KERNEL_IMAGE, RPM_RELEASE, RPMBUILD_IMAGE, PODMAN.
+# The PS5 kernel as RPMs in an OCI image. OGC_TAG: on Bazzite's OGC kernel.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

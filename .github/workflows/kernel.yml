@@ -1,7 +1,6 @@
 name: kernel
 
-# Builds ps5-kernel and ps5-kernel-ogc when their inputs change, then
-# starts images: the one entry point for both.
+# Builds ps5-kernel(-ogc) when their inputs change, then starts images.
 
 on:
   schedule:
@@ -14,7 +13,6 @@ on:
       - "install/**"
       - "tests/kernel-pin-test.sh"
       - ".github/workflows/kernel.yml"
-      # images inputs: images runs after this workflow
       - "Containerfile"
       - "build/**"
       - ".github/workflows/images.yml"
@@ -43,14 +41,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # ps5: ps5-linux-patches as upstream builds it. ogc: the same
-        # patches on Bazzite's kernel, for the Bazzite variants.
         flavor: [ps5, ogc]
     steps:
       - uses: actions/checkout@v5
 
       - name: Test the kernel RPMs
-        # A fake kernel tree: fast, and runs when the build is skipped.
         if: matrix.flavor == 'ps5'
         run: sudo bash tests/kernel-pin-test.sh
 

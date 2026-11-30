@@ -1,9 +1,6 @@
 name: loader
 
-# Builds ps5-linux-loader (upstream main + payload/loader patches) and the
-# ps5-bootc payload with it built in, and publishes them with their sources
-# on Pages as a ps5-payload-manager repository:
-# https://<owner>.github.io/<repo>/payloads.json
+# ps5-payload-manager repository on Pages: https://<owner>.github.io/<repo>/payloads.json
 
 on:
   schedule:
@@ -39,27 +36,12 @@ env:
   GH_TOKEN: ${{ github.token }}
 
 jobs:
-  # Every PR gets a result to require; the jobs run only for their paths.
   changes:
-    runs-on: ubuntu-26.04
+    uses: ./.github/workflows/changes.yml
     permissions:
       pull-requests: read
-    outputs:
-      run: ${{ steps.c.outputs.run }}
-    steps:
-      - id: c
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.number }}
-        run: |
-          run=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            run=false
-            while read -r f; do
-              case "$f" in payload/*|install/*|.github/workflows/loader.yml) run=true ;; esac
-            done < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename')
-          fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
+    with:
+      paths: payload/*|install/*|.github/workflows/loader.yml
 
   build:
     needs: changes
@@ -87,7 +69,6 @@ jobs:
           sha="$(git -C loader rev-parse HEAD)"
           # --long: v2.6-0-g<sha> on a tag, so the commit count always comes before the hash.
           version="$(git -C loader describe --tags --long --always)-ps5-bootc.$GITHUB_RUN_NUMBER"
-          # A change to this workflow deploys too: it may change the catalog.
           rsha="$(git -C self log -1 --format=%H -- payload install .github/workflows/loader.yml)"
           # Cargo.toml's version + this workflow's run: a new loader, built in, makes a new run.
           rversion="$(sed -n 's/^version = "\(.*\)"/\1/p' self/payload/ps5-bootc/Cargo.toml | head -1)+$GITHUB_RUN_NUMBER-g${rsha:0:7}"
@@ -105,7 +86,6 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "### ps5-linux-loader $version, ps5-bootc $rversion, SDK $sdk" >> "$GITHUB_STEP_SUMMARY"
 
-          # Pages already serves this build?
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           site="https://$owner.github.io/${GITHUB_REPOSITORY#*/}"
           echo "site=$site" >> "$GITHUB_OUTPUT"
@@ -171,7 +151,6 @@ jobs:
           (cd site && sha256sum *.elf *.tar.gz > SHA256SUMS)
           cat site/SHA256SUMS
 
-          # Optional icon, from itsPLK/ps5-payloads-mirror.
           icon="$(curl -fsSL "$MIRROR/payloads_v2.json" |
             jq -r '.payloads[] | select(.name == "ps5-linux-loader") | .icon_key' || true)"
           if [ -n "$icon" ] && curl -fsSL "$MIRROR/icons.json" |

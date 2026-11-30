@@ -1,6 +1,5 @@
 #!/bin/bash
-# Turns a bootc base image into a PS5 image (/ctx: this dir, /ctx-kernel:
-# the ps5-kernel image). Change as little of the base image as possible.
+# Turns a bootc base image into a PS5 image, changing as little as possible.
 set -xeuo pipefail
 
 . /etc/os-release
@@ -15,21 +14,19 @@ esac
 # shellcheck source=build/family-rpm.sh
 . "/ctx/family-$FAMILY.sh"
 
-# 1. Kernel. ostree needs exactly one in /usr/lib/modules.
+# ostree needs exactly one kernel in /usr/lib/modules.
 install_ps5_kernel
 install_kexec_tools
 ensure_first_user_setup
 KVER="$(ps5_kver)"
 [ -n "$KVER" ] && [ -f "/usr/lib/modules/$KVER/vmlinuz" ]
-# Unowned leftovers of the stock kernel (its initramfs).
 for d in /usr/lib/modules/*; do
     [ "$(basename "$d")" = "$KVER" ] || rm -rf "$d"
 done
 [ "$(ls /usr/lib/modules)" = "$KVER" ]
 
-# 2. The PS5 amdgpu patches write into the firmware buffer, which is
-#    read-only when decompressed from .xz. Blobs are symlinked and
-#    hardlinked, so decompress all first, then swap.
+# The PS5 amdgpu patches write into the firmware buffer, read-only when
+# decompressed from .xz. Blobs are linked, so decompress all, then swap.
 if cd /usr/lib/firmware/amdgpu 2>/dev/null; then
     for f in cyan_skillfish*.xz; do
         [ -e "$f" ] && xz -dc "$(readlink -f "$f")" > "${f%.xz}.new"
@@ -42,7 +39,6 @@ if cd /usr/lib/firmware/amdgpu 2>/dev/null; then
     cd /
 fi
 
-# 3. Boot configuration.
 install -D -m 0644 /ctx/kargs.toml /usr/lib/bootc/kargs.d/10-ps5.toml
 install -D -m 0644 /ctx/boot-efi.mount /usr/lib/systemd/system/boot-efi.mount
 install -D -m 0644 /ctx/boot-efi-device.conf \
@@ -68,13 +64,10 @@ for u in system/bootloader-update system/greenboot-healthcheck \
     [ -f "/usr/lib/systemd/$u.service" ] || continue
     install -D -m 0644 /ctx/no-grub.conf "/usr/lib/systemd/$u.service.d/10-ps5.conf"
 done
-# Bazzite automounts internal partitions; on a PS5 that is only the M.2
-# root. The script also fails when /etc/fstab has no entries, as here.
-# `ujust automounting enable` turns it back on.
+# Bazzite's automount would only find the M.2 root, and fails on an empty fstab.
 if [ -f /usr/lib/systemd/system/ublue-os-media-automount.service ]; then
     systemctl disable ublue-os-media-automount.service
 fi
-# A firmware reboot leaves a PS5 at "no signal": kexec into stage-1.
 install -D -m 0755 /ctx/warm-reboot/ps5-warm-reboot-load /usr/libexec/ps5/ps5-warm-reboot-load
 install -D -m 0644 /ctx/warm-reboot/ps5-warm-reboot.service \
     /usr/lib/systemd/system/ps5-warm-reboot.service
@@ -93,15 +86,13 @@ install -D -m 0644 /ctx/grow-root/ps5-grow-root.service \
 ln -sf ../ps5-grow-root.service \
     /usr/lib/systemd/system/multi-user.target.wants/ps5-grow-root.service
 
-# ps5-m2-install comes with ps5-platform; kernels built before it was
-# Rust lack it (pull requests build on the published kernel).
+# Pull requests build on the published kernel, which may predate it.
 command -v ps5-m2-install >/dev/null || echo "warning: this kernel has no ps5-m2-install" >&2
 for c in e2fsck tune2fs resize2fs mount umount; do
     command -v "$c" >/dev/null || { echo "ps5-m2-install needs $c" >&2; exit 1; }
 done
 
-# 4. Initramfs. dracut silently skips the dangling /root link
-#    (/var/roothome), so create its target and check the result.
+# dracut silently skips the dangling /root link (/var/roothome).
 depmod -a "$KVER"
 INITRAMFS="/usr/lib/modules/$KVER/initramfs.img"
 made_roothome=
@@ -109,8 +100,7 @@ if [ -L /root ] && [ ! -e /root ]; then
     mkdir -p "$(readlink -f /root)"
     made_roothome="$(readlink -f /root)"
 fi
-# ostree: BlueBuild's bases lack it. amdgpu: stage-1 puts the Pro's GPU
-# firmware into this initramfs.
+# BlueBuild's bases lack ostree. Stage-1 puts the Pro's GPU firmware in here.
 DRACUT_NO_XATTR=1 dracut --no-hostonly --reproducible --force --add ostree \
     --add-drivers amdgpu --kver "$KVER" "$INITRAMFS"
 [ -n "$made_roothome" ] && rmdir "$made_roothome"

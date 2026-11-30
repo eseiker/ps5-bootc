@@ -1,7 +1,5 @@
 name: disk
 
-# Writes a USB image from a published variant, by hand.
-
 on:
   workflow_dispatch:
     inputs:

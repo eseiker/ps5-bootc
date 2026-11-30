@@ -1,5 +1,4 @@
-# Loads stage-1 for kexec before /boot/efi is unmounted. Stage-1 reads
-# the BLS entries when it runs, so staged updates still apply.
+# Stage-1 reads the BLS entries when it runs, so staged updates still apply.
 [Unit]
 Description=Load PS5 stage-1 for warm reboot
 DefaultDependencies=no

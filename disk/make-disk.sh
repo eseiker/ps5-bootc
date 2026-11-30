@@ -1,11 +1,6 @@
 #!/bin/bash
 # Usage: sudo disk/make-disk.sh <image> <out.img> [size-MB]
-#   p1 ext4 ps5root  bootc root
-#   p2 vfat ps5boot  bzImage, initrd.img (stage-1), cmdline.txt, vram.txt,
-#                    install.img (for the payload)
-# Without a size: content + MARGIN_MB; ps5-grow-root grows it on first boot.
-# Env: TARGET_IMGREF, BOOT_MB, MARGIN_MB, WORK_MB, PODMAN, INSTALLER (a
-# native bootc image where the host cannot run <image>'s bootc).
+# Without a size: fit to content; ps5-grow-root grows it on first boot.
 set -euo pipefail
 
 IMAGE="$1"
@@ -83,7 +78,6 @@ cp "$IMG_MNT/usr/lib/ps5-boot/stage1.img" "$MNT/boot-fat/initrd.img"
 if [ -f "$IMG_MNT/usr/lib/ps5-boot/installer.img" ]; then
     cp "$IMG_MNT/usr/lib/ps5-boot/installer.img" "$MNT/boot-fat/install.img"
 fi
-# cmdline.txt: ps5-linux-image's. Stage-1 drops root= and adds the rest.
 cp "$HERE/vram.txt" "$HERE/cmdline.txt" "$MNT/boot-fat/"
 ls -la "$MNT/boot-fat"
 umount "$MNT/boot-fat"
@@ -100,7 +94,6 @@ if [ -z "$SIZE_MB" ]; then
     resize2fs "${LOOP}p1" "${root_mb}M"
     losetup -d "$LOOP"
     LOOP=
-    # Same table, p1 up to the new end.
     table="$(sfdisk --dump "$OUT" | grep -v -e '^device:' -e '^first-lba:' -e '^last-lba:' |
         sed -E "/start= *$((BOOT_MB * 2048)),/ s/ size= *[0-9]+,//")"
     truncate -s "$((BOOT_MB + root_mb + 1))M" "$OUT"

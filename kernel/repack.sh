@@ -1,7 +1,6 @@
 #!/bin/bash
-# Moves upstream's helpers from /etc and /usr/local (which bootc updates
-# never replace) under /usr, by directory so new helpers need no change.
-# Usage: repack.sh <staging> <out>
+# Moves upstream's helpers from /etc and /usr/local, which bootc updates
+# never replace, under /usr. Usage: repack.sh <staging> <out>
 set -euo pipefail
 
 S="$1"
@@ -25,7 +24,6 @@ excluded() {
     return 1
 }
 
-# /usr/local/{bin,sbin,libexec}/* -> /usr/libexec/ps5/*
 for d in bin sbin libexec; do
     [ -d "$S/usr/local/$d" ] || continue
     for f in "$S/usr/local/$d"/*; do
@@ -34,7 +32,6 @@ for d in bin sbin libexec; do
     done
 done
 
-# /etc/systemd/system/** -> /usr/lib/systemd/system/**
 if [ -d "$S/etc/systemd/system" ]; then
     (cd "$S/etc/systemd/system" && find . \( -type f -o -type l \)) | while read -r f; do
         excluded "$f" && continue
@@ -59,7 +56,6 @@ done
     install -D -m 0644 "$S/etc/$f" "$O/etc/$f"
 done
 
-# Existing dirs only: grep exits 2 on a missing one.
 dirs=()
 for d in "$O/usr/libexec" "$O/usr/lib/systemd" "$O/etc"; do
     [ -d "$d" ] && dirs+=("$d")

@@ -1,5 +1,4 @@
 #!/bin/bash
-# Fetches neokuze/ps5-rust at the pinned commit into deps/.
 set -euo pipefail
 cd "$(dirname "$0")"
 REV=19a6ac08d22ca997f8938ab592dbe74751aa7e45

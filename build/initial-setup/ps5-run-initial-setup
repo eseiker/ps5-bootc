@@ -1,5 +1,5 @@
 #!/bin/bash
-# initial-setup's script; if its GUI fails, text mode on the console.
+# If the GUI fails, text mode on the console.
 set -u
 
 IS=/usr/libexec/initial-setup

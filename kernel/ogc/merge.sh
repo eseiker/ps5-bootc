@@ -1,8 +1,6 @@
 #!/bin/bash
-# Merges ps5-linux-patches into an OGC kernel tag as a three-way merge
-# (plain patch puts amdgpu display hunks in the wrong place). Known
-# conflicts: resolve.patch, a diff from <f>.conflicted to the fixed <f>.
-# Usage: merge.sh <linux, patches applied, uncommitted> <ogc-tag>
+# A three-way merge: plain patch puts amdgpu display hunks in the wrong place.
+# resolve.patch fixes the known conflicts. Usage: merge.sh <linux> <ogc-tag>
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

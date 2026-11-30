@@ -1,7 +1,5 @@
 name: tests
 
-# Quick checks that need no kernel build and no bootc image.
-
 on:
   push:
     branches: [main]
@@ -13,27 +11,12 @@ permissions:
   contents: read
 
 jobs:
-  # Every PR gets a result to require; the jobs run only for their paths.
   changes:
-    runs-on: ubuntu-26.04
+    uses: ./.github/workflows/changes.yml
     permissions:
       pull-requests: read
-    outputs:
-      run: ${{ steps.c.outputs.run }}
-    steps:
-      - id: c
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.number }}
-        run: |
-          run=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            run=false
-            while read -r f; do
-              case "$f" in kernel/*|stage1/*|disk/*|build/grow-root/*|install/*|payload/*|tests/*|.github/workflows/tests.yml) run=true ;; esac
-            done < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename')
-          fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
+    with:
+      paths: kernel/*|stage1/*|disk/*|build/grow-root/*|install/*|payload/*|tests/*|.github/workflows/tests.yml
 
   kernel-pin:
     needs: changes

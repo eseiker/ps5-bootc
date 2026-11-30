@@ -1,6 +1,5 @@
 #!/bin/bash
 # Fails if olddefconfig dropped an option of the fragment.
-# Usage: check-config.sh <.config> <fragment>
 set -euo pipefail
 
 bad=0

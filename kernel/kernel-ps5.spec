@@ -1,7 +1,4 @@
-# RPMs of repack.sh's tree; no compilation, no scriptlets. Macros from
-# kernel/rpm.sh. The split follows Fedora custom kernels; ps5-platform
-# pins them like asahi-platform-metapackage (conflicts with every other
-# kernel, protected), so dnf never pulls the stock kernel back in.
+# ps5-platform conflicts with every other kernel, so dnf never pulls the stock one back in.
 
 %global debug_package %{nil}
 %global _build_id_links none
