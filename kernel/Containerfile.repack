@@ -1,0 +1,30 @@
+# For PR builds (images.yml): one family's package made again from a kernel
+# image's RPMs by this tree's scripts, so a change to them is built before
+# kernel.yml builds it on main. Targets: pacman, deb, alt. Context: kernel/.
+ARG KERNEL_IMAGE=localhost/ps5-kernel:latest
+FROM ${KERNEL_IMAGE} AS kernel
+
+FROM docker.io/library/archlinux:base AS tree
+RUN --mount=type=bind,from=kernel,src=/rpm,dst=/k \
+    mkdir /r && for f in /k/*.rpm; do bsdtar -xf "$f" -C /r; done && rm -rf /r/etc/dnf
+
+FROM tree AS pacman-out
+RUN --mount=type=bind,src=.,dst=/src RELEASE=0.pr bash /src/pacman.sh /r /out
+
+FROM docker.io/library/debian:trixie AS deb-out
+COPY --from=tree /r /r
+RUN --mount=type=bind,src=.,dst=/src RELEASE=0.pr bash /src/deb.sh /r /out
+
+FROM quay.io/fedora/fedora:45 AS alt-out
+COPY --from=tree /r /r
+RUN --mount=type=bind,src=.,dst=/src dnf -y -q install rpm-build >/dev/null && \
+    SPEC=kernel-image-ps5.spec RPM_RELEASE=0.pr bash /src/rpm.sh /r /out
+
+FROM scratch AS pacman
+COPY --from=pacman-out /out /pacman
+
+FROM scratch AS deb
+COPY --from=deb-out /out /deb
+
+FROM scratch AS alt
+COPY --from=alt-out /out /alt

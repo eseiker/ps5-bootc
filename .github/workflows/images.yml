@@ -25,7 +25,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: Containerfile|build/*|.github/images.json|.github/workflows/images.yml
+      paths: Containerfile|build/*|kernel/pacman.sh|kernel/deb.sh|kernel/rpm.sh|kernel/kernel-image-ps5.spec|kernel/Containerfile.repack|.github/images.json|.github/workflows/images.yml
 
   variants:
     needs: changes
@@ -115,6 +115,22 @@ jobs:
              ! sudo skopeo inspect --raw "docker://$kernel" >/dev/null 2>&1; then
             echo "::warning::$kernel does not exist yet; building on ps5-kernel"
             kernel="ghcr.io/$owner/ps5-kernel:latest"
+          fi
+          # PRs: the family's package made again by this tree's kernel/
+          # scripts, which kernel.yml only runs on main.
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            ids="$(sudo podman run --rm "${{ matrix.base }}" sh -c '. /etc/os-release; echo " $ID $ID_LIKE "')"
+            case "$ids" in
+              *" arch "*) target=pacman ;;
+              *" debian "*) target=deb ;;
+              *" altlinux "*) target=alt ;;
+              *) target= ;;
+            esac
+            if [ -n "$target" ]; then
+              sudo podman build --target "$target" --build-arg KERNEL_IMAGE="$kernel" \
+                -t localhost/ps5-kernel-pr -f kernel/Containerfile.repack kernel
+              kernel=localhost/ps5-kernel-pr
+            fi
           fi
           sudo podman build \
             --build-arg BASE_IMAGE="${{ matrix.base }}" \
