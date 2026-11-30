@@ -7,14 +7,37 @@ on:
     branches: [main]
     paths: ["kernel/**", "stage1/**", "disk/**", "build/grow-root/**", "build/m2/**", "payload/**", "tests/**", ".github/workflows/tests.yml"]
   pull_request:
-    paths: ["kernel/**", "stage1/**", "disk/**", "build/grow-root/**", "build/m2/**", "payload/**", "tests/**", ".github/workflows/tests.yml"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  # Every PR gets a result to require; the jobs run only for their paths.
+  changes:
+    runs-on: ubuntu-26.04
+    permissions:
+      pull-requests: read
+    outputs:
+      run: ${{ steps.c.outputs.run }}
+    steps:
+      - id: c
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.number }}
+        run: |
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            run=false
+            while read -r f; do
+              case "$f" in kernel/*|stage1/*|disk/*|build/grow-root/*|build/m2/*|payload/*|tests/*|.github/workflows/tests.yml) run=true ;; esac
+            done < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename')
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   kernel-pin:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
@@ -22,6 +45,8 @@ jobs:
         run: sudo bash tests/kernel-pin-test.sh
 
   stage1:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
@@ -38,6 +63,8 @@ jobs:
         run: sudo bash tests/installer-test.sh work/installer.img
 
   disk:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
@@ -47,6 +74,8 @@ jobs:
           sudo bash tests/disk-test.sh
 
   ps5-bootc:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
@@ -59,6 +88,8 @@ jobs:
         run: GHCR_IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-bazzite:latest" bash tests/ps5-bootc-test.sh
 
   m2:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
@@ -66,3 +97,12 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs fdisk zstd >/dev/null
           sudo bash tests/m2-test.sh
+
+  tests-ok:
+    if: always()
+    needs: [changes, kernel-pin, stage1, disk, ps5-bootc, m2]
+    runs-on: ubuntu-26.04
+    steps:
+      - run: |
+          echo "${{ join(needs.*.result, ' ') }}"
+          ! grep -qE 'failure|cancelled' <<<"${{ join(needs.*.result, ' ') }}"
