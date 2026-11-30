@@ -151,6 +151,9 @@ workflow).
 - Debian and other non-RPM bases (composefs backend, no
   `--bootloader=none`).
 - Image signing.
+- Finding the root when its label is not ours: stage-1 could look for an
+  ext4 with an ostree deployment. The payload keeps to `ps5root`, so it
+  never writes a partition it didn't make.
 
 ## Credits
 
