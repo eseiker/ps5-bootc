@@ -15,7 +15,7 @@ name: loader
 # on the M.2 SSD starts without a stick: data-path.patch makes it also
 # look for its files in /data/ps5-linux/, and bt-sync-initrd.patch passes
 # the Bluetooth pairings in the initrd when they come from there. Its
-# version says so (-ps5-bootc).
+# version says so (-ps5-bootc.<time of the last patch change>).
 #
 # Upstream releases lag far behind main, so this saves building it by
 # hand. Runs daily and only deploys when the loader commit, the reinstall
@@ -78,23 +78,28 @@ jobs:
         run: |
           sha="$(git -C loader rev-parse HEAD)"
           version="$(git -C loader describe --tags --always)"
-          # This repository's payloads and the loader patch: last commit
-          # that changed them.
-          rsha="$(git -C self log -1 --format=%H -- payload)"
-          rversion="$(git -C self log -1 --format=%cs-g%h -- payload)"
+          # This repository's payloads and the loader patches: last commit
+          # that changed them. Payload Manager compares versions token by
+          # token (numbers, words), so they are the UTC commit time: a
+          # commit hash would compare at random.
+          stamp() { TZ=UTC git -C self log -1 --format=%cd --date=format-local:%Y.%m.%d.%H%M -- "$@"; }
+          # A change to this workflow deploys too: it may change the catalog.
+          rsha="$(git -C self log -1 --format=%H -- payload .github/workflows/loader.yml)"
+          rversion="$(stamp payload)"
+          version="$version-ps5-bootc.$(stamp payload/loader)"
           sdk="${{ inputs.sdk_version }}"
           [ -n "$sdk" ] || sdk="$(gh release view -R "$SDK_REPO" --json tagName -q .tagName)"
           [ -n "$sdk" ]
           {
             echo "sha=$sha"
-            echo "version=$version-ps5-bootc"
+            echo "version=$version"
             echo "sdk=$sdk"
             echo "date=$(git -C loader log -1 --format=%cs)"
             echo "rsha=$rsha"
             echo "rversion=$rversion"
             echo "rdate=$(git -C self log -1 --format=%cs -- payload)"
           } >> "$GITHUB_OUTPUT"
-          echo "### ps5-linux-loader $version-ps5-bootc, ps5-bootc payloads $rversion, SDK $sdk" >> "$GITHUB_STEP_SUMMARY"
+          echo "### ps5-linux-loader $version, ps5-bootc payloads $rversion, SDK $sdk" >> "$GITHUB_STEP_SUMMARY"
 
           # Pages already serves this build?
           owner="${GITHUB_REPOSITORY_OWNER,,}"
