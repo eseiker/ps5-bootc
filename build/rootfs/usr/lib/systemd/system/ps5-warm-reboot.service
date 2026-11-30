@@ -11,7 +11,7 @@ Conflicts=shutdown.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/bin/true
-ExecStop=/usr/libexec/ps5/ps5-warm-reboot-load
+ExecStop=/usr/libexec/ps5/ps5boot load
 
 [Install]
 WantedBy=multi-user.target
