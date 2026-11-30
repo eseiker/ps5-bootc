@@ -6,31 +6,10 @@
 #   ps5-m2-install install [IMAGE]   install IMAGE (default: the image this
 #                                    install follows) and boot from the SSD
 #
-# The PS5 loader only reads the FAT partition of a USB stick, so the
-# stick stays: its FAT holds stage-1, and stage-1 finds the root by
-# ps5boot.root=LABEL=ps5root-m2 in cmdline.txt. The stick's own root is
-# left as it is. Without that argument the PS5 boots from the stick again.
-#
-# init writes the layout of ps5-linux-tools' m2_init, which the PS5
-# kernel's GPT parser reads on nvme disks (block/partitions/efi.c in
-# ps5-linux-patches): PS5 OS keeps the first 32 MiB and the last 34224
-# sectors of the drive, so the protective MBR sits at LBA 65536, the
-# GPT header right behind it, and the backup GPT ends 34224 sectors
-# before the end. Nothing outside the space between them is written.
-#
-# install writes the root partition of ghcr.io/<owner>/ps5-<variant>-disk
-# onto the SSD's partition while it downloads, like the reinstall
-# payload does on the stick, then gives it its own UUID and label, grows
-# it to the partition and points the BLS entries and cmdline.txt at it.
-#
-# Stage-1's installer (stage1/installer) runs install with PS5_M2_EFI=none:
-# its FAT files are on PS5 OS's /data, which Linux cannot reach, and
-# the payload that put them there already points them at the SSD.
-#
-# Env, for tests/m2-test.sh: PS5_M2_DISK (default /dev/nvme0n1),
-# PS5_M2_PART (default: its partition 1), PS5_M2_EFI (default /boot/efi;
-# none: leave the FAT alone), PS5_M2_MODULES (default
-# /usr/lib/modules/$(uname -r)), PS5_M2_STAGE1.
+# init: ps5-linux-tools' m2_init layout. PS5 OS keeps the first 32 MiB
+# and the last 34224 sectors; only the space between is written.
+# Env (tests): PS5_M2_DISK, PS5_M2_PART, PS5_M2_EFI (none: leave the FAT
+# alone), PS5_M2_MODULES, PS5_M2_STAGE1.
 set -euo pipefail
 
 DISK="${PS5_M2_DISK:-/dev/nvme0n1}"
@@ -55,7 +34,7 @@ die() { echo "ps5-m2-install: $*" >&2; exit 1; }
 log() { echo "ps5-m2-install: $*"; }
 
 usage() {
-    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -103,9 +82,7 @@ check_disk() {
 
 cmd_init() {
     check_disk
-    # PS5 OS formats the SSD before it lets it stay in. A drive with
-    # nothing in either of its areas was never formatted there, and PS5
-    # OS would ask to format it, which would erase what this writes.
+    # Never formatted by PS5 OS: it would ask to, erasing this.
     if [ -z "$(dd if="$DISK" bs=512 count="$MBR_LBA" status=none | tr -d '\0' | head -c 1)" ] &&
         [ -z "$(dd if="$DISK" bs=512 skip=$((SECTORS - TAIL)) count="$TAIL" status=none | tr -d '\0' | head -c 1)" ]; then
         die "$DISK looks blank. Format it in PS5 OS first: Settings > Storage > M.2 SSD Storage."

@@ -1,27 +1,8 @@
 name: loader
 
-# Builds ps5-linux-loader.elf from ps5-linux/ps5-linux-loader main with the
-# latest ps5-payload-sdk release, and this repository's payloads
-# (payload/reinstall, payload/data-boot), and publishes them on this
-# repository's GitHub Pages as a ps5-payload-manager custom repository:
-#
-#   https://<owner>.github.io/<repo>/payloads.json
-#
-# The source of the payloads and of the SDK, zstd and Mbed TLS they link
-# (and the CA list the reinstall and data-boot payloads embed), and the GPL-3.0 license
-# text, are published next to the ELFs.
-#
-# The loader gets the patches in payload/loader, so Linux with its root
-# on the M.2 SSD starts without a stick: data-path.patch makes it also
-# look for its files in /data/ps5-linux/, and initrd-files.patch passes
-# the Bluetooth pairings and the IW620 Wi-Fi firmware in the initrd when
-# they come from there, and the PS5 Pro GPU firmware always. Its
-# version says so (-ps5-bootc.<time of the last patch change>).
-#
-# Upstream releases lag far behind main, so this saves building it by
-# hand. Runs daily and only deploys when the loader commit, the reinstall
-# payload or the SDK version changed. Pages keeps only the newest build; older ones stay in
-# the run artifacts.
+# Builds ps5-linux-loader (upstream main + payload/loader patches) and this
+# repository's payloads, and publishes them with their sources on Pages as
+# a ps5-payload-manager repository: https://<owner>.github.io/<repo>/payloads.json
 
 on:
   schedule:
@@ -79,10 +60,7 @@ jobs:
         run: |
           sha="$(git -C loader rev-parse HEAD)"
           version="$(git -C loader describe --tags --always)"
-          # This repository's payloads and the loader patches: last commit
-          # that changed them. Payload Manager compares versions token by
-          # token (numbers, words), so they are the UTC commit time: a
-          # commit hash would compare at random.
+          # Payload Manager compares versions token by token: use UTC commit time.
           stamp() { TZ=UTC git -C self log -1 --format=%cd --date=format-local:%Y.%m.%d.%H%M -- "$@"; }
           # A change to this workflow deploys too: it may change the catalog.
           rsha="$(git -C self log -1 --format=%H -- payload .github/workflows/loader.yml)"
@@ -117,14 +95,11 @@ jobs:
         if: steps.v.outputs.skip != 'true'
         run: |
           command -v xxd >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq xxd; }
-          # The SDK wraps clang-18 and ld.lld-18, which the runner image ships.
           clang-18 --version | head -1
           gh release download "${{ steps.v.outputs.sdk }}" -R "$SDK_REPO" \
             -p ps5-payload-sdk.zip -D "$RUNNER_TEMP"
           unzip -q "$RUNNER_TEMP/ps5-payload-sdk.zip" -d "$RUNNER_TEMP"
           echo "PS5_PAYLOAD_SDK=$RUNNER_TEMP/ps5-payload-sdk" >> "$GITHUB_ENV"
-          # zstd, Mbed TLS and the CA list of the reinstall payload, at
-          # the versions pinned there.
           self/payload/reinstall/deps.sh "$RUNNER_TEMP/deps"
 
       - name: Build
@@ -149,8 +124,7 @@ jobs:
           make -C self/payload/reinstall DEPS="$RUNNER_TEMP/deps"
           make -C self/payload/data-boot DEPS="$RUNNER_TEMP/deps"
           mkdir site
-          # Versioned file for the catalog (no stale CDN cache), plus a
-          # fixed name for socat.
+          # Versioned for the catalog (no stale CDN cache), fixed name for socat.
           versioned="ps5-linux-loader_$VERSION.elf"
           cp loader/bin/ps5-linux-loader.elf "site/$versioned"
           cp loader/bin/ps5-linux-loader.elf site/ps5-linux-loader.elf
@@ -164,8 +138,7 @@ jobs:
           cp self/payload/data-boot/ps5-bootc-data-boot.elf site/ps5-bootc-data-boot.elf
           dsum="$(sha256sum site/ps5-bootc-data-boot.elf | cut -d' ' -f1)"
 
-          # GPL-3.0 corresponding source, next to the binary: the loader at
-          # this commit and the SDK it was linked with, plus the license.
+          # GPL-3.0 corresponding source.
           git -C loader archive --format=tar.gz --prefix="ps5-linux-loader-$VERSION/" \
             -o "$PWD/site/ps5-linux-loader_$VERSION-source.tar.gz" HEAD
           git clone -q --depth 1 --branch "$SDK" "https://github.com/$SDK_REPO" "$RUNNER_TEMP/sdk-src"
@@ -184,8 +157,7 @@ jobs:
           (cd site && sha256sum *.elf *.tar.gz cacert.pem > SHA256SUMS)
           cat site/SHA256SUMS
 
-          # Loader icon (the ps5-linux logo), as itsPLK/ps5-payloads-mirror
-          # serves it; the catalog works without it.
+          # Optional icon, from itsPLK/ps5-payloads-mirror.
           icon="$(curl -fsSL "$MIRROR/payloads_v2.json" |
             jq -r '.payloads[] | select(.name == "ps5-linux-loader") | .icon_key' || true)"
           if [ -n "$icon" ] && curl -fsSL "$MIRROR/icons.json" |
@@ -196,8 +168,6 @@ jobs:
             rm -f site/icons.json; icons_url=""
           fi
 
-          # ps5-payload-manager custom repository, same schema and fields as
-          # payloads_v2.json of ps5-payloads-mirror. See
           # https://github.com/itsPLK/ps5-payload-manager/blob/main/CUSTOM_REPOSITORIES.md
           jq -n --arg url "$SITE/$versioned" --arg file "$versioned" \
                 --arg version "$VERSION" --arg date "$DATE" --arg sum "$sum" \

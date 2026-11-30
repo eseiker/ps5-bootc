@@ -1,11 +1,7 @@
 #!/bin/bash
-# Tests how the data-boot payload (payload/data-boot) takes the boot
-# files out of a disk image, on the host: a small image laid out like
-# disk/make-disk.sh (GPT, FAT32 "ps5boot" from 1 MiB, the root after
-# it), compressed like the disk workflow. It must find the files with
-# long and short names, stop well before the root, and report a FAT
-# without them or an image without the partition.
-# Needs gcc, libzstd-dev, zstd, fdisk, dosfstools and mtools.
+# data-boot's FAT reader on a small zstd disk image: long and short names,
+# stops before the root, errors without the files or the partition.
+# Needs gcc, libzstd-dev, zstd, fdisk, dosfstools, mtools.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$HERE/payload/data-boot"

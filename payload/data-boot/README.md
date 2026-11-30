@@ -30,7 +30,7 @@ It copies `bzImage`, `initrd.img` (stage-1), `cmdline.txt` and, if there,
 
 ## Use, without a stick
 
-See "Install with nothing but the PS5" in the main README. In short:
+See "With nothing but the PS5" in the main README. In short:
 format the SSD in PS5 OS, put `image=ghcr.io/eseiker/ps5-<variant>:latest`
 into `/data/ps5-linux/ps5-install.txt` (over FTP), run the payload, plug
 in ethernet (or use the Wi-Fi PS5 OS is set up for) and start the loader.

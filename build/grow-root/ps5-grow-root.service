@@ -8,8 +8,6 @@ After=local-fs.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# ps5-grow-root remounts /sysroot read-write for resize2fs; keep that
-# inside this unit.
 PrivateMounts=yes
 ExecStart=/usr/libexec/ps5/ps5-grow-root
 

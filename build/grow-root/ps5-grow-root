@@ -1,8 +1,6 @@
 #!/bin/bash
-# Grows the root partition and its ext4 to the end of the disk on first
-# boot, like ps5-linux-image's grow-rootfs. Disk images are only as big
-# as their content. growpart is not in the base images, so this does
-# what it does with sfdisk and partx.
+# Grows the root to the end of the stick on first boot (no growpart in
+# the bases).
 set -euo pipefail
 SYSROOT="${SYSROOT:-/sysroot}"
 STAMP="${STAMP:-/var/lib/ps5-bootc/root-grown}"
@@ -18,8 +16,7 @@ if [[ "$DISK" != /dev/nvme* ]] && [ "$(blkid -o value -s LABEL "$ROOT_DEV")" = p
     sfdisk --no-reread --relocate gpt-bak-std "$DISK"
     echo ',+' | sfdisk --no-reread -N "$PART_NUM" "$DISK"
     partx -u --nr "$PART_NUM" "$DISK"
-    # resize2fs may pick the read-only /sysroot mount. The unit has its
-    # own mount namespace, so this stays inside it.
+    # Not the read-only /sysroot mount.
     mount -o remount,rw "$SYSROOT"
     resize2fs "$ROOT_DEV"
 fi

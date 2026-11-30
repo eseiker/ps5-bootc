@@ -1,25 +1,9 @@
 #!/bin/bash
-# Builds the PS5 kernel, packages it as RPMs (kernel-ps5.spec) and puts
-# them in an OCI image that every variant installs from.
-#
-# The compile step reuses docker/kernel-builder from ps5-linux-image, so
-# its out-of-tree wifi driver and PS5 helpers stay in step with upstream.
-#
-# With OGC_TAG, the PS5 patches are merged into that OGC kernel, the one
-# Bazzite ships (kernel/ogc/merge.sh), and kernel/ogc/ogc.config is added.
-#
+# Builds the PS5 kernel with ps5-linux-image's kernel-builder, as RPMs in
+# an OCI image. OGC_TAG (e.g. v7.3.5-ogc3) builds on Bazzite's OGC kernel.
 # Usage: kernel/build.sh [workdir]
-# Env:
-#   UPSTREAM_REPO  ps5-linux-image git URL
-#   UPSTREAM_REF   ps5-linux-image branch or tag (default: main)
-#   PATCHES_REF    ps5-linux-patches ref (default: the one UPSTREAM_REF pins)
-#   OGC_TAG        OGC linux tag to build on, for example v7.3.5-ogc3
-#                  (default: none, plain ps5-linux-patches)
-#   STAGING        skip the compile and repack this existing staging dir
-#   KERNEL_IMAGE   output image name (default: localhost/ps5-kernel)
-#   RPM_RELEASE    RPM release, no "-" (default: 0.local)
-#   RPMBUILD_IMAGE image that runs rpmbuild (default: quay.io/fedora/fedora:45)
-#   PODMAN         container engine (default: podman)
+# Env: UPSTREAM_REPO/REF, PATCHES_REF, OGC_TAG, STAGING (skip the compile),
+# KERNEL_IMAGE, RPM_RELEASE, RPMBUILD_IMAGE, PODMAN.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -65,8 +49,7 @@ if [ -z "${STAGING:-}" ]; then
     if [ -n "${OGC_TAG:-}" ]; then
         echo "=== merge into $OGC_TAG ==="
         "$HERE/ogc/merge.sh" "$W/linux" "$OGC_TAG"
-        # uname -r: 7.3.5-ogc3.ps5. One "-" only: the RPMs provide
-        # kernel-uname-r = <uname -r>, and an RPM version takes no more.
+        # 7.3.5-ogc3.ps5: one "-" only, as it becomes an RPM version.
         { cat "$HERE/ogc/ogc.config"
           echo "CONFIG_LOCALVERSION=\"-${OGC_TAG##*-}.ps5\""; } > "$W/ogc.config"
         fragments+=("$W/ogc.config")
@@ -94,14 +77,10 @@ rm -rf "$W/rootfs"
 
 KVER="$(ls "$W/rootfs/usr/lib/modules")"
 echo "=== stage-1 and installer initramfs ==="
-# The installer carries this kernel's network modules.
 "$ROOT/stage1/build.sh" "$W/rootfs/usr/lib/ps5-boot/stage1.img" \
     "$W/rootfs/usr/lib/ps5-boot/installer.img" "$W/rootfs/usr/lib/modules/$KVER"
 
 echo "=== rpms ==="
-# rpmbuild from Fedora, whatever the build host is. The packages hold no
-# compiled code, so the container runs natively and rpmbuild --target
-# x86_64 just labels them.
 rm -rf "$W/image"
 mkdir -p "$W/image/rpm"
 "$PODMAN" run --rm \

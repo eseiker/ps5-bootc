@@ -1,9 +1,4 @@
-# The FAT partition the PS5 loader reads. Mounted at /boot/efi because
-# the PS5 helpers from the kernel image look for loader-dumped firmware
-# and Bluetooth pairings there.
-# systemd-gpt-auto-generator is off (kargs.toml): it would automount the
-# partition on /boot. disk/make-disk.sh creates the mount point, since
-# /boot is read-only once booted.
+# The loader's FAT partition, where the PS5 helpers look for its dumps.
 [Unit]
 Description=PS5 boot partition
 

@@ -1,20 +1,8 @@
 name: images
 
-# One job per variant. A variant is a name, a bootc base image and the tag
-# it is pushed as; the Containerfile is the same for all of them.
-#
-# The Fedora-based families without a desktop of their own choosing
-# (BlueBuild's base images) follow Fedora's support policy: one variant for
-# each of the two newest releases Bodhi lists as current, pushed as
-# ps5-<name>:<release>, with :latest on the newer one. When a new release
-# comes out, the oldest one drops out by itself, and the new one starts as
-# soon as the base image has a tag for it.
-
-# On main this only runs after kernel: kernel runs daily at 0 0 * * * and
-# on pushes to the kernel or image inputs, and this runs once after it,
-# whether kernel rebuilt or found nothing new. So images always build on
-# the newest kernel and never race a kernel build. A failed kernel run
-# leaves the last kernel image in place, so images still build on that one.
+# One job per variant. BlueBuild bases: the two newest current Fedora
+# releases (Bodhi), :latest on the newer. On main this runs after kernel,
+# so images never race a kernel build.
 
 on:
   workflow_run:
@@ -38,9 +26,7 @@ jobs:
     steps:
       - id: m
         run: |
-          # name, base, tag pushed as; latest: also push :latest;
-          # kernel: ogc for ps5-kernel-ogc, the PS5 patches on the OGC
-          # kernel that Bazzite ships
+          # kernel: ogc = ps5-kernel-ogc (Bazzite's kernel)
           variants='[
             { "name": "bazzite",            "base": "ghcr.io/ublue-os/bazzite:stable",            "tag": "latest", "kernel": "ogc" },
             { "name": "bazzite-gnome",      "base": "ghcr.io/ublue-os/bazzite-gnome:stable",      "tag": "latest", "kernel": "ogc" },
@@ -64,8 +50,7 @@ jobs:
             fedora-cosmic      ghcr.io/blue-build/base-images/fedora-cosmic
           '
 
-          # The two newest current Fedora releases. Bodhi also lists the
-          # previous one for the few weeks it overlaps a new release.
+          # Bodhi also lists the previous release while it overlaps.
           if releases="$(curl -fsSL --retry 3 -H 'Accept: application/json' \
               'https://bodhi.fedoraproject.org/releases/?state=current&rows_per_page=100' |
               jq -r '.releases[] | select(.id_prefix == "FEDORA" and (.name | test("^F[0-9]+$"))) | .version' |
@@ -106,7 +91,7 @@ jobs:
         env:
           KERNEL: ${{ matrix.kernel }}
         run: |
-          # Log in first: the kernel image may still be a private package.
+          # The kernel image may still be private.
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/$owner/ps5-${{ matrix.name }}"
@@ -131,11 +116,8 @@ jobs:
           IMAGE: ${{ steps.build.outputs.image }}
         run: |
           sudo podman run --rm "$IMAGE:latest" rpm -q kernel-ps5 kernel-ps5-core kernel-ps5-modules ps5-platform
-          # The stock kernel must be refused, not installed next to ours.
-          # Ask for it by NEVRA: the bare name "kernel-core" is already met
-          # by kernel-ps5-core. If the enabled repos offer no stock kernel,
-          # there is nothing to pull in.
-          # --assumeno exits non-zero either way, so read the reason.
+          # The stock kernel must be refused. By NEVRA: kernel-ps5-core
+          # provides "kernel-core". --assumeno always fails, so read why.
           out="$(sudo podman run --rm "$IMAGE:latest" bash -c '
             # dnf4 ends each --qf line with a newline, dnf5 does not.
             nevra="$(dnf -q repoquery --available --latest-limit=1 \
@@ -164,11 +146,7 @@ jobs:
           done
 
       - name: Disk image
-        # The USB image for a first install, pushed as an OCI artifact to
-        # ps5-<variant>-disk with the same tags as the container image.
-        # Afterwards the PS5 updates itself with `bootc upgrade`.
-        # The image is only as big as its content; on first boot the PS5
-        # grows the root to the whole stick (build/grow-root/ps5-grow-root).
+        # The USB image, as ps5-<variant>-disk with the same tags.
         if: github.event_name != 'pull_request'
         env:
           IMAGE: ${{ steps.build.outputs.image }}

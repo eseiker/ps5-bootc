@@ -1,14 +1,7 @@
 name: kernel
 
-# Builds ghcr.io/<owner>/ps5-kernel when ps5-linux-image pins a new
-# ps5-linux-patches ref, or when the kernel or stage-1 inputs here change,
-# and ps5-kernel-ogc, the same patches on the OGC kernel that Bazzite
-# stable ships, when that changes too.
-#
-# Every run ends by starting images (see images.yml), so this is the one
-# entry point for both. Pushes to the image inputs come here too: the
-# kernel build is skipped when nothing in it changed, and images then
-# builds on the new kernel, never next to a kernel build in progress.
+# Builds ps5-kernel and ps5-kernel-ogc when their inputs change, then
+# starts images: the one entry point for both.
 
 on:
   schedule:
@@ -56,8 +49,7 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Test the kernel RPMs
-        # A fake kernel tree, so this takes a minute and runs even when the
-        # kernel build below is skipped.
+        # A fake kernel tree: fast, and runs when the build is skipped.
         if: matrix.flavor == 'ps5'
         run: sudo bash tests/kernel-pin-test.sh
 
@@ -76,8 +68,7 @@ jobs:
           echo "patches_ref=$ref" >> "$GITHUB_OUTPUT"
           files="$(find kernel stage1 build/m2/ps5-m2-install -type f | sort)"
           if [ "$FLAVOR" = ogc ]; then
-            # Bazzite stable's kernel, for example 7.3.5-ogc3.1.fc45.x86_64,
-            # is built from the OGC tag v7.3.5-ogc3.
+            # 7.3.5-ogc3.1.fc45.x86_64 -> v7.3.5-ogc3
             linux="$(skopeo inspect --no-tags docker://ghcr.io/ublue-os/bazzite:stable |
               jq -r '.Labels["ostree.linux"]')"
             ogc="$(sed -nE 's/^([0-9.]+-ogc[0-9]+)\..*/v\1/p' <<<"$linux")"
@@ -90,7 +81,6 @@ jobs:
             echo "tag_ref=$ref" >> "$GITHUB_OUTPUT"
             files="$(grep -v '^kernel/ogc/' <<<"$files")"
           fi
-          # Content hash, so edits here produce a new tag without full history.
           # shellcheck disable=SC2086 # one path per word
           echo "inputs=$(cat $files | sha256sum | cut -c1-8)" >> "$GITHUB_OUTPUT"
 
@@ -120,9 +110,7 @@ jobs:
           IMAGE_SOURCE: ${{ github.server_url }}/${{ github.repository }}
           RPM_RELEASE: ${{ github.run_number }}.g${{ steps.ref.outputs.inputs }}
         run: |
-          # Rootful podman, so the push step sees the same image store.
-          # Pass the variables by name: sudo on ubuntu-26.04 (sudo-rs) drops
-          # them with -E, and the image came out as localhost/ps5-kernel.
+          # Rootful, for the push step. sudo-rs drops -E: pass by name.
           sudo env "PATH=$PATH" PATCHES_REF="$PATCHES_REF" OGC_TAG="$OGC_TAG" KERNEL_IMAGE="$KERNEL_IMAGE" \
             IMAGE_SOURCE="$IMAGE_SOURCE" RPM_RELEASE="$RPM_RELEASE" \
             bash kernel/build.sh work/kernel

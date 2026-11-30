@@ -1,19 +1,8 @@
 #!/bin/sh
-# Loads the files the PS5 loader starts (bzImage, the stage-1 initrd.img
-# and cmdline.txt on the FAT partition) as the kexec kernel. With the
-# systemd-reboot.service drop-in, every reboot then kexecs into stage-1,
-# which picks the default BLS entry as on a cold boot: a staged update or
-# changed kernel arguments take effect, and `ps5boot.entry=` and extra
-# arguments in cmdline.txt work the same.
-# Same idea as ps5-linux-tools' ps5-linux-warm-reboot.sh.
-# Without the FAT partition (booted from /data/ps5-linux/ with the root on
-# the M.2 SSD, no stick), the running kernel and this deployment's stage-1
-# take its place, with only ps5boot.root= for the root this system runs
-# on: the deployment's own kernel arguments cover the rest, but one-off
-# arguments from the loader's cmdline.txt are left out until the next
-# cold boot.
-# If anything is missing, nothing is loaded and systemd falls back to a
-# firmware reboot.
+# Loads the FAT's bzImage, stage-1 and cmdline.txt for kexec, so a reboot
+# goes through stage-1 like a cold boot (after ps5-linux-tools'
+# ps5-linux-warm-reboot.sh). No FAT (booted from /data): the running
+# kernel and the deployment's stage-1. Missing files: firmware reboot.
 B=/boot/efi
 if [ -f "$B/bzImage" ] && [ -f "$B/initrd.img" ] && [ -f "$B/cmdline.txt" ]; then
     kernel="$B/bzImage" initrd="$B/initrd.img"

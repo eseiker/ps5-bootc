@@ -26,10 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Build the stage-1 and installer initramfs
-        # The installer without modules: those come from the kernel build.
         run: sudo bash stage1/build.sh work/initrd.img work/installer.img none && ls -l work/*.img
-      # To try a stage-1 change on a PS5 without a new disk: copy this
-      # file over initrd.img on the FAT partition.
+      # To try stage-1 on a PS5: copy over initrd.img on the FAT.
       - uses: actions/upload-artifact@v4
         with:
           name: initrd.img
