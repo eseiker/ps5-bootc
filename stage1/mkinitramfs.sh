@@ -38,8 +38,10 @@ pack "$R" "$1"
 # The installer. ps5-m2-install needs bash, curl (with the CA list),
 # zstd and e2fsprogs; busybox has the rest.
 apk add --no-cache bash curl e2fsprogs e2fsprogs-extra lsblk findmnt ca-certificates-bundle kmod >/dev/null
-copy_bin "$R" /bin/bash /usr/bin/curl /usr/bin/zstd /sbin/e2fsck /sbin/tune2fs /sbin/resize2fs \
-    /bin/lsblk /bin/findmnt
+for b in bash curl zstd e2fsck tune2fs resize2fs lsblk findmnt; do
+    p="$(command -v "$b")" || { echo "no $b" >&2; exit 1; }
+    copy_bin "$R" "$p"
+done
 mkdir -p "$R/etc/ssl/certs" "$R/usr/bin" "$R/installer/modules" "$R/tmp"
 cp /etc/ssl/certs/ca-certificates.crt "$R/etc/ssl/certs/"
 ln -s /proc/mounts "$R/etc/mtab"
