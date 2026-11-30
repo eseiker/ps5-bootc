@@ -24,7 +24,8 @@ The FAT is mounted at `/boot/efi`; updates never touch it. In
 `cmdline.txt`:
 
 - `ps5boot.entry=2` boots the rollback deployment once.
-- `ps5boot.root=` names the root (default `LABEL=ps5root`).
+- `ps5boot.root=` names the root (default `LABEL=ps5root`, after 10 s
+  `LABEL=ps5root-m2`).
 - Any other argument is added to the deployment's, for one-off arguments.
   Lasting ones belong in `build/kargs.toml`.
 - `ps5boot.shell` opens a shell in stage-1 (serial console only).
@@ -150,6 +151,11 @@ workflow).
 - Debian and other non-RPM bases (composefs backend, no
   `--bootloader=none`).
 - Image signing.
+- Finding the root when its label is not ours: stage-1 could try the GPT
+  partition names, then any filesystem it can mount (ext4 or not) with
+  something to boot (BLS entries, ostree or not, or a kernel in `/boot`).
+  The payload keeps to `ps5root`, so it never writes a partition it didn't
+  make.
 
 ## Credits
 

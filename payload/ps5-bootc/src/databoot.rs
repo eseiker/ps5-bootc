@@ -6,7 +6,7 @@ use crate::registry::{Image, find};
 use crate::{disk, log, sys};
 use std::path::{Path, PathBuf};
 
-const ROOT_ARG: &str = "ps5boot.root=LABEL=ps5root-m2";
+pub const ROOT_ARG: &str = "ps5boot.root=LABEL=ps5root-m2";
 
 pub fn data_dir() -> PathBuf {
     sys("/data/ps5-linux/")

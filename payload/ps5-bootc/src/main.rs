@@ -263,7 +263,12 @@ fn save_file(name: &str, text: &str) -> Resp {
     let Some(path) = file_path(name) else {
         return json_reply(404, json!({ "error": "no such file" }));
     };
-    let text = if text.ends_with('\n') || text.is_empty() { text.to_string() } else { format!("{text}\n") };
+    let mut text = if text.ends_with('\n') || text.is_empty() { text.to_string() } else { format!("{text}\n") };
+    // Without a stick the root is on the M.2 SSD.
+    if name == "data/cmdline.txt" && !text.contains("ps5boot.root=") {
+        text = format!("{} {}\n", text.lines().next().unwrap_or("").trim(), databoot::ROOT_ARG).trim_start().to_string();
+        log(&format!("added {} to cmdline.txt", databoot::ROOT_ARG));
+    }
     let tmp = path.with_extension("new");
     let r = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&tmp, text)).and_then(|_| std::fs::rename(&tmp, &path));
     match r {

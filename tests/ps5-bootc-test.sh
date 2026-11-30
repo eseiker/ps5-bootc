@@ -206,6 +206,12 @@ job data-boot
 grep -qx "ps5boot.root=LABEL=other mine" fs/data/ps5-linux/cmdline.txt
 grep -qx 0x10 fs/data/ps5-linux/vram.txt
 
+echo "=== saving /data's cmdline.txt without a root adds the M.2's ==="
+api file?name=data/cmdline.txt -XPOST -d '{"text":"quiet"}'
+grep -qx "quiet ps5boot.root=LABEL=ps5root-m2" fs/data/ps5-linux/cmdline.txt
+api file?name=data/cmdline.txt -XPOST -d '{"text":""}'
+grep -qx "ps5boot.root=LABEL=ps5root-m2" fs/data/ps5-linux/cmdline.txt
+
 cat log
 
 if [ -n "${GHCR_IMAGE:-}" ]; then
