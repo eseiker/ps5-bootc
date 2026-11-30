@@ -126,7 +126,7 @@ change `cmdline.txt` there, use the payload.
 
 `ghcr.io/eseiker/ps5-boot` holds the boot files alone (`bzImage`,
 `initrd.img`, `install.img`, `cmdline.txt`, `vram.txt`): `:latest` from
-main, `:pr-<n>` from a pull request that changes `stage1/` or `build/m2/`,
+main, `:pr-<n>` from a pull request that changes `stage1/` or `install/`,
 minutes after a push. The payload's "Boot files" writes the first three to
 the stick and `/data/ps5-linux/`, keeping `cmdline.txt` and the
 installer's settings.

@@ -8,8 +8,8 @@ set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -z "${M2:-}" ]; then
-    (cd "$HERE/build/m2" && cargo build --release --locked -q)
-    M2="$HERE/build/m2/target/release/ps5-m2-install"
+    (cd "$HERE/install" && cargo build --release --locked -q)
+    M2="$HERE/install/target/release/ps5-m2-install"
 fi
 WORK="$(mktemp -d)"
 trap 'kill $(jobs -p) 2>/dev/null; mountpoint -q "$WORK/mnt" && umount "$WORK/mnt"; rm -rf "$WORK"' EXIT

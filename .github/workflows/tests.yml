@@ -5,7 +5,7 @@ name: tests
 on:
   push:
     branches: [main]
-    paths: ["kernel/**", "stage1/**", "disk/**", "build/grow-root/**", "build/m2/**", "payload/**", "tests/**", ".github/workflows/tests.yml"]
+    paths: ["kernel/**", "stage1/**", "disk/**", "build/grow-root/**", "install/**", "payload/**", "tests/**", ".github/workflows/tests.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -30,7 +30,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             run=false
             while read -r f; do
-              case "$f" in kernel/*|stage1/*|disk/*|build/grow-root/*|build/m2/*|payload/*|tests/*|.github/workflows/tests.yml) run=true ;; esac
+              case "$f" in kernel/*|stage1/*|disk/*|build/grow-root/*|install/*|payload/*|tests/*|.github/workflows/tests.yml) run=true ;; esac
             done < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename')
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
@@ -99,8 +99,8 @@ jobs:
       - name: M.2 installer on files
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs fdisk zstd >/dev/null
-          (cd build/m2 && cargo test --locked -q && cargo build --release --locked -q)
-          sudo M2="$PWD/build/m2/target/release/ps5-m2-install" bash tests/m2-test.sh
+          (cd install && cargo test --locked -q && cargo build --release --locked -q)
+          sudo M2="$PWD/install/target/release/ps5-m2-install" bash tests/m2-test.sh
 
   tests-ok:
     if: always()
