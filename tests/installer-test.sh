@@ -23,10 +23,10 @@ check='
     ps5-m2-install --help | head -1
     ps5-m2-install install ghcr.io/eseiker/ps5-bazzite:latest --dry-run
     # The installer itself, as far as a container goes: its settings,
-    # ghcr.io and its log on port 80.
+    # ghcr.io and its log on port 8085.
     printf "image=ghcr.io/eseiker/ps5-bazzite:latest\\ndryrun=1\\n" > /ps5-install.conf
     PS5_M2_NET=eth0 ps5-m2-install auto LABEL=ps5root-m2
-    for _ in 1 2 3 4 5; do wget -q -O /tmp/page http://127.0.0.1/ && break; sleep 1; done
+    for _ in 1 2 3 4 5; do wget -q -O /tmp/page http://127.0.0.1:8085/ && break; sleep 1; done
     grep "dryrun: ghcr.io work" /tmp/page
 '
 # As a container's root file system, for its /dev, /proc and DNS.

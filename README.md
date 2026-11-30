@@ -115,7 +115,7 @@ stick can come out.
 3. Start Linux with ethernet or that Wi-Fi. After a 30 s
    countdown (turn the PS5 off to keep the SSD) it partitions the SSD,
    installs and boots the image. Progress is on screen and at
-   `http://<the PS5's address>/`.
+   `http://<the PS5's address>:8085/`, like the payload.
 
 It only writes an SSD with no finished install. Start Linux rewrites the
 installer's settings from `ps5-install.txt`, so taking out `dryrun=1` takes

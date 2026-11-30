@@ -3,7 +3,7 @@
 //! payload): image=, time= (no RTC, TLS needs a clock), wifi_ssid=,
 //! wifi_psk=, dryrun=1 (only the network and ghcr.io; writes nothing).
 //! Only writes an SSD with no finished Linux on it. The log is on screen
-//! and at http://<address>/. Exit 2: no network; stage-1 reboots.
+//! and at http://<address>:8085/, the ps5-bootc payload's port. Exit 2: no network; stage-1 reboots.
 //! Env (tests): PS5_M2_CONF, PS5_M2_NET (an interface that is up already).
 use crate::{LABEL, Res, disk_path, env, init, install, log, sysfs};
 use ps5_image::registry::find;
@@ -19,6 +19,8 @@ const CONF: &str = "/ps5-install.conf";
 const MODULES: &str = "/installer";
 pub const LOG: &str = "/tmp/ps5-install.log";
 const WPA_LOG: &str = "/tmp/wpa.log";
+/// As the ps5-bootc payload's: one address for the PS5, whichever OS runs.
+const PORT: u16 = 8085;
 /// The address udhcpc got, from dhcp_event.
 const ADDR: &str = "/tmp/ps5-install.addr";
 
@@ -70,7 +72,7 @@ pub fn run(root: &str) -> Res {
     log(&format!("network on {up}: {}", addr.as_deref().unwrap_or("?")));
     // Its own process: the log stays there when the install fails.
     if Command::new(me()).arg("serve-log").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() {
-        log(&format!("progress: http://{}/", addr.as_deref().unwrap_or("?")));
+        log(&format!("progress: http://{}:{PORT}/", addr.as_deref().unwrap_or("?")));
     }
     if dry {
         if let Err(e) = find(&image) {
@@ -281,9 +283,9 @@ fn page(path: &str) -> (&'static str, Vec<u8>) {
     }
 }
 
-/// `ps5-m2-install serve-log`: the log on port 80.
+/// `ps5-m2-install serve-log`: the log on the payload's port.
 pub fn serve_log() -> Res {
-    let l = TcpListener::bind("0.0.0.0:80").map_err(|e| format!("port 80: {e}"))?;
+    let l = TcpListener::bind(("0.0.0.0", PORT)).map_err(|e| format!("port {PORT}: {e}"))?;
     for mut s in l.incoming().flatten() {
         let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
         let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
