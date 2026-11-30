@@ -12,8 +12,9 @@ The Bazzite variants get the patches on Bazzite's
 
 The PS5 loader starts `bzImage`, `initrd.img` and `cmdline.txt` from a FAT
 partition and knows nothing about bootc. So the FAT holds a fixed stage-1
-(the PS5 kernel and a 1 MB busybox initramfs), which mounts the root,
-picks the default BLS entry and kexecs into it.
+(the PS5 kernel and a small initramfs: busybox and `stage1/ps5boot` in
+Rust), which finds the root, picks the default BLS entry and kexecs into
+it.
 
 ```
 p2 FAT  "boot"     bzImage, initrd.img (stage-1), cmdline.txt, vram.txt
@@ -24,8 +25,8 @@ The FAT is mounted at `/boot/efi`; updates never touch it. In
 `cmdline.txt`:
 
 - `ps5boot.entry=2` boots the rollback deployment once.
-- `ps5boot.root=` names the root (default `LABEL=ps5root`, after 10 s
-  `LABEL=ps5root-m2`).
+- `ps5boot.root=` names the root: `LABEL=`, `UUID=`, `PARTLABEL=` or
+  `/dev/...` (default `LABEL=ps5root`, after 10 s `LABEL=ps5root-m2`).
 - Any other argument is added to the deployment's, for one-off arguments.
   Lasting ones belong in `build/kargs.toml`.
 - `ps5boot.shell` opens a shell in stage-1 (serial console only).
@@ -138,7 +139,8 @@ sudo bash kernel/build.sh                 # OGC_TAG=v7.3.5-ogc3 for Bazzite's
 sudo podman build --build-arg BASE_IMAGE=ghcr.io/ublue-os/bazzite:stable \
     --build-arg KERNEL_IMAGE=localhost/ps5-kernel:latest -t ps5-bazzite .
 sudo bash disk/make-disk.sh localhost/ps5-bazzite ps5-bazzite.img
-sudo bash tests/stage1-test.sh            # and the other tests/*.sh
+sudo bash stage1/build.sh work/initrd.img
+sudo bash tests/stage1-test.sh work/initrd.img   # and the other tests/*.sh
 ```
 
 On arm64 with rosetta, image builds work with `--build-arg LINT=0`; disks

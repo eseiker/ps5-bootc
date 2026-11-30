@@ -57,8 +57,8 @@ jobs:
         with:
           name: initrd.img
           path: work/initrd.img
-      - name: Stage-1 init with a stub kexec
-        run: sudo bash tests/stage1-test.sh
+      - name: Stage-1 with a stub kexec
+        run: sudo bash tests/stage1-test.sh work/initrd.img
       - name: What the installer carries runs
         run: sudo bash tests/installer-test.sh work/installer.img
 
