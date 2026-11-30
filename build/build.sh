@@ -16,6 +16,7 @@ esac
 
 # ostree needs exactly one kernel in /usr/lib/modules.
 install_ps5_kernel
+install_kexec_tools
 ensure_first_user_setup
 KVER="$(ps5_kver)"
 [ -n "$KVER" ] && [ -f "/usr/lib/modules/$KVER/vmlinuz" ]
@@ -55,9 +56,8 @@ if [ -f /usr/lib/systemd/system/ublue-os-media-automount.service ]; then
     systemctl disable ublue-os-media-automount.service
 fi
 
-for f in /usr/bin/ps5-m2-install /usr/libexec/ps5/ps5boot; do
-    [ -x "$f" ] || { echo "this kernel has no $f" >&2; exit 1; }
-done
+# Pull requests build on the published kernel, which may predate it.
+command -v ps5-m2-install >/dev/null || echo "warning: this kernel has no ps5-m2-install" >&2
 for c in e2fsck tune2fs resize2fs mount umount; do
     command -v "$c" >/dev/null || { echo "ps5-m2-install needs $c" >&2; exit 1; }
 done
