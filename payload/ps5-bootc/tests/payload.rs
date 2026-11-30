@@ -229,21 +229,31 @@ fn payload() {
     fs::copy(p("in/initrd.img"), p("fs/mnt/usb0/initrd.img")).unwrap();
     fs::copy(p("in/vram.txt"), p("fs/mnt/usb0/vram.txt")).unwrap();
     fs::write(p("fs/mnt/usb0/cmdline.txt"), "root=x\n").unwrap();
-    assert!(!job(&w, "data-boot", "{}"));
-    post("file?name=stick/cmdline.txt", &text("ps5boot.root=LABEL=ps5root-m2 quiet"));
     assert!(job(&w, "data-boot", "{}"));
     for f in ["bzImage", "initrd.img", "vram.txt"] {
         assert!(read(&p(&format!("in/{f}"))) == read(&p(&format!("fs/data/ps5-linux/{f}"))), "{f}");
     }
     let data_cmdline = || fs::read_to_string(p("fs/data/ps5-linux/cmdline.txt")).unwrap();
-    assert_eq!(data_cmdline().trim_end(), "ps5boot.root=LABEL=ps5root-m2 quiet");
+    assert_eq!(data_cmdline().trim_end(), "root=x ps5boot.root=LABEL=ps5root-m2");
+    post("file?name=stick/cmdline.txt", &text("ps5boot.root=LABEL=other quiet"));
+    assert_eq!(json("status")["stick_root"], "LABEL=other");
+    assert!(job(&w, "data-boot", "{}"));
+    assert_eq!(data_cmdline().trim_end(), "ps5boot.root=LABEL=other quiet");
+    assert_eq!(json("status")["installer"], false);
 
     eprintln!("=== boot files and the installer from ps5-boot ===");
     fs::remove_dir_all(p("fs/mnt/usb0")).unwrap();
     fs::remove_dir_all(p("fs/data")).unwrap();
-    assert!(!job(&w, "data-boot", "{}"));
-    post("file?name=data/ps5-install.txt", &text("# ps5-install\nimage=ghcr.io/x/y:t\nwifi_ssid=net\nwifi_psk=secret"));
-    assert!(job(&w, "data-boot", "{}"));
+    let install = r#"{"install":true}"#;
+    assert!(!job(&w, "data-boot", install));
+    post("file?name=data/ps5-install.txt", &text("# ps5-install\nimage=ghcr.io/x/old\nmine=1"));
+    post("settings", r#"{"image":" ghcr.io/x/y:t ","wifi_ssid":"net","wifi_psk":"secret"}"#);
+    let st = json("status");
+    assert_eq!(st["install"]["image"], "ghcr.io/x/y:t");
+    assert_eq!(st["install"]["wifi_ssid"], "net");
+    assert_eq!(st["install"]["wifi_psk"], true);
+    assert!(job(&w, "data-boot", install));
+    assert_eq!(json("status")["installer"], true);
     assert!(read(&p("in/bzImage")) == read(&p("fs/data/ps5-linux/bzImage")));
     assert!(read(&p("in/vram.txt")) == read(&p("fs/data/ps5-linux/vram.txt")));
     // initrd.img = stage-1 and the settings, then the installer.
@@ -256,7 +266,8 @@ fn payload() {
     let conf = settings("in/install.img");
     eprintln!("{conf}");
     let has = |conf: &str, line: &str| conf.lines().any(|l| l == line);
-    assert!(has(&conf, "image=ghcr.io/x/y:t") && has(&conf, "wifi_psk=secret"));
+    assert!(has(&conf, "image=ghcr.io/x/y:t") && has(&conf, "wifi_psk=secret") && has(&conf, "mine=1"));
+    assert!(!conf.contains("x/old"));
     assert!(conf.lines().any(|l| l.strip_prefix("time=").is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit()))));
     assert_eq!(data_cmdline().trim_end(), "root=LABEL=ps5root rw console=tty0 ps5boot.root=LABEL=ps5root-m2");
     assert!(manifest("latest"));
@@ -264,17 +275,20 @@ fn payload() {
     eprintln!("=== kept: cmdline.txt with a root, vram.txt ===");
     fs::write(p("fs/data/ps5-linux/cmdline.txt"), "ps5boot.root=LABEL=other mine\n").unwrap();
     fs::write(p("fs/data/ps5-linux/vram.txt"), "0x10\n").unwrap();
-    assert!(job(&w, "data-boot", "{}"));
+    assert!(job(&w, "data-boot", install));
     assert_eq!(data_cmdline().trim_end(), "ps5boot.root=LABEL=other mine");
     assert_eq!(fs::read_to_string(p("fs/data/ps5-linux/vram.txt")).unwrap(), "0x10\n");
 
     eprintln!("=== Start Linux: the settings from ps5-install.txt as it is now ===");
-    post("file?name=data/ps5-install.txt", &text("image=ghcr.io/x/y:t\ndryrun=1\nboot=pr-7"));
+    post("settings", r#"{"dryrun":true,"boot":"pr-7","wifi_ssid":"","wifi_psk":""}"#);
+    assert_eq!(json("status")["install"]["dryrun"], true);
     assert!(!job(&w, "linux", "{}"));
     assert!(log(&w).contains("installer settings from ps5-install.txt"));
     let conf = settings("boot/install.img");
-    assert!(has(&conf, "dryrun=1"));
+    assert!(has(&conf, "dryrun=1") && !conf.contains("wifi_psk"));
     assert_eq!(conf.lines().filter(|l| l.starts_with("time=")).count(), 1);
+    let bad = ureq::post(format!("{API}settings")).header("Content-Type", "application/json").send(r#"{"wifi_ssid":"a\nb"}"#);
+    assert!(matches!(bad, Err(ureq::Error::StatusCode(400))));
 
     eprintln!("=== updating the boot files: the stick and /data ===");
     let mut bz2 = read(&p("in/bzImage"));
@@ -301,6 +315,18 @@ fn payload() {
     assert!(read(&p("boot/initrd.img")) == read(&p("fs/data/ps5-linux/initrd.img")));
     fs::remove_dir_all(p("fs/mnt/usb0")).unwrap();
 
+    eprintln!("=== keeping the Linux on the M.2 SSD: stage-1 alone from ps5-boot ===");
+    post("settings", r#"{"boot":""}"#);
+    assert!(job(&w, "data-boot", "{}"));
+    assert!(read(&p("boot/initrd.img")) == read(&p("fs/data/ps5-linux/initrd.img")));
+    assert_eq!(json("status")["installer"], false);
+
+    eprintln!("=== the images to pick from ===");
+    let images = json("images")["images"].as_array().unwrap().iter().map(|i| i["ref"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(images[0], "ghcr.io/eseiker/ps5-bazzite:latest");
+    let kinoite: Vec<_> = images.iter().filter(|r| r.contains("/ps5-fedora-kinoite:")).map(|r| r.rsplit(':').next().unwrap()).collect();
+    assert_eq!(kinoite, ["latest", "44", "43"]);
+
     eprintln!("=== saving /data's cmdline.txt without a root adds the M.2's ===");
     post("file?name=data/cmdline.txt", &text("quiet"));
     assert_eq!(data_cmdline().trim_end(), "quiet ps5boot.root=LABEL=ps5root-m2");
@@ -314,7 +340,7 @@ fn payload() {
     fs::remove_dir_all(p("fs/data")).unwrap();
     let _payload = serve(&w, None);
     post("file?name=data/ps5-install.txt", &text(&format!("image=ghcr.io/x/y\nboot={boot}")));
-    let ok = job(&w, "data-boot", "{}");
+    let ok = job(&w, "data-boot", install);
     eprintln!("{}", log(&w));
     assert!(ok);
     assert_eq!(&read(&p("fs/data/ps5-linux/bzImage"))[0x202..0x206], b"HdrS");

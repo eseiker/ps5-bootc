@@ -86,6 +86,9 @@ fn serve(mut c: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
         json!({"token": "t"}).to_string().into_bytes()
     } else if !auth && !path.starts_with("/storage") {
         return head(&mut c, "401 Unauthorized", 0, "").map(drop);
+    } else if path.ends_with("/tags/list") {
+        let tags = if path.contains("/ps5-fedora-") { json!(["43", "latest", "44"]) } else { json!(["latest"]) };
+        json!({ "tags": tags }).to_string().into_bytes()
     } else if path.contains("/ps5-boot/manifests/") {
         s.manifests.push(path.clone());
         let layers: Vec<_> = boot_layers(s.boot.as_ref().unwrap())

@@ -5,6 +5,7 @@ use ps5_std_rt as _;
 mod databoot;
 mod disk;
 mod ext4;
+mod images;
 
 use ps5_image::{CANCEL, registry};
 use serde_json::{Value, json};
@@ -224,6 +225,7 @@ fn handle(mut req: Request) {
     let res = match (req.method(), path) {
         (Method::Get, "/") => reply(200, "text/html; charset=utf-8", include_bytes!("index.html").to_vec()),
         (Method::Get, "/api/status") => json_reply(200, status()),
+        (Method::Get, "/api/images") => json_reply(200, images::list()),
         (Method::Get, "/api/log") => {
             let from = arg("from").parse().unwrap_or(0);
             let s = STATE.lock().unwrap();
@@ -236,7 +238,11 @@ fn handle(mut req: Request) {
         },
         (Method::Post, "/api/file") => save_file(&arg("name"), args["text"].as_str().unwrap_or("")),
         (Method::Post, "/api/reinstall") => start("reinstall", move || disk::reinstall(args["image"].as_str().unwrap_or("").trim())),
-        (Method::Post, "/api/data-boot") => start("data-boot", databoot::run),
+        (Method::Post, "/api/settings") => match databoot::save_settings(&args) {
+            Ok(()) => json_reply(200, json!({})),
+            Err(e) => json_reply(400, json!({ "error": e })),
+        },
+        (Method::Post, "/api/data-boot") => start("data-boot", move || databoot::run(args["install"].as_bool().unwrap_or(false))),
         (Method::Post, "/api/boot-files") => start("boot-files", move || databoot::update(args["ref"].as_str().unwrap_or(""))),
         (Method::Post, "/api/linux") => start("linux", start_linux),
         (Method::Post, "/api/quit") => {
@@ -274,12 +280,12 @@ fn save_file(name: &str, text: &str) -> Resp {
     let Some(path) = file_path(name) else {
         return json_reply(404, json!({ "error": "no such file" }));
     };
-    let mut text = if text.ends_with('\n') || text.is_empty() { text.to_string() } else { format!("{text}\n") };
-    // Without a stick the root is on the M.2 SSD.
-    if name == "data/cmdline.txt" && !text.contains("ps5boot.root=") {
-        text = format!("{} {}\n", text.lines().next().unwrap_or("").trim(), databoot::ROOT_ARG).trim_start().to_string();
-        log(&format!("added {} to cmdline.txt", databoot::ROOT_ARG));
-    }
+    let text = match name {
+        // Without a stick the root is on the M.2 SSD.
+        "data/cmdline.txt" => databoot::with_root(text),
+        _ if text.ends_with('\n') || text.is_empty() => text.to_string(),
+        _ => format!("{text}\n"),
+    };
     let tmp = path.with_extension("new");
     let r = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&tmp, text)).and_then(|_| std::fs::rename(&tmp, &path));
     match r {
@@ -299,6 +305,7 @@ fn status() -> Value {
     let data: Vec<String> = std::fs::read_dir(databoot::data_dir())
         .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
+    let conf = databoot::conf();
     json!({
         "version": VERSION,
         "ip": local_ip(),
@@ -308,6 +315,17 @@ fn status() -> Value {
         "stick_error": stick.err(),
         "fat": disk::fat_dir(),
         "data": data,
+        "installer": databoot::has_installer(),
+        "install": {
+            "image": databoot::conf_get(&conf, "image"),
+            "boot": databoot::conf_get(&conf, "boot"),
+            "dryrun": databoot::conf_get(&conf, "dryrun").is_some_and(|d| d != "0"),
+            "wifi_ssid": databoot::conf_get(&conf, "wifi_ssid"),
+            "wifi_psk": databoot::conf_get(&conf, "wifi_psk").is_some(),
+        },
+        "stick_root": disk::fat_dir()
+            .and_then(|d| std::fs::read_to_string(d.join("cmdline.txt")).ok())
+            .and_then(|c| c.split_whitespace().find_map(|a| a.strip_prefix("ps5boot.root=")).map(str::to_string)),
         "wifi": SSID.get().cloned().flatten(),
     })
 }

@@ -20,7 +20,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: Containerfile|build/*|.github/workflows/images.yml
+      paths: Containerfile|build/*|.github/images.json|.github/workflows/images.yml
 
   variants:
     needs: changes
@@ -31,30 +31,12 @@ jobs:
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
     steps:
+      - uses: actions/checkout@v5
       - id: m
         run: |
-          # kernel: ogc = ps5-kernel-ogc (Bazzite's kernel)
-          variants='[
-            { "name": "bazzite",            "base": "ghcr.io/ublue-os/bazzite:stable",            "tag": "latest", "kernel": "ogc" },
-            { "name": "bazzite-gnome",      "base": "ghcr.io/ublue-os/bazzite-gnome:stable",      "tag": "latest", "kernel": "ogc" },
-            { "name": "bazzite-deck",       "base": "ghcr.io/ublue-os/bazzite-deck:stable",       "tag": "latest", "kernel": "ogc" },
-            { "name": "bazzite-deck-gnome", "base": "ghcr.io/ublue-os/bazzite-deck-gnome:stable", "tag": "latest", "kernel": "ogc" },
-            { "name": "bazzite-dx",         "base": "ghcr.io/ublue-os/bazzite-dx:stable",         "tag": "latest", "kernel": "ogc" },
-            { "name": "bazzite-dx-gnome",   "base": "ghcr.io/ublue-os/bazzite-dx-gnome:stable",   "tag": "latest", "kernel": "ogc" },
-            { "name": "aurora",             "base": "ghcr.io/ublue-os/aurora:stable",             "tag": "latest" },
-            { "name": "aurora-dx",          "base": "ghcr.io/ublue-os/aurora-dx:stable",          "tag": "latest" },
-            { "name": "bluefin",            "base": "ghcr.io/ublue-os/bluefin:stable",            "tag": "latest" },
-            { "name": "bluefin-dx",         "base": "ghcr.io/ublue-os/bluefin-dx:stable",         "tag": "latest" },
-            { "name": "bluefin-lts",        "base": "ghcr.io/ublue-os/bluefin:lts",               "tag": "latest" },
-            { "name": "bluefin-dx-lts",     "base": "ghcr.io/ublue-os/bluefin-dx:lts",            "tag": "latest" }
-          ]'
-
-          per_release='
-            fedora-base        ghcr.io/blue-build/base-images/fedora-base
-            fedora-silverblue  ghcr.io/blue-build/base-images/fedora-silverblue
-            fedora-kinoite     ghcr.io/blue-build/base-images/fedora-kinoite
-            fedora-cosmic      ghcr.io/blue-build/base-images/fedora-cosmic
-          '
+          # kernel: ogc = ps5-kernel-ogc (Bazzite's kernel). The payload lists these too.
+          variants="$(jq -c '[.images[] | . + {tag: "latest"}]' .github/images.json)"
+          per_release="$(jq -r '.per_release[] | "\(.name) \(.base)"' .github/images.json)"
 
           # Bodhi also lists the previous release while it overlaps.
           if releases="$(curl -fsSL --retry 3 -H 'Accept: application/json' \

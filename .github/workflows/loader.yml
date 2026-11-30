@@ -7,7 +7,7 @@ on:
     - cron: "0 0 * * *"
   push:
     branches: [main]
-    paths: [".github/workflows/loader.yml", "payload/**", "install/**"]
+    paths: [".github/workflows/loader.yml", ".github/images.json", "payload/**", "install/**"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -41,7 +41,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: payload/*|install/*|.github/workflows/loader.yml
+      paths: payload/*|install/*|.github/images.json|.github/workflows/loader.yml
 
   build:
     needs: changes
@@ -69,10 +69,10 @@ jobs:
           sha="$(git -C loader rev-parse HEAD)"
           # --long: v2.6-0-g<sha> on a tag, so the commit count always comes before the hash.
           version="$(git -C loader describe --tags --long --always)-ps5-bootc.$GITHUB_RUN_NUMBER"
-          rsha="$(git -C self log -1 --format=%H -- payload install .github/workflows/loader.yml)"
+          rsha="$(git -C self log -1 --format=%H -- payload install .github/images.json .github/workflows/loader.yml)"
           # Cargo.toml's version + this workflow's run: a new loader, built in, makes a new run.
           rversion="$(sed -n 's/^version = "\(.*\)"/\1/p' self/payload/ps5-bootc/Cargo.toml | head -1)+$GITHUB_RUN_NUMBER-g${rsha:0:7}"
-          rdate="$( { git -C self log -1 --format=%cs -- payload install; git -C loader log -1 --format=%cs; } | sort | tail -1)"
+          rdate="$( { git -C self log -1 --format=%cs -- payload install .github/images.json; git -C loader log -1 --format=%cs; } | sort | tail -1)"
           sdk="$SDK"
           [ -n "$sdk" ] || sdk="$(gh release view -R "$SDK_REPO" --json tagName -q .tagName)"
           [ -n "$sdk" ]
@@ -143,7 +143,7 @@ jobs:
           git -C "$RUNNER_TEMP/sdk-src" archive --format=tar.gz --prefix="ps5-payload-sdk-$SDK/" \
             -o "$PWD/site/ps5-payload-sdk_$SDK-source.tar.gz" HEAD
           (cd self/payload/ps5-bootc && cargo vendor --locked -q "$RUNNER_TEMP/src/vendor" > /dev/null)
-          git -C self archive "$RSHA" payload install LICENSE | tar -x -C "$RUNNER_TEMP/src"
+          git -C self archive "$RSHA" payload install .github/images.json LICENSE | tar -x -C "$RUNNER_TEMP/src"
           cp -r self/payload/ps5-bootc/deps "$RUNNER_TEMP/src/payload/ps5-bootc/"
           tar -czf "site/ps5-bootc_${RVERSION//+/_}-source.tar.gz" -C "$RUNNER_TEMP/src" --exclude=.git \
             --transform "s,^\.,ps5-bootc-$RVERSION," .
