@@ -63,10 +63,17 @@ ln -sf ../ps5-bt-sync-stage1.service \
     /usr/lib/systemd/system/bluetooth.service.wants/ps5-bt-sync-stage1.service
 mkdir -p /usr/lib/systemd/system/local-fs.target.wants
 ln -sf ../boot-efi.mount /usr/lib/systemd/system/local-fs.target.wants/boot-efi.mount
-for u in bootloader-update greenboot-healthcheck greenboot-set-rollback-trigger; do
-    [ -f "/usr/lib/systemd/system/$u.service" ] || continue
-    install -D -m 0644 /ctx/no-grub.conf "/usr/lib/systemd/system/$u.service.d/10-ps5.conf"
+for u in system/bootloader-update system/greenboot-healthcheck \
+    system/greenboot-set-rollback-trigger user/grub-boot-success; do
+    [ -f "/usr/lib/systemd/$u.service" ] || continue
+    install -D -m 0644 /ctx/no-grub.conf "/usr/lib/systemd/$u.service.d/10-ps5.conf"
 done
+# Bazzite automounts internal partitions; on a PS5 that is only the M.2
+# root. The script also fails when /etc/fstab has no entries, as here.
+# `ujust automounting enable` turns it back on.
+if [ -f /usr/lib/systemd/system/ublue-os-media-automount.service ]; then
+    systemctl disable ublue-os-media-automount.service
+fi
 # A firmware reboot leaves a PS5 at "no signal": kexec into stage-1.
 install -D -m 0755 /ctx/warm-reboot/ps5-warm-reboot-load /usr/libexec/ps5/ps5-warm-reboot-load
 install -D -m 0644 /ctx/warm-reboot/ps5-warm-reboot.service \
