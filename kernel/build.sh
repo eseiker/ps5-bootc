@@ -62,9 +62,9 @@ if [ -z "${STAGING:-}" ]; then
         -v "$W/patches:/ps5-linux-patches" \
         localhost/ps5-kernel-builder
     STAGING="$W/out/staging"
-    for f in "${fragments[@]}"; do
-        "$HERE/check-config.sh" "$STAGING/.config" "$f"
-    done
+    # olddefconfig drops options whose dependencies are missing.
+    missing="$(cat "${fragments[@]}" | grep '^CONFIG_.*=' | grep -vxFf "$STAGING/.config" || true)"
+    [ -z "$missing" ] || { echo "dropped by olddefconfig:" >&2; echo "$missing" >&2; exit 1; }
 fi
 
 echo "=== repack $STAGING ==="

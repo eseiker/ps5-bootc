@@ -3,10 +3,9 @@
 bootc images for the PlayStation 5: Bazzite, Aurora, Bluefin, Bluefin LTS
 (and their -dx images) and BlueBuild's Fedora base images, with the
 [ps5-linux-patches](https://github.com/ps5-linux/ps5-linux-patches)
-kernel. `bootc upgrade` and `bootc rollback` work as on any bootc system.
-The Bazzite variants get the patches on Bazzite's
-[OGC kernel](https://github.com/OpenGamingCollective/linux)
-(`uname -r` like `7.3.5-ogc3.ps5`).
+kernel (on Bazzite's [OGC kernel](https://github.com/OpenGamingCollective/linux)
+for the Bazzite variants). `bootc upgrade` and `bootc rollback` work as on
+any bootc system.
 
 ## How it boots
 
@@ -61,13 +60,11 @@ Each is `ghcr.io/<owner>/ps5-<name>`, one line in
 BlueBuild variants are built for the two newest current Fedora releases;
 move on with `bootc switch ghcr.io/<owner>/ps5-<name>:<release>`.
 
-The PS5 layer (`Containerfile`, `build/`) swaps in the PS5 kernel packages
-(dnf drops akmods `kmod-*` built for the stock kernel), stores the GPU
-firmware uncompressed (the patches write into it), adds kernel arguments,
-the `/boot/efi` mount, warm reboot and the Wi-Fi/Bluetooth helpers, and
-rebuilds the initramfs. `ps5-platform` conflicts with every other kernel,
-like Fedora Asahi's platform package, so `dnf install` and `rpm-ostree
-install` never pull the stock kernel back in.
+The PS5 layer (`Containerfile`, `build/`) swaps in the PS5 kernel (dnf
+drops akmods built for the stock one) and adds kernel arguments, warm
+reboot and the Wi-Fi/Bluetooth helpers. `ps5-platform` conflicts with every
+other kernel, so `dnf install` and `rpm-ostree install` never pull the
+stock kernel back in.
 
 ## Install
 
@@ -163,11 +160,8 @@ workflow).
 - Debian and other non-RPM bases (composefs backend, no
   `--bootloader=none`).
 - Image signing.
-- Finding the root when its label is not ours: stage-1 could try the GPT
-  partition names, then any filesystem it can mount (ext4 or not) with
-  something to boot (BLS entries, ostree or not, or a kernel in `/boot`).
-  The payload keeps to `ps5root`, so it never writes a partition it didn't
-  make.
+- Booting a root without our label (any distro with BLS entries or a
+  kernel in `/boot`).
 
 ## Credits
 
