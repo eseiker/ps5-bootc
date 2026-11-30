@@ -1,0 +1,206 @@
+diff --git a/include/initrd_cpio.h b/include/initrd_cpio.h
+new file mode 100644
+index 0000000..ad8b9d8
+--- /dev/null
++++ b/include/initrd_cpio.h
+@@ -0,0 +1,11 @@
++#ifndef INITRD_CPIO_H
++#define INITRD_CPIO_H
++
++#include <stddef.h>
++
++// ps5-bootc: room initrd_add_files() needs behind initrd.img.
++#define INITRD_CPIO_ROOM (8u << 20)
++int initrd_add_files(const char *boot_file_path, void *initrd, size_t *size,
++                     size_t room, int pairings);
++
++#endif
+diff --git a/source/initrd_cpio.c b/source/initrd_cpio.c
+new file mode 100644
+index 0000000..a737c71
+--- /dev/null
++++ b/source/initrd_cpio.c
+@@ -0,0 +1,137 @@
++#include "initrd_cpio.h"
++#include <fcntl.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++
++/* ps5-bootc: files from beside boot_file_path that Linux needs but cannot
++ * read itself go into an uncompressed cpio archive in front of the size
++ * bytes at initrd (the kernel unpacks concatenated archives, like an early
++ * microcode cpio). room is the size of the buffer at initrd.
++ * - ps5-bt-sync.json, with pairings set: Linux cannot read /data. Stage-1
++ *   hands it on to the root.
++ * - the PS5 Pro GPU firmware that dump_device_firmwares() wrote, when all
++ *   of it is there: amdgpu loads it from the deployment's initramfs, which
++ *   stage-1 starts with kexec, not from the boot partition. Stage-1 puts
++ *   it in front of that initramfs.
++ * Returns 0 with *size grown, 1 with nothing to add, -1 on errors (the
++ * initrd is left as it was). */
++
++#define CPIO_PAD(x) (((x) + 3) & ~(size_t)3)
++#define MAX_ENTRIES 16
++
++static const char pairings_name[] = "ps5-bt-sync.json";
++static const char *const viola_dirs[] = {"lib", "lib/firmware",
++                                         "lib/firmware/amdgpu"};
++static const char *const viola_files[] = {
++    "lib/firmware/amdgpu/viola_ce.bin",   "lib/firmware/amdgpu/viola_me.bin",
++    "lib/firmware/amdgpu/viola_mec.bin",  "lib/firmware/amdgpu/viola_mec2.bin",
++    "lib/firmware/amdgpu/viola_pfp.bin",  "lib/firmware/amdgpu/viola_rlc.bin",
++    "lib/firmware/amdgpu/viola_sdma.bin", "lib/firmware/amdgpu/viola_sdma1.bin"};
++
++struct entry {
++  const char *name;
++  unsigned mode;
++  size_t size;
++};
++
++// Size of the file name beside boot_file_path, or -1.
++static long file_size(const char *dir, const char *name, char *path,
++                      size_t path_size) {
++  if (snprintf(path, path_size, "%s/%s", dir, name) >= (int)path_size)
++    return -1;
++  int fd = open(path, O_RDONLY);
++  if (fd < 0)
++    return -1;
++  off_t n = lseek(fd, 0, SEEK_END);
++  close(fd);
++  return n > 0 && n < (1 << 24) ? (long)n : -1;
++}
++
++static void header(uint8_t *p, unsigned ino, unsigned mode, unsigned nlink,
++                   size_t size, size_t namesize) {
++  char h[111];
++  /* newc: ino mode uid gid nlink mtime filesize devmajor devminor
++   * rdevmajor rdevminor namesize check */
++  snprintf(h, sizeof(h),
++           "070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X", ino,
++           mode, 0, 0, nlink, 0, (unsigned)size, 0, 0, 0, 0,
++           (unsigned)namesize, 0);
++  memcpy(p, h, 110);
++}
++
++int initrd_add_files(const char *boot_file_path, void *initrd, size_t *size,
++                     size_t room, int pairings) {
++  static const char trailer[] = "TRAILER!!!";
++  struct entry e[MAX_ENTRIES];
++  size_t count = 0, total = 0;
++  char dir[512], path[640];
++  const char *slash = strrchr(boot_file_path, '/');
++  long n;
++
++  if (!slash || snprintf(dir, sizeof(dir), "%.*s",
++                         (int)(slash - boot_file_path),
++                         boot_file_path) >= (int)sizeof(dir))
++    return -1;
++
++  if (pairings &&
++      (n = file_size(dir, pairings_name, path, sizeof(path))) > 0 &&
++      n <= 32768)
++    e[count++] = (struct entry){pairings_name, 0100600, (size_t)n};
++
++  size_t viola = count + sizeof(viola_dirs) / sizeof(viola_dirs[0]);
++  for (size_t i = 0; i < sizeof(viola_dirs) / sizeof(viola_dirs[0]); i++)
++    e[count + i] = (struct entry){viola_dirs[i], 040755, 0};
++  for (size_t i = 0; i < sizeof(viola_files) / sizeof(viola_files[0]); i++) {
++    if ((n = file_size(dir, viola_files[i], path, sizeof(path))) <= 0) {
++      viola = 0;
++      break;
++    }
++    e[viola + i] = (struct entry){viola_files[i], 0100644, (size_t)n};
++  }
++  if (viola)
++    count = viola + sizeof(viola_files) / sizeof(viola_files[0]);
++  if (!count)
++    return 1;
++
++  for (size_t i = 0; i < count; i++)
++    total += CPIO_PAD(110 + strlen(e[i].name) + 1) + CPIO_PAD(e[i].size);
++  total += CPIO_PAD(110 + sizeof(trailer));
++  if (*size > room || total > room - *size)
++    return -1;
++
++  uint8_t *p = initrd, *at = p;
++  memmove(p + total, p, *size);
++  memset(p, 0, total);
++  for (size_t i = 0; i < count; i++) {
++    size_t namesize = strlen(e[i].name) + 1;
++    header(at, (unsigned)i + 1, e[i].mode, e[i].mode & 040000 ? 2 : 1,
++           e[i].size, namesize);
++    memcpy(at + 110, e[i].name, namesize);
++    at += CPIO_PAD(110 + namesize);
++    if (!e[i].size)
++      continue;
++    snprintf(path, sizeof(path), "%s/%s", dir, e[i].name);
++    int fd = open(path, O_RDONLY);
++    size_t got = 0;
++    while (fd >= 0 && got < e[i].size) {
++      ssize_t r = read(fd, at + got, e[i].size - got);
++      if (r <= 0)
++        break;
++      got += (size_t)r;
++    }
++    if (fd >= 0)
++      close(fd);
++    if (got != e[i].size) {
++      memmove(p, p + total, *size);
++      memset(p + *size, 0, total);
++      return -1;
++    }
++    at += CPIO_PAD(e[i].size);
++  }
++  header(at, 0, 0, 1, 0, sizeof(trailer));
++  memcpy(at + 110, trailer, sizeof(trailer));
++  *size += total;
++  return 0;
++}
+diff --git a/source/loader.c b/source/loader.c
+index 82b69ee..ce1f506 100644
+--- a/source/loader.c
++++ b/source/loader.c
+@@ -2,6 +2,7 @@
+ #include "bluetooth.h"
+ #include "config.h"
+ #include "firmware.h"
++#include "initrd_cpio.h"
+ #include "linux.h"
+ #include "loader_staging_1160.h"
+ #include "utils.h"
+@@ -199,8 +200,9 @@ int fetch_linux(struct linux_info *info) {
+     return -1;
+   }
+ 
+-  size_t initrd_map = initrd_size ? ALIGN_UP((size_t)initrd_size, PAGE_SIZE)
+-                                  : (512u << 20);
++  size_t initrd_map = (initrd_size ? ALIGN_UP((size_t)initrd_size, PAGE_SIZE)
++                                   : (512u << 20)) +
++                      INITRD_CPIO_ROOM; // ps5-bootc: initrd_add_files()
+   void *initrd = mmap(NULL, initrd_map, PROT_READ | PROT_WRITE,
+                       MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+   if (initrd == MAP_FAILED) {
+@@ -225,9 +227,20 @@ int fetch_linux(struct linux_info *info) {
+         "Something went wrong while dumping device firmwares - Continuing\n");
+   }
+ 
+-  if (dump_bluetooth_pairings(initrd_path) < 0)
++  int pairings = dump_bluetooth_pairings(initrd_path) == 0;
++  if (!pairings)
+     notify("Could not export Bluetooth pairings - Continuing\n");
+ 
++  // ps5-bootc: pass on in the initrd what Linux cannot read: the pairings
++  // when the files are on /data, and the PS5 Pro GPU firmware.
++  size_t with_files = (size_t)initrd_size;
++  int added = initrd_add_files(initrd_path, initrd, &with_files, initrd_map,
++                               pairings && !strncmp(initrd_path, "/data/", 6));
++  if (added < 0)
++    notify("Could not pass files to Linux in the initrd - Continuing\n");
++  else if (added == 0)
++    initrd_size = (ssize_t)with_files;
++
+   size_t vram_size;
+   char buf_vram[16] = {};
+   int ret = find_and_read_file("vram.txt", buf_vram, sizeof(buf_vram) - 1);

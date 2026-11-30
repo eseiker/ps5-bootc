@@ -4,3 +4,4 @@
 amdgpu      amdgpu/cyan_skillfish*   # the screen: the PS5's GPU (Oberon)
 mts         # the PS5's ethernet
 mt7921e     # Wi-Fi of the PS5 Slim (MediaTek MT7961)
+mt7925e     # Wi-Fi of the PS5 Pro (MediaTek MT7925)

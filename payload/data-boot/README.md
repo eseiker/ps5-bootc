@@ -77,7 +77,7 @@ Linux cannot read or write `/data`, so:
 - Bluetooth pairings from PS5 OS still reach Linux, another way: the
   loader writes `ps5-bt-sync.json` to `/data/ps5-linux/`, which Linux
   cannot read, so it also puts the file into the initrd it starts
-  (`bt-sync-initrd.patch`, an uncompressed cpio in front of stage-1).
+  (`initrd-files.patch`, an uncompressed cpio in front of stage-1).
   Stage-1 copies it to `/var/lib/ps5-bootc/` on the root, and
   `ps5-bt-sync-stage1.service` imports it there with ps5-bt-sync and
   deletes it, before Bluetooth starts.

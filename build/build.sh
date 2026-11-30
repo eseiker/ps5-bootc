@@ -114,11 +114,14 @@ if [ -L /root ] && [ ! -e /root ]; then
 fi
 # --add ostree: fedora-bootc turns the module on in its dracut.conf.d,
 # BlueBuild's base images do not; ublue's own builds pass it too.
+# amdgpu loads from the initramfs on every variant, not only on those with
+# plymouth: stage-1 puts the PS5 Pro GPU firmware there (stage1/init).
 DRACUT_NO_XATTR=1 dracut --no-hostonly --reproducible --force --add ostree \
-    --kver "$KVER" "$INITRAMFS"
+    --add-drivers amdgpu --kver "$KVER" "$INITRAMFS"
 [ -n "$made_roothome" ] && rmdir "$made_roothome"
 lsinitrd "$INITRAMFS" > /tmp/initramfs.list
-for f in usr/lib/systemd/systemd usr/lib/ostree/ostree-prepare-root; do
+for f in usr/lib/systemd/systemd usr/lib/ostree/ostree-prepare-root \
+    "usr/lib/modules/$KVER/kernel/drivers/gpu/drm/amd/amdgpu/amdgpu.ko.*"; do
     grep -q " $f\$" /tmp/initramfs.list ||
         { echo "initramfs for $KVER lacks $f" >&2; exit 1; }
 done

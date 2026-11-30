@@ -16,7 +16,8 @@ O="$2"
 # Helpers that must not run on bootc. Match by base name.
 #   ps5-stage-gpu-firmware: rebuilds the initramfs and copies it to
 #   /boot/efi/initrd.img. On bootc, that file is the stage-1 initramfs,
-#   and the real initramfs is part of the image.
+#   and the real initramfs is part of the image. Stage-1 hands the PS5
+#   Pro GPU firmware to the deployment's initramfs instead (stage1/init).
 EXCLUDE='ps5-stage-gpu-firmware'
 
 KVER="$(ls "$S/lib/modules")"
