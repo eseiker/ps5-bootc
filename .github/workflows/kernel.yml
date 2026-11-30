@@ -14,6 +14,8 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "tests/kernel-pin-test.sh"
+      - "tests/kernel-pin-pacman-test.sh"
+      - "tests/fake-kernel.sh"
       - ".github/workflows/kernel.yml"
       - "Containerfile"
       - "build/**"
@@ -48,9 +50,11 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Test the kernel RPMs
+      - name: Test the kernel packages
         if: matrix.flavor == 'ps5'
-        run: sudo bash tests/kernel-pin-test.sh
+        run: |
+          sudo bash tests/kernel-pin-test.sh
+          sudo bash tests/kernel-pin-pacman-test.sh
 
       - name: Resolve refs
         id: ref

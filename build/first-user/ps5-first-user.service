@@ -1,0 +1,19 @@
+# Runs ps5-first-user on tty1 before the login prompt there, so the
+# first login has a user to log in as. Like initial-setup's text mode.
+[Unit]
+Description=Create the first user on the console
+After=systemd-user-sessions.service
+Before=getty@tty1.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/ps5/ps5-first-user
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+
+[Install]
+WantedBy=multi-user.target

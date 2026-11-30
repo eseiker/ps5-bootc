@@ -128,6 +128,15 @@ jobs:
         env:
           IMAGE: ${{ steps.build.outputs.image }}
         run: |
+          if sudo podman run --rm "$IMAGE:latest" test -x /usr/bin/pacman; then
+            sudo podman run --rm "$IMAGE:latest" pacman -Q linux-ps5
+            # The stock kernel must be refused: pacman asks whether to
+            # remove linux-ps5, and --noconfirm says no.
+            out="$(sudo podman run --rm "$IMAGE:latest" bash -c 'pacman -Sy >/dev/null && pacman -S --noconfirm linux' 2>&1 || true)"
+            echo "$out"
+            echo "$out" | grep -q 'unresolvable package conflicts detected'
+            exit 0
+          fi
           sudo podman run --rm "$IMAGE:latest" rpm -q kernel-ps5 kernel-ps5-core kernel-ps5-modules ps5-platform
           # The stock kernel must be refused. By NEVRA: kernel-ps5-core
           # provides "kernel-core". --assumeno always fails, so read why.

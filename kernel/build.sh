@@ -1,5 +1,6 @@
 #!/bin/bash
-# The PS5 kernel as RPMs in an OCI image. OGC_TAG: on Bazzite's OGC kernel.
+# The PS5 kernel as RPMs and a pacman package in an OCI image. OGC_TAG: on
+# Bazzite's OGC kernel.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -88,6 +89,15 @@ mkdir -p "$W/image/rpm"
     -v "$HERE:/src:ro" -v "$W/rootfs:/rootfs:ro" -v "$W/image/rpm:/out" \
     "${RPMBUILD_IMAGE:-quay.io/fedora/fedora:45}" \
     bash -c 'dnf -y -q install rpm-build >/dev/null && bash /src/rpm.sh /rootfs /out'
+
+echo "=== pacman package ==="
+# Arch has amd64 images only; the package holds no compiled code either.
+mkdir -p "$W/image/pacman"
+"$PODMAN" run --rm --platform linux/amd64 \
+    -e RELEASE="${RPM_RELEASE:-0.local}" \
+    -v "$HERE:/src:ro" -v "$W/rootfs:/rootfs:ro" -v "$W/image/pacman:/out" \
+    "${PACMAN_IMAGE:-docker.io/library/archlinux:base}" \
+    bash /src/pacman.sh /rootfs /out
 
 echo "=== image $KERNEL_IMAGE:$KVER ==="
 "$PODMAN" build --platform linux/amd64 \
