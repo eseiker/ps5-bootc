@@ -1,4 +1,6 @@
 # Modules the installer loads, with what they depend on, from the
-# kernel's own module tree. The PS5 builds them as modules.
+# kernel's own module tree. The PS5 builds them as modules. A second
+# field limits the firmware that goes in to what matches it.
+amdgpu      amdgpu/cyan_skillfish*   # the screen: the PS5's GPU (Oberon)
 mts         # the PS5's ethernet
 mt7921e     # Wi-Fi of the PS5 Slim (MediaTek MT7961)
