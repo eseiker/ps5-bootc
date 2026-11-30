@@ -61,7 +61,7 @@
       <option value="stick/cmdline.txt">cmdline.txt on the stick</option>
     </select>
     <textarea id="cmdline"></textarea>
-    <button onclick="save(v('which'), v('cmdline'))">Save</button>
+    <button onclick="save(v('which'), v('cmdline')).then(loadCmdline)">Save</button>
   </section>
 </div>
 
