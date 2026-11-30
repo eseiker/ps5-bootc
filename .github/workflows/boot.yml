@@ -1,16 +1,13 @@
 name: boot
 
-# The boot files alone, to try stage-1 and the installer without waiting
-# for disk images: ghcr.io/<owner>/ps5-boot, :latest from main and :pr-<n>
-# from pull requests, with the kernel of ps5-kernel:latest. The payload's
-# "Update boot files" writes them to the stick and /data/ps5-linux.
+# ghcr.io/<owner>/ps5-boot (:latest, :pr-<n>): boot files only, for the payload's "Update boot files".
 
 on:
   push:
     branches: [main]
     paths: &paths
       - "stage1/**"
-      - "build/m2/**"
+      - "install/**"
       - "disk/cmdline.txt"
       - "disk/vram.txt"
       - ".github/workflows/boot.yml"
@@ -43,7 +40,7 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           kernel="ghcr.io/$owner/ps5-kernel@$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/$owner/ps5-kernel:latest")"
           # shellcheck disable=SC2046 # one path per word
-          key="$( (echo "$kernel"; cat $(find stage1 build/m2 disk/cmdline.txt disk/vram.txt -type f | sort)) | sha256sum | cut -c1-12)"
+          key="$( (echo "$kernel"; cat $(find stage1 install disk/cmdline.txt disk/vram.txt -type f | sort)) | sha256sum | cut -c1-12)"
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             tags="pr-${{ github.event.number }}"
           else

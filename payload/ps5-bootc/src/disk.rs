@@ -1,6 +1,4 @@
-//! The stick: its root is the one /dev/daNpM with the ext4 label
-//! "ps5root". Only daNpM nodes are opened, never whole disks, the SSD or
-//! the flash. Its FAT is where the loader finds bzImage.
+//! Only daNpM nodes are opened, never whole disks, the SSD or the flash.
 use crate::registry::{Blob, Image, partition, write_partition};
 use crate::{log, sys};
 use std::fs::{File, OpenOptions};
@@ -55,7 +53,6 @@ pub fn find_root() -> Result<Root, String> {
     }
 }
 
-/// Where ps5-linux-loader finds bzImage on a stick.
 pub fn fat_dir() -> Option<PathBuf> {
     (0..4)
         .flat_map(|n| [format!("/mnt/usb{n}/"), format!("/mnt/usb{n}/PS5/Linux/")])
@@ -63,12 +60,9 @@ pub fn fat_dir() -> Option<PathBuf> {
         .find(|d| d.join("bzImage").exists())
 }
 
-/// The image a run installs, kept on the FAT: after a failed run the root
-/// no longer says which image it had.
+/// After a failed run the root no longer says which image it had.
 const LAST: &str = "ps5-reinstall.last";
 
-/// The image the install on the stick follows, else the last one a run
-/// was installing.
 pub fn stick_image(root: &Root) -> Result<String, String> {
     let ext4 = File::open(&root.dev).map_err(|e| e.to_string()).and_then(crate::ext4::image_ref);
     ext4.or_else(|e| {
@@ -79,9 +73,6 @@ pub fn stick_image(root: &Root) -> Result<String, String> {
     })
 }
 
-/// Writes the image's ps5root partition over the stick's, its first MiB
-/// (the superblock) last, once the whole download is in and checked:
-/// until then the stick doesn't boot, but this finds it again.
 pub fn reinstall(image: &str) -> Result<(), String> {
     let root = find_root()?;
     let dev = root.dev.display().to_string();

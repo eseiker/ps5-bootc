@@ -1,0 +1,321 @@
+//! The payload on the host, with the stand-in registry and a stand-in PS5
+//! file system: the stick's image, a reinstall and what must not write,
+//! the boot files into /data from ps5-boot and from the stick, updating
+//! them, and the installer settings when Linux starts. With GHCR_BOOT, also
+//! the boot files of that ps5-boot from ghcr.io.
+#[path = "../../../install/tests/standin/mod.rs"]
+mod standin;
+
+use serde_json::Value;
+use standin::*;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::Path;
+use std::process::{Child, Command};
+use std::time::{Duration, SystemTime};
+
+struct Payload(Child);
+
+impl Drop for Payload {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn serve(w: &Work, registry: Option<&str>) -> Payload {
+    let log = File::create(w.p("log")).unwrap();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_ps5-bootc"));
+    c.env("PS5_BOOTC_FS", w.p("fs")).stdout(log.try_clone().unwrap()).stderr(log);
+    match registry {
+        Some(r) => c.env("PS5_BOOTC_REGISTRY", r),
+        None => c.env_remove("PS5_BOOTC_REGISTRY"),
+    };
+    let p = Payload(c.spawn().unwrap());
+    assert!(until(10, || get("status").is_ok()), "the payload did not come up");
+    p
+}
+
+const API: &str = "http://localhost:8085/api/";
+
+fn get(path: &str) -> Result<String, ureq::Error> {
+    ureq::get(format!("{API}{path}")).call()?.body_mut().read_to_string()
+}
+
+fn post(path: &str, body: &str) -> String {
+    ureq::post(format!("{API}{path}"))
+        .header("Content-Type", "application/json")
+        .send(body)
+        .and_then(|mut r| r.body_mut().read_to_string())
+        .unwrap_or_else(|e| panic!("POST {path}: {e}"))
+}
+
+fn json(path: &str) -> Value {
+    serde_json::from_str(&get(path).unwrap()).unwrap()
+}
+
+fn text(s: &str) -> String {
+    serde_json::json!({ "text": s }).to_string()
+}
+
+/// The status code of a request written by hand.
+fn code(method: &str, path: &str, headers: &str) -> u16 {
+    let mut s = TcpStream::connect("127.0.0.1:8085").unwrap();
+    let body = if method == "POST" { "{}" } else { "" };
+    write!(s, "{method} /api/{path} HTTP/1.1\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    let mut r = String::new();
+    s.read_to_string(&mut r).unwrap();
+    r[9..12].parse().unwrap()
+}
+
+fn log(w: &Work) -> String {
+    fs::read_to_string(w.p("log")).unwrap()
+}
+
+fn ends(w: &Work, job: &str) -> Vec<String> {
+    let (done, failed) = (format!("{job}: done"), format!("{job}: FAILED"));
+    log(w).lines().filter(|l| l.starts_with(&done) || l.starts_with(&failed)).map(String::from).collect()
+}
+
+/// Runs a job; whether it succeeded.
+fn job(w: &Work, name: &str, body: &str) -> bool {
+    let n = ends(w, name).len();
+    post(name, body);
+    assert!(until(60, || ends(w, name).len() > n), "{name} did not end");
+    ends(w, name).last().unwrap().starts_with(&format!("{name}: done"))
+}
+
+fn read(p: &Path) -> Vec<u8> {
+    fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+fn cpio_file(w: &Work, archive: &[u8], name: &str) -> String {
+    String::from_utf8(pipe(&w.0, "cpio", &["-i", "--quiet", "--to-stdout", name], archive)).unwrap()
+}
+
+fn origin(dir: &Path, name: &str, reference: &str, time: Option<u64>) {
+    let p = dir.join(name);
+    fs::write(&p, format!("[origin]\ncontainer-image-reference={reference}\n")).unwrap();
+    if let Some(t) = time {
+        File::options().write(true).open(&p).unwrap().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(t)).unwrap();
+    }
+}
+
+#[test]
+fn payload() {
+    let w = Work::new("ps5-bootc-test");
+    let p = |rel: &str| w.p(rel);
+    let mkfs = |tree: Option<&str>, out: &str, size: &str| {
+        let mut a = vec!["-q", "-F", "-t", "ext4", "-L", "ps5root"];
+        a.extend(tree.map(|t| ["-d", t]).into_iter().flatten());
+        a.extend([out, size]);
+        cmd(&w.0, "mke2fs", &a);
+    };
+
+    // The disk image: p2 "ps5boot" FAT32 1..100 MiB, p1 "ps5root" 100..200 MiB.
+    fs::create_dir(p("in")).unwrap();
+    let mut bz = b"xx".repeat(256);
+    bz.resize(0x202, 0);
+    bz.extend(b"HdrS");
+    bz.extend(random(9 * MIB));
+    fs::write(p("in/bzImage"), &bz).unwrap();
+    fs::write(p("in/initrd.img"), random(3 * MIB)).unwrap();
+    fs::write(p("in/install.img"), pipe(&w.0, "zstd", &["-q", "-c"], &random(7 * MIB))).unwrap();
+    fs::write(p("in/cmdline.txt"), "root=LABEL=ps5root rw console=tty0\n").unwrap();
+    fs::write(p("in/vram.txt"), "0x20\n").unwrap();
+    fs::write(p("in/notes-with-a-long-name.bin"), random(5 * MIB)).unwrap();
+    sized(&p("disk.img"), 201 << 20);
+    pipe(&w.0, "sfdisk", &["--quiet", "disk.img"], b"label: gpt\nstart=204800, size=204800, type=linux, name=ps5root\nstart=2048, size=202752, type=uefi, name=ps5boot\n");
+    cmd(&w.0, "mkfs.vfat", &["-F", "32", "-n", "boot", "-C", "fat.img", "101376"]);
+    let files = ["notes-with-a-long-name.bin", "bzImage", "initrd.img", "install.img", "cmdline.txt", "vram.txt"].map(|f| format!("in/{f}"));
+    let mut a = vec!["-i", "fat.img"];
+    a.extend(files.iter().map(String::as_str));
+    a.push("::/");
+    cmd(&w.0, "mcopy", &a);
+    write_at(&p("disk.img"), 1 << 20, &read(&p("fat.img")));
+    // The image's root: another image, and incompressible bulk.
+    let o = p("tree2/ostree/deploy/default/deploy");
+    fs::create_dir_all(&o).unwrap();
+    origin(&o, "cccc.0.origin", "ostree-unverified-registry:ghcr.io/eseiker/ps5-aurora:latest", None);
+    fs::write(p("tree2/bulk"), random(60 * MIB)).unwrap();
+    mkfs(Some("tree2"), "root.bin", "100M");
+    let root_bin = read(&p("root.bin"));
+    write_at(&p("disk.img"), 100 << 20, &root_bin);
+    // Two zstd frames.
+    let disk = read(&p("disk.img"));
+    let mut blob = pipe(&w.0, "zstd", &["-q", "-T0", "-c"], &disk[..150 * MIB]);
+    blob.extend(pipe(&w.0, "zstd", &["-q", "-T0", "-c"], &disk[150 * MIB..]));
+
+    // The stick's root after a `bootc switch`, its deploy directory over several blocks.
+    let d = p("tree/ostree/deploy/default/deploy");
+    for i in 1..=300 {
+        fs::create_dir_all(d.join(format!("{i:064}.0"))).unwrap();
+    }
+    origin(&d, "aaaa.0.origin", "ostree-unverified-registry:ghcr.io/eseiker/ps5-aurora:latest", Some(1_767_225_600));
+    origin(&d, "bbbb.0.origin", "ostree-image-signed:docker://ghcr.io/eseiker/ps5-bazzite:latest", Some(1_769_904_000));
+    mkfs(Some("tree"), "root.orig", "128M");
+    let orig = read(&p("root.orig"));
+    fs::create_dir_all(p("fs/dev")).unwrap();
+    fs::create_dir_all(p("fs/mnt/usb0")).unwrap();
+    let dev = p("fs/dev/da0p1");
+    let stick = |img: &[u8]| fs::write(&dev, img).unwrap();
+    stick(&orig);
+    fs::copy(p("in/bzImage"), p("fs/mnt/usb0/bzImage")).unwrap();
+
+    // ps5-boot, one layer per file.
+    fs::create_dir(p("boot")).unwrap();
+    for f in ["bzImage", "initrd.img", "install.img", "cmdline.txt", "vram.txt"] {
+        fs::copy(p(&format!("in/{f}")), p(&format!("boot/{f}"))).unwrap();
+    }
+    let reg = Registry::start(blob, Some(p("boot")));
+    let manifest = |tag: &str| reg.with(|s| s.manifests.iter().any(|m| m.ends_with(&format!("/ps5-boot/manifests/{tag}"))));
+    let payload = serve(&w, Some(&reg.url));
+    let same_head = || read(&dev)[..MIB] == orig[..MIB];
+
+    eprintln!("=== the image the stick follows ===");
+    assert_eq!(json("status")["stick"]["image"], "ghcr.io/eseiker/ps5-bazzite:latest");
+
+    eprintln!("=== only the UI's own requests ===");
+    let host = "Host: localhost:8085\r\n";
+    let json_ct = "Content-Type: application/json\r\n";
+    assert_eq!(code("GET", "status", host), 200);
+    assert_eq!(code("GET", "status", "Host: ps5.example.com:8085\r\n"), 403);
+    assert_eq!(code("POST", "cancel", host), 403);
+    assert_eq!(code("POST", "cancel", &format!("{host}Content-Type: text/plain\r\n")), 403);
+    assert_eq!(code("POST", "cancel", &format!("{host}{json_ct}Origin: http://example.com\r\n")), 403);
+    assert_eq!(code("POST", "cancel", &format!("{host}{json_ct}Origin: http://localhost:8085\r\n")), 200);
+
+    eprintln!("=== reinstall ===");
+    assert!(job(&w, "reinstall", "{}"));
+    let now = read(&dev);
+    assert!(now[..100 * MIB] == root_bin[..] && now[100 * MIB..] == orig[100 * MIB..]);
+    let last = fs::read_to_string(p("fs/mnt/usb0/ps5-reinstall.last")).unwrap();
+    assert!(last.lines().any(|l| l == "ghcr.io/eseiker/ps5-bazzite:latest"));
+    let l = log(&w);
+    let words: Vec<&str> = l.split_whitespace().collect();
+    assert!(words.windows(2).any(|v| v[1].starts_with("resumes") && v[0].parse::<u32>().is_ok_and(|n| n > 0)), "no resume");
+    assert_eq!(json("status")["stick"]["image"], "ghcr.io/eseiker/ps5-aurora:latest");
+
+    eprintln!("=== a wrong digest writes everything but the first MiB ===");
+    stick(&orig);
+    let digest = reg.with(|s| std::mem::replace(&mut s.digest, format!("sha256:{}", "0".repeat(64))));
+    assert!(!job(&w, "reinstall", r#"{"image":"ghcr.io/x/y:t"}"#));
+    assert!(log(&w).contains("FAILED: digest"));
+    assert!(same_head());
+    reg.with(|s| s.digest = digest);
+
+    eprintln!("=== cancelled ===");
+    stick(&orig);
+    reg.with(|s| s.slow = true);
+    let n = ends(&w, "reinstall").len();
+    post("reinstall", "{}");
+    assert!(until(30, || json("log")["progress"]["done"].as_u64().is_some_and(|d| d > 10_000_000)));
+    post("cancel", "");
+    assert!(until(30, || ends(&w, "reinstall").len() > n));
+    assert!(ends(&w, "reinstall").last().unwrap().contains("cancelled"));
+    assert!(same_head());
+    reg.with(|s| s.slow = false);
+
+    eprintln!("=== an image that does not fit writes nothing ===");
+    mkfs(None, "small.img", "64M");
+    let small = read(&p("small.img"));
+    stick(&small);
+    assert!(!job(&w, "reinstall", "{}"));
+    assert!(log(&w).contains("does not fit"));
+    assert!(read(&dev) == small);
+
+    eprintln!("=== boot files from the stick ===");
+    fs::copy(p("in/initrd.img"), p("fs/mnt/usb0/initrd.img")).unwrap();
+    fs::copy(p("in/vram.txt"), p("fs/mnt/usb0/vram.txt")).unwrap();
+    fs::write(p("fs/mnt/usb0/cmdline.txt"), "root=x\n").unwrap();
+    assert!(!job(&w, "data-boot", "{}"));
+    post("file?name=stick/cmdline.txt", &text("ps5boot.root=LABEL=ps5root-m2 quiet"));
+    assert!(job(&w, "data-boot", "{}"));
+    for f in ["bzImage", "initrd.img", "vram.txt"] {
+        assert!(read(&p(&format!("in/{f}"))) == read(&p(&format!("fs/data/ps5-linux/{f}"))), "{f}");
+    }
+    let data_cmdline = || fs::read_to_string(p("fs/data/ps5-linux/cmdline.txt")).unwrap();
+    assert_eq!(data_cmdline().trim_end(), "ps5boot.root=LABEL=ps5root-m2 quiet");
+
+    eprintln!("=== boot files and the installer from ps5-boot ===");
+    fs::remove_dir_all(p("fs/mnt/usb0")).unwrap();
+    fs::remove_dir_all(p("fs/data")).unwrap();
+    assert!(!job(&w, "data-boot", "{}"));
+    post("file?name=data/ps5-install.txt", &text("# ps5-install\nimage=ghcr.io/x/y:t\nwifi_ssid=net\nwifi_psk=secret"));
+    assert!(job(&w, "data-boot", "{}"));
+    assert!(read(&p("in/bzImage")) == read(&p("fs/data/ps5-linux/bzImage")));
+    assert!(read(&p("in/vram.txt")) == read(&p("fs/data/ps5-linux/vram.txt")));
+    // initrd.img = stage-1 and the settings, then the installer.
+    let settings = |installer: &str| {
+        let (initrd, inst) = (read(&p("fs/data/ps5-linux/initrd.img")), read(&p(installer)));
+        let (front, back) = initrd.split_at(initrd.len() - inst.len());
+        assert!(back == inst, "the installer is not at the end of initrd.img");
+        cpio_file(&w, front, "ps5-install.conf")
+    };
+    let conf = settings("in/install.img");
+    eprintln!("{conf}");
+    let has = |conf: &str, line: &str| conf.lines().any(|l| l == line);
+    assert!(has(&conf, "image=ghcr.io/x/y:t") && has(&conf, "wifi_psk=secret"));
+    assert!(conf.lines().any(|l| l.strip_prefix("time=").is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit()))));
+    assert_eq!(data_cmdline().trim_end(), "root=LABEL=ps5root rw console=tty0 ps5boot.root=LABEL=ps5root-m2");
+    assert!(manifest("latest"));
+
+    eprintln!("=== kept: cmdline.txt with a root, vram.txt ===");
+    fs::write(p("fs/data/ps5-linux/cmdline.txt"), "ps5boot.root=LABEL=other mine\n").unwrap();
+    fs::write(p("fs/data/ps5-linux/vram.txt"), "0x10\n").unwrap();
+    assert!(job(&w, "data-boot", "{}"));
+    assert_eq!(data_cmdline().trim_end(), "ps5boot.root=LABEL=other mine");
+    assert_eq!(fs::read_to_string(p("fs/data/ps5-linux/vram.txt")).unwrap(), "0x10\n");
+
+    eprintln!("=== Start Linux: the settings from ps5-install.txt as it is now ===");
+    post("file?name=data/ps5-install.txt", &text("image=ghcr.io/x/y:t\ndryrun=1\nboot=pr-7"));
+    assert!(!job(&w, "linux", "{}"));
+    assert!(log(&w).contains("installer settings from ps5-install.txt"));
+    let conf = settings("boot/install.img");
+    assert!(has(&conf, "dryrun=1"));
+    assert_eq!(conf.lines().filter(|l| l.starts_with("time=")).count(), 1);
+
+    eprintln!("=== updating the boot files: the stick and /data ===");
+    let mut bz2 = read(&p("in/bzImage"));
+    bz2.extend(random(MIB));
+    fs::write(p("boot/bzImage"), bz2).unwrap();
+    fs::write(p("boot/install.img"), pipe(&w.0, "zstd", &["-q", "-c"], &random(5 * MIB))).unwrap();
+    fs::write(p("boot/initrd.img"), random(2 * MIB)).unwrap();
+    fs::create_dir_all(p("fs/mnt/usb0")).unwrap();
+    for f in ["bzImage", "initrd.img", "cmdline.txt"] {
+        fs::copy(p(&format!("in/{f}")), p(&format!("fs/mnt/usb0/{f}"))).unwrap();
+    }
+    assert!(job(&w, "boot-files", r#"{"ref":"pr-7"}"#));
+    assert!(manifest("pr-7"));
+    for f in ["bzImage", "initrd.img", "install.img"] {
+        assert!(read(&p(&format!("boot/{f}"))) == read(&p(&format!("fs/mnt/usb0/{f}"))), "{f}");
+    }
+    assert!(read(&p("in/cmdline.txt")) == read(&p("fs/mnt/usb0/cmdline.txt")));
+    assert!(read(&p("boot/bzImage")) == read(&p("fs/data/ps5-linux/bzImage")));
+    assert!(has(&settings("boot/install.img"), "dryrun=1"));
+    // /data copied from the stick: stage-1 alone.
+    fs::copy(p("in/initrd.img"), p("fs/data/ps5-linux/initrd.img")).unwrap();
+    assert!(job(&w, "boot-files", r#"{"ref":"ghcr.io/eseiker/ps5-boot:pr-8"}"#));
+    assert!(manifest("pr-8"));
+    assert!(read(&p("boot/initrd.img")) == read(&p("fs/data/ps5-linux/initrd.img")));
+    fs::remove_dir_all(p("fs/mnt/usb0")).unwrap();
+
+    eprintln!("=== saving /data's cmdline.txt without a root adds the M.2's ===");
+    post("file?name=data/cmdline.txt", &text("quiet"));
+    assert_eq!(data_cmdline().trim_end(), "quiet ps5boot.root=LABEL=ps5root-m2");
+    post("file?name=data/cmdline.txt", &text(""));
+    assert_eq!(data_cmdline().trim_end(), "ps5boot.root=LABEL=ps5root-m2");
+    eprintln!("{}", log(&w));
+
+    let Ok(boot) = std::env::var("GHCR_BOOT") else { return };
+    eprintln!("=== the boot files {boot} from ghcr.io ===");
+    drop(payload);
+    fs::remove_dir_all(p("fs/data")).unwrap();
+    let _payload = serve(&w, None);
+    post("file?name=data/ps5-install.txt", &text(&format!("image=ghcr.io/x/y\nboot={boot}")));
+    let ok = job(&w, "data-boot", "{}");
+    eprintln!("{}", log(&w));
+    assert!(ok);
+    assert_eq!(&read(&p("fs/data/ps5-linux/bzImage"))[0x202..0x206], b"HdrS");
+}

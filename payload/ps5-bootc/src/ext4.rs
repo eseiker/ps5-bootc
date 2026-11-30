@@ -1,5 +1,4 @@
-//! Just enough ext4 to read the ostree .origin files: extents, linear
-//! directory blocks (htree directories read the same), no inline data.
+//! Just enough ext4 to read ostree's .origin files: extents, no inline data.
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 
@@ -27,20 +26,25 @@ impl Fs {
     /// Raw disk devices on PS5 OS only take whole sectors.
     fn rd(&self, n: u64, off: u64) -> Result<Vec<u8>, String> {
         let base = off & !511;
-        let len = (off + n - base).div_ceil(512) * 512;
+        let len = (off.checked_add(n).ok_or("ext4: bad offset")? - base).div_ceil(512) * 512;
         let mut buf = vec![0; len as usize];
         self.f.read_exact_at(&mut buf, base).map_err(|e| format!("ext4: read: {e}"))?;
         Ok(buf[(off - base) as usize..][..n as usize].to_vec())
     }
 
+    fn block(&self, n: u64) -> Result<u64, String> {
+        n.checked_mul(self.bs).ok_or_else(|| "ext4: bad block number".into())
+    }
+
     fn inode(&self, ino: u64) -> Result<Inode, String> {
-        let (g, i) = ((ino - 1) / self.ipg, (ino - 1) % self.ipg);
+        let ino = ino.checked_sub(1).ok_or("ext4: inode 0")?;
+        let (g, i) = (ino / self.ipg, ino % self.ipg);
         let gd = self.rd(self.dsize, (self.first + 1) * self.bs + g * self.dsize)?;
         let mut table = le(&gd[8..12]);
         if self.is64 {
             table |= le(&gd[0x28..0x2c]) << 32;
         }
-        let ino = self.rd(self.isize, table * self.bs + i * self.isize)?;
+        let ino = self.rd(self.isize, self.block(table)? + i * self.isize)?;
         let flags = le(&ino[0x20..0x24]);
         let size = le(&ino[4..8]) | le(&ino[0x6c..0x70]) << 32;
         if flags & 0x80000 == 0 || flags & 0x1000_0000 != 0 {
@@ -59,11 +63,14 @@ impl Fs {
             return Err("ext4: bad extent tree".into());
         }
         let (n, depth) = (le(&node[2..4]), le(&node[6..8]));
+        if 12 + 12 * n as usize > node.len() {
+            return Err("ext4: bad extent tree".into());
+        }
         for e in 0..n as usize {
             let x = &node[12 + 12 * e..][..12];
             if depth > 0 {
                 let leaf = le(&x[4..8]) | le(&x[8..10]) << 32;
-                self.extents(&self.rd(self.bs, leaf * self.bs)?, out, level + 1)?;
+                self.extents(&self.rd(self.bs, self.block(leaf)?)?, out, level + 1)?;
                 continue;
             }
             let (lblk, len, start) = (le(&x[..4]), le(&x[4..6]), le(&x[6..8]) << 32 | le(&x[8..12]));
@@ -76,7 +83,7 @@ impl Fs {
                     break;
                 }
                 let take = (out.len() as u64 - at).min(self.bs);
-                out[at as usize..][..take as usize].copy_from_slice(&self.rd(take, (start + b) * self.bs)?);
+                out[at as usize..][..take as usize].copy_from_slice(&self.rd(take, self.block(start + b)?)?);
             }
         }
         Ok(())
@@ -114,7 +121,6 @@ fn origin_ref(text: &str) -> Option<String> {
     Some(r.trim().to_string())
 }
 
-/// The image of the newest deployment, as `bootc status` shows it.
 pub fn image_ref(f: File) -> Result<String, String> {
     let fs0 = Fs { f, bs: 0, ipg: 0, isize: 0, dsize: 0, first: 0, is64: false };
     let sb = fs0.rd(1024, 1024)?;
@@ -123,7 +129,7 @@ pub fn image_ref(f: File) -> Result<String, String> {
     }
     let is64 = le(&sb[0x60..0x64]) & 0x80 != 0;
     let fs = Fs {
-        bs: 1024 << le(&sb[0x18..0x1c]),
+        bs: 1024 << le(&sb[0x18..0x1c]).min(7),
         ipg: le(&sb[0x28..0x2c]),
         isize: le(&sb[0x58..0x5a]),
         first: le(&sb[0x14..0x18]),
@@ -131,7 +137,8 @@ pub fn image_ref(f: File) -> Result<String, String> {
         is64,
         ..fs0
     };
-    if fs.bs > 65536 || fs.ipg == 0 || !(128..=1024).contains(&fs.isize) || !(32..=64).contains(&fs.dsize) {
+    let dsize = if is64 { 64..=1024 } else { 32..=32 };
+    if fs.bs > 65536 || fs.ipg == 0 || !(128..=1024).contains(&fs.isize) || !dsize.contains(&fs.dsize) {
         return Err("ext4: unsupported superblock".into());
     }
     let deploy = fs

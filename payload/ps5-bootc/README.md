@@ -10,10 +10,7 @@ older one that has no job running.
   `/data/ps5-linux/initrd.img` from `ps5-install.txt` if it has them.
 - **Erase and reinstall** the USB stick: writes the image's `ps5root`
   partition over the stick's, straight from ghcr.io, its first MiB last
-  once the sha256 matches. The FAT (with `cmdline.txt`) and the partition
-  table stay. The image field starts with what the stick follows (the
-  newest ostree `.origin`), or after a failed run, with
-  `ps5-reinstall.last` on the FAT.
+  once the sha256 matches. The FAT (with `cmdline.txt`) stays.
 - **Without a stick**: puts the boot files into `/data/ps5-linux/`, where
   our loader looks when no stick has them. With a stick in it copies them
   (its `cmdline.txt` must have `ps5boot.root=`). Without one it gets the
@@ -39,5 +36,5 @@ Rust nightly with [ps5-rust](https://github.com/neokuze/ps5-rust)
 PS5_BOOTC_LOADER=ps5-linux-loader.elf ./build.sh   # without it, it downloads the loader
 ```
 
-`tests/ps5-bootc-test.sh` runs it on a host against a stand-in registry
-and file system.
+`cargo test` runs it on the host against a stand-in registry and file
+system.

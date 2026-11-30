@@ -1,9 +1,5 @@
 #!/bin/bash
-# Builds the PS5 kernel with ps5-linux-image's kernel-builder, as RPMs in
-# an OCI image. OGC_TAG (e.g. v7.3.5-ogc3) builds on Bazzite's OGC kernel.
-# Usage: kernel/build.sh [workdir]
-# Env: UPSTREAM_REPO/REF, PATCHES_REF, OGC_TAG, STAGING (skip the compile),
-# KERNEL_IMAGE, RPM_RELEASE, RPMBUILD_IMAGE, PODMAN.
+# The PS5 kernel as RPMs in an OCI image. OGC_TAG: on Bazzite's OGC kernel.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -66,9 +62,9 @@ if [ -z "${STAGING:-}" ]; then
         -v "$W/patches:/ps5-linux-patches" \
         localhost/ps5-kernel-builder
     STAGING="$W/out/staging"
-    for f in "${fragments[@]}"; do
-        "$HERE/check-config.sh" "$STAGING/.config" "$f"
-    done
+    # olddefconfig drops options whose dependencies are missing.
+    missing="$(cat "${fragments[@]}" | grep '^CONFIG_.*=' | grep -vxFf "$STAGING/.config" || true)"
+    [ -z "$missing" ] || { echo "dropped by olddefconfig:" >&2; echo "$missing" >&2; exit 1; }
 fi
 
 echo "=== repack $STAGING ==="
@@ -80,7 +76,9 @@ echo "=== stage-1 and installer initramfs ==="
 "$ROOT/stage1/build.sh" "$W/rootfs/usr/lib/ps5-boot/stage1.img" \
     "$W/rootfs/usr/lib/ps5-boot/installer.img" "$W/rootfs/usr/lib/modules/$KVER"
 install -D -m 0755 "$W/rootfs/usr/lib/ps5-boot/ps5-m2-install" "$W/rootfs/usr/bin/ps5-m2-install"
-rm "$W/rootfs/usr/lib/ps5-boot/ps5-m2-install"
+# For `ps5boot load` before a reboot.
+install -D -m 0755 "$W/rootfs/usr/lib/ps5-boot/ps5boot" "$W/rootfs/usr/libexec/ps5/ps5boot"
+rm "$W/rootfs/usr/lib/ps5-boot/ps5-m2-install" "$W/rootfs/usr/lib/ps5-boot/ps5boot"
 
 echo "=== rpms ==="
 rm -rf "$W/image"

@@ -79,7 +79,7 @@
   function $(id) { return document.getElementById(id); }
   function v(id) { return $(id).value; }
   function post(url, body) {
-    return fetch(url, { method: 'POST', body: JSON.stringify(body || {}) })
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
       .then(function (r) { return r.json(); })
       .then(function (j) { if (j.error) alert(j.error); return j; });
   }

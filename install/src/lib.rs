@@ -1,18 +1,14 @@
-//! ps5-<variant>-disk images on ghcr.io, for the ps5-bootc payload and
-//! ps5-m2-install.
 pub mod registry;
 
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 
-/// Set to stop a download.
 pub static CANCEL: AtomicBool = AtomicBool::new(false);
 
 pub struct Hooks {
     pub log: fn(&str),
     /// Bytes done, of total (0: unknown), MiB/s.
     pub progress: fn(u64, u64, f64),
-    /// Every 30 s of a download.
     pub tick: fn(),
 }
 

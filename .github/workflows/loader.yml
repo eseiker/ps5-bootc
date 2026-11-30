@@ -1,16 +1,13 @@
 name: loader
 
-# Builds ps5-linux-loader (upstream main + payload/loader patches) and the
-# ps5-bootc payload with it built in, and publishes them with their sources
-# on Pages as a ps5-payload-manager repository:
-# https://<owner>.github.io/<repo>/payloads.json
+# ps5-payload-manager repository on Pages: https://<owner>.github.io/<repo>/payloads.json
 
 on:
   schedule:
     - cron: "0 0 * * *"
   push:
     branches: [main]
-    paths: [".github/workflows/loader.yml", "payload/**", "build/m2/**"]
+    paths: [".github/workflows/loader.yml", "payload/**", "install/**"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -39,27 +36,12 @@ env:
   GH_TOKEN: ${{ github.token }}
 
 jobs:
-  # Every PR gets a result to require; the jobs run only for their paths.
   changes:
-    runs-on: ubuntu-26.04
+    uses: ./.github/workflows/changes.yml
     permissions:
       pull-requests: read
-    outputs:
-      run: ${{ steps.c.outputs.run }}
-    steps:
-      - id: c
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.number }}
-        run: |
-          run=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            run=false
-            while read -r f; do
-              case "$f" in payload/*|.github/workflows/loader.yml) run=true ;; esac
-            done < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename')
-          fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
+    with:
+      paths: payload/*|install/*|.github/workflows/loader.yml
 
   build:
     needs: changes
@@ -81,16 +63,17 @@ jobs:
 
       - name: Resolve versions
         id: v
+        env:
+          SDK: ${{ inputs.sdk_version }}
         run: |
           sha="$(git -C loader rev-parse HEAD)"
           # --long: v2.6-0-g<sha> on a tag, so the commit count always comes before the hash.
           version="$(git -C loader describe --tags --long --always)-ps5-bootc.$GITHUB_RUN_NUMBER"
-          # A change to this workflow deploys too: it may change the catalog.
-          rsha="$(git -C self log -1 --format=%H -- payload .github/workflows/loader.yml)"
+          rsha="$(git -C self log -1 --format=%H -- payload install .github/workflows/loader.yml)"
           # Cargo.toml's version + this workflow's run: a new loader, built in, makes a new run.
           rversion="$(sed -n 's/^version = "\(.*\)"/\1/p' self/payload/ps5-bootc/Cargo.toml | head -1)+$GITHUB_RUN_NUMBER-g${rsha:0:7}"
-          rdate="$( { git -C self log -1 --format=%cs -- payload; git -C loader log -1 --format=%cs; } | sort | tail -1)"
-          sdk="${{ inputs.sdk_version }}"
+          rdate="$( { git -C self log -1 --format=%cs -- payload install; git -C loader log -1 --format=%cs; } | sort | tail -1)"
+          sdk="$SDK"
           [ -n "$sdk" ] || sdk="$(gh release view -R "$SDK_REPO" --json tagName -q .tagName)"
           [ -n "$sdk" ]
           {
@@ -103,7 +86,6 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "### ps5-linux-loader $version, ps5-bootc $rversion, SDK $sdk" >> "$GITHUB_STEP_SUMMARY"
 
-          # Pages already serves this build?
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           site="https://$owner.github.io/${GITHUB_REPOSITORY#*/}"
           echo "site=$site" >> "$GITHUB_OUTPUT"
@@ -116,10 +98,12 @@ jobs:
 
       - name: Install the SDK and Rust
         if: steps.v.outputs.skip != 'true'
+        env:
+          SDK: ${{ steps.v.outputs.sdk }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xxd libclang-dev >/dev/null
           (cd self/payload/ps5-bootc && rustup toolchain install)
-          gh release download "${{ steps.v.outputs.sdk }}" -R "$SDK_REPO" \
+          gh release download "$SDK" -R "$SDK_REPO" \
             -p ps5-payload-sdk.zip -D "$RUNNER_TEMP"
           unzip -q "$RUNNER_TEMP/ps5-payload-sdk.zip" -d "$RUNNER_TEMP"
           echo "PS5_PAYLOAD_SDK=$RUNNER_TEMP/ps5-payload-sdk" >> "$GITHUB_ENV"
@@ -159,7 +143,7 @@ jobs:
           git -C "$RUNNER_TEMP/sdk-src" archive --format=tar.gz --prefix="ps5-payload-sdk-$SDK/" \
             -o "$PWD/site/ps5-payload-sdk_$SDK-source.tar.gz" HEAD
           (cd self/payload/ps5-bootc && cargo vendor --locked -q "$RUNNER_TEMP/src/vendor" > /dev/null)
-          git -C self archive "$RSHA" payload build/m2 LICENSE | tar -x -C "$RUNNER_TEMP/src"
+          git -C self archive "$RSHA" payload install LICENSE | tar -x -C "$RUNNER_TEMP/src"
           cp -r self/payload/ps5-bootc/deps "$RUNNER_TEMP/src/payload/ps5-bootc/"
           tar -czf "site/ps5-bootc_${RVERSION//+/_}-source.tar.gz" -C "$RUNNER_TEMP/src" --exclude=.git \
             --transform "s,^\.,ps5-bootc-$RVERSION," .
@@ -167,7 +151,6 @@ jobs:
           (cd site && sha256sum *.elf *.tar.gz > SHA256SUMS)
           cat site/SHA256SUMS
 
-          # Optional icon, from itsPLK/ps5-payloads-mirror.
           icon="$(curl -fsSL "$MIRROR/payloads_v2.json" |
             jq -r '.payloads[] | select(.name == "ps5-linux-loader") | .icon_key' || true)"
           if [ -n "$icon" ] && curl -fsSL "$MIRROR/icons.json" |

@@ -1,4 +1,3 @@
-# Grows the root to the whole USB stick on first boot. See ps5-grow-root.
 [Unit]
 Description=Grow the PS5 root partition to fill the disk
 ConditionPathExists=!/var/lib/ps5-bootc/root-grown

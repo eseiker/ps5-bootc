@@ -5,10 +5,11 @@ set -euo pipefail
 PODMAN="${PODMAN:-podman}"
 IMG="$(realpath "$1")"
 W="$(mktemp -d)"
-trap 'rm -rf "$W"' EXIT
+IMAGE="localhost/ps5-installer-test:$$"
+trap 'rm -rf "$W"; "$PODMAN" rmi -f "$IMAGE" > /dev/null 2>&1' EXIT
 mkdir "$W/r"
 (cd "$W/r" && zstd -dc "$IMG" | cpio -id --quiet)
-for f in init installer/run installer/udhcpc installer/modules.list usr/bin/ps5-m2-install; do
+for f in init installer/modules.list usr/bin/ps5-m2-install; do
     [ -e "$W/r/$f" ] || { echo "missing /$f" >&2; exit 1; }
 done
 check='
@@ -21,9 +22,14 @@ check='
     wpa_supplicant -v | head -1
     ps5-m2-install --help | head -1
     ps5-m2-install install ghcr.io/eseiker/ps5-bazzite:latest --dry-run
+    # The installer itself, as far as a container goes: its settings,
+    # ghcr.io and its log on port 8085.
+    printf "image=ghcr.io/eseiker/ps5-bazzite:latest\\ndryrun=1\\n" > /ps5-install.conf
+    PS5_M2_NET=eth0 ps5-m2-install auto LABEL=ps5root-m2
+    for _ in 1 2 3 4 5; do wget -q -O /tmp/page http://127.0.0.1:8085/ && break; sleep 1; done
+    grep "dryrun: ghcr.io work" /tmp/page
 '
-# The container's DNS, for the chroot.
-# shellcheck disable=SC2016 # $CHECK expands in the container
-"$PODMAN" run --rm --platform linux/amd64 -v "$W/r:/r" -e CHECK="$check" docker.io/library/alpine:3.24 \
-    sh -c 'cp /etc/resolv.conf /r/etc/resolv.conf && exec chroot /r /bin/busybox sh -euc "$CHECK"'
+# As a container's root file system, for its /dev, /proc and DNS.
+tar -C "$W/r" -c . | "$PODMAN" import -q - "$IMAGE" > /dev/null
+"$PODMAN" run --rm "$IMAGE" /bin/busybox sh -euc "$check"
 echo "=== installer initramfs ok ==="

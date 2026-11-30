@@ -1,6 +1,5 @@
 #!/bin/bash
-# Grows the root to the end of the stick on first boot (no growpart in
-# the bases).
+# No growpart in the bases.
 set -euo pipefail
 SYSROOT="${SYSROOT:-/sysroot}"
 STAMP="${STAMP:-/var/lib/ps5-bootc/root-grown}"
@@ -10,7 +9,7 @@ ROOT_DEV="$(findmnt -no SOURCE --mountpoint "$SYSROOT" | head -n 1)"
 DISK="/dev/$(lsblk -ndo PKNAME "$ROOT_DEV")"
 PART_NUM="$(cat "/sys/class/block/${ROOT_DEV#/dev/}/partition")"
 
-# Leave an M.2 drive (its own layout, with an offset) and other disks alone.
+# Not the M.2 SSD: its layout is PS5 OS's.
 if [[ "$DISK" != /dev/nvme* ]] && [ "$(blkid -o value -s LABEL "$ROOT_DEV")" = ps5root ]; then
     # The backup GPT is where the image ended; move it to the real end.
     sfdisk --no-reread --relocate gpt-bak-std "$DISK"

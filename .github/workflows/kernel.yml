@@ -1,7 +1,6 @@
 name: kernel
 
-# Builds ps5-kernel and ps5-kernel-ogc when their inputs change, then
-# starts images: the one entry point for both.
+# Builds ps5-kernel(-ogc) when their inputs change, then starts images.
 
 on:
   schedule:
@@ -11,9 +10,9 @@ on:
     paths:
       - "kernel/**"
       - "stage1/**"
+      - "install/**"
       - "tests/kernel-pin-test.sh"
       - ".github/workflows/kernel.yml"
-      # images inputs: images runs after this workflow
       - "Containerfile"
       - "build/**"
       - ".github/workflows/images.yml"
@@ -42,14 +41,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # ps5: ps5-linux-patches as upstream builds it. ogc: the same
-        # patches on Bazzite's kernel, for the Bazzite variants.
         flavor: [ps5, ogc]
     steps:
       - uses: actions/checkout@v5
 
       - name: Test the kernel RPMs
-        # A fake kernel tree: fast, and runs when the build is skipped.
         if: matrix.flavor == 'ps5'
         run: sudo bash tests/kernel-pin-test.sh
 
@@ -57,16 +53,17 @@ jobs:
         id: ref
         env:
           FLAVOR: ${{ matrix.flavor }}
+          REF: ${{ inputs.patches_ref }}
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          ref="${{ inputs.patches_ref }}"
+          ref="$REF"
           if [ -z "$ref" ]; then
             ref="$(curl -fsSL https://raw.githubusercontent.com/ps5-linux/ps5-linux-image/main/build_image.sh |
               sed -nE 's/^PATCHES_REF="([^"]+)".*/\1/p')"
           fi
           [ -n "$ref" ]
           echo "patches_ref=$ref" >> "$GITHUB_OUTPUT"
-          files="$(find kernel stage1 build/m2 -type f | sort)"
+          files="$(find kernel stage1 install -type f | sort)"
           if [ "$FLAVOR" = ogc ]; then
             # 7.3.5-ogc3.1.fc45.x86_64 -> v7.3.5-ogc3
             linux="$(skopeo inspect --no-tags docker://ghcr.io/ublue-os/bazzite:stable |
@@ -86,11 +83,13 @@ jobs:
 
       - name: Check for an existing build
         id: exists
+        env:
+          TAG: ${{ steps.ref.outputs.tag_ref }}-${{ steps.ref.outputs.inputs }}
+          IMAGE: ${{ steps.ref.outputs.image }}
         run: |
-          tag="${{ steps.ref.outputs.tag_ref }}-${{ steps.ref.outputs.inputs }}"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           if [ "${{ inputs.force }}" != true ] &&
-             skopeo inspect --raw "docker://${{ steps.ref.outputs.image }}:$tag" >/dev/null 2>&1; then
+             skopeo inspect --raw "docker://$IMAGE:$TAG" >/dev/null 2>&1; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
