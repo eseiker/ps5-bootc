@@ -11,7 +11,7 @@ mod ext4;
 use ps5_image::{CANCEL, registry};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
-use std::net::{TcpStream, UdpSocket};
+use std::net::{IpAddr, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock};
@@ -177,7 +177,7 @@ fn listen() -> Option<Server> {
             return Some(s);
         }
         let quit = TcpStream::connect(("127.0.0.1", PORT)).and_then(|mut c| {
-            c.write_all(b"POST /api/quit HTTP/1.0\r\nContent-Length: 0\r\n\r\n")?;
+            c.write_all(b"POST /api/quit HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 0\r\n\r\n")?;
             let mut r = String::new();
             c.read_to_string(&mut r).map(|_| r)
         });
@@ -201,7 +201,25 @@ fn json_reply(code: u16, v: Value) -> Resp {
     reply(code, "application/json", v.to_string().into_bytes())
 }
 
+/// Only this UI may ask: a page of another site, in a browser on the LAN,
+/// can send requests here too. Its POSTs cannot be JSON, and a name it
+/// points at this address (DNS rebinding) is not an address.
+fn trusted(req: &Request) -> bool {
+    let header = |n: &'static str| req.headers().iter().find(|h| h.field.equiv(n)).map(|h| h.value.as_str());
+    let host = header("Host").unwrap_or("");
+    let name = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host.rsplit_once(':').map_or(host, |(h, _)| h),
+    };
+    let json = header("Content-Type").is_some_and(|c| c.starts_with("application/json"));
+    (name == "localhost" || name.parse::<IpAddr>().is_ok()) && (*req.method() != Method::Post || json)
+}
+
 fn handle(mut req: Request) {
+    if !trusted(&req) {
+        let _ = req.respond(reply(403, "text/plain", b"not from the ps5-bootc page".to_vec()));
+        return;
+    }
     let url = req.url().to_string();
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
     let arg = |k: &str| query.split('&').find_map(|kv| kv.strip_prefix(k)?.strip_prefix('=')).unwrap_or("").to_string();

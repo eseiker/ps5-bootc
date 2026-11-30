@@ -114,6 +114,9 @@ pub fn files(image: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
         .into_iter()
         .map(|b| {
             let mut r = BlobReader::new(&b);
+            if b.size > 256 << 20 {
+                return Err(format!("{}: {} MiB is too big for a boot file", b.title, b.size >> 20));
+            }
             let mut data = Vec::with_capacity(b.size as usize);
             r.read_to_end(&mut data).map_err(|e| format!("{}: {e}", b.title))?;
             r.verify().map_err(|e| format!("{}: {e}", b.title))?;
@@ -316,17 +319,17 @@ pub fn partition(gpt: &[u8], name: &str) -> Result<(u64, u64), String> {
         return Err("the image has no GPT".into());
     }
     let (lba, num, size) = (le(&h[72..80]), le(&h[80..84]), le(&h[84..88]));
-    if size < 128 || lba * 512 + num * size > gpt.len() as u64 {
-        return Err("unexpected GPT layout".into());
-    }
+    // The image is not ours to trust: no sums that wrap.
+    let table = lba.checked_mul(512).filter(|t| size >= 128 && t.saturating_add(num * size) <= gpt.len() as u64);
+    let table = table.ok_or("unexpected GPT layout")?;
     for i in 0..num {
-        let e = &gpt[(lba * 512 + i * size) as usize..][..size as usize];
+        let e = &gpt[(table + i * size) as usize..][..size as usize];
         let label: Vec<u16> = e[56..128].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
         if String::from_utf16_lossy(&label) != name {
             continue;
         }
         let (first, last) = (le(&e[32..40]), le(&e[40..48]));
-        if first * 512 < gpt.len() as u64 || last < first {
+        if first < gpt.len() as u64 / 512 || last < first || last >= u64::MAX >> 9 {
             return Err(format!("bad {name} entry in the image"));
         }
         return Ok((first * 512, (last - first + 1) * 512));

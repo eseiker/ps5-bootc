@@ -57,9 +57,10 @@ jobs:
         id: ref
         env:
           FLAVOR: ${{ matrix.flavor }}
+          REF: ${{ inputs.patches_ref }}
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          ref="${{ inputs.patches_ref }}"
+          ref="$REF"
           if [ -z "$ref" ]; then
             ref="$(curl -fsSL https://raw.githubusercontent.com/ps5-linux/ps5-linux-image/main/build_image.sh |
               sed -nE 's/^PATCHES_REF="([^"]+)".*/\1/p')"
@@ -86,11 +87,13 @@ jobs:
 
       - name: Check for an existing build
         id: exists
+        env:
+          TAG: ${{ steps.ref.outputs.tag_ref }}-${{ steps.ref.outputs.inputs }}
+          IMAGE: ${{ steps.ref.outputs.image }}
         run: |
-          tag="${{ steps.ref.outputs.tag_ref }}-${{ steps.ref.outputs.inputs }}"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           if [ "${{ inputs.force }}" != true ] &&
-             skopeo inspect --raw "docker://${{ steps.ref.outputs.image }}:$tag" >/dev/null 2>&1; then
+             skopeo inspect --raw "docker://$IMAGE:$TAG" >/dev/null 2>&1; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 

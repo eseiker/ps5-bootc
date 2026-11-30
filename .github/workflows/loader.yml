@@ -81,6 +81,8 @@ jobs:
 
       - name: Resolve versions
         id: v
+        env:
+          SDK: ${{ inputs.sdk_version }}
         run: |
           sha="$(git -C loader rev-parse HEAD)"
           # --long: v2.6-0-g<sha> on a tag, so the commit count always comes before the hash.
@@ -90,7 +92,7 @@ jobs:
           # Cargo.toml's version + this workflow's run: a new loader, built in, makes a new run.
           rversion="$(sed -n 's/^version = "\(.*\)"/\1/p' self/payload/ps5-bootc/Cargo.toml | head -1)+$GITHUB_RUN_NUMBER-g${rsha:0:7}"
           rdate="$( { git -C self log -1 --format=%cs -- payload; git -C loader log -1 --format=%cs; } | sort | tail -1)"
-          sdk="${{ inputs.sdk_version }}"
+          sdk="$SDK"
           [ -n "$sdk" ] || sdk="$(gh release view -R "$SDK_REPO" --json tagName -q .tagName)"
           [ -n "$sdk" ]
           {
@@ -116,10 +118,12 @@ jobs:
 
       - name: Install the SDK and Rust
         if: steps.v.outputs.skip != 'true'
+        env:
+          SDK: ${{ steps.v.outputs.sdk }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xxd libclang-dev >/dev/null
           (cd self/payload/ps5-bootc && rustup toolchain install)
-          gh release download "${{ steps.v.outputs.sdk }}" -R "$SDK_REPO" \
+          gh release download "$SDK" -R "$SDK_REPO" \
             -p ps5-payload-sdk.zip -D "$RUNNER_TEMP"
           unzip -q "$RUNNER_TEMP/ps5-payload-sdk.zip" -d "$RUNNER_TEMP"
           echo "PS5_PAYLOAD_SDK=$RUNNER_TEMP/ps5-payload-sdk" >> "$GITHUB_ENV"

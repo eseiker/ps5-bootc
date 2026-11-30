@@ -135,7 +135,7 @@ serve() {
 }
 PS5_BOOTC_FS="$W/fs" PS5_BOOTC_REGISTRY=http://127.0.0.1:18080 serve
 
-api() { curl -m 20 -fsS "localhost:8085/api/$1" "${@:2}"; }
+api() { curl -m 20 -fsS -H "Content-Type: application/json" "localhost:8085/api/$1" "${@:2}"; }
 job() { # <name> [json]: runs it, fails if it failed
   local n body='{}'
   [ $# -lt 2 ] || body="$2"
@@ -152,6 +152,13 @@ same_head() { cmp -s <(head -c 1M fs/dev/da0p1) <(head -c 1M root.orig); }
 echo "=== the image the stick follows ==="
 api status | tee status.json; echo
 [ "$(jq -r .stick.image status.json)" = ghcr.io/eseiker/ps5-bazzite:latest ]
+
+echo "=== only the UI's own requests ==="
+code() { curl -s -o /dev/null -w '%{http_code}' "${@:2}" "localhost:8085/api/$1"; }
+[ "$(code status)" = 200 ]
+[ "$(code status -H 'Host: ps5.example.com:8085')" = 403 ]
+[ "$(code cancel -XPOST -d '{}')" = 403 ]
+[ "$(code cancel -XPOST -d '{}' -H 'Content-Type: text/plain')" = 403 ]
 
 echo "=== reinstall ==="
 job reinstall

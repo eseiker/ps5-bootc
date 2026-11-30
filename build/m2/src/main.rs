@@ -355,8 +355,9 @@ fn install(image: Option<&str>, yes: bool, dry: bool) -> Res {
 /// kernel arguments of a new deployment from the current entry, so the
 /// new label stays across updates.
 fn set_root_label(part: &str) -> Res {
-    let m = std::env::temp_dir().join(format!("ps5-m2-install.{}", std::process::id()));
-    fs::create_dir_all(&m).map_err(|e| format!("{}: {e}", m.display()))?;
+    // A new directory only root can make: not one a user put a link at.
+    let m = Path::new("/run").join(format!("ps5-m2-install.{}", std::process::id()));
+    fs::create_dir_all("/run").and_then(|_| fs::create_dir(&m)).map_err(|e| format!("{}: {e}", m.display()))?;
     let dir = m.to_string_lossy().into_owned();
     run("mount", &[part, &dir], 0)?;
     let r = fix_entries(&m.join("boot/loader/entries"));
