@@ -61,6 +61,11 @@ install -D -m 0644 /ctx/boot-efi-device.conf \
 install -D -m 0644 /ctx/boot-efi.rules /usr/lib/udev/rules.d/70-ps5-boot-efi.rules
 install -D -m 0644 /ctx/bluetooth/70-ps5-bluetooth.rules \
     /usr/lib/udev/rules.d/70-ps5-bluetooth.rules
+# The IW620 Wi-Fi firmware that stage-1 keeps when there is no stick.
+[ -f /usr/lib/systemd/system/ps5-stage-firmware.service ] ||
+    { echo "no ps5-stage-firmware.service" >&2; exit 1; }
+install -D -m 0644 /ctx/wifi/10-ps5-bootc.conf \
+    /usr/lib/systemd/system/ps5-stage-firmware.service.d/10-ps5-bootc.conf
 # PS5 OS pairings that stage-1 passes on when there is no stick.
 [ -x /usr/libexec/ps5/ps5-bt-sync ] || { echo "no /usr/libexec/ps5/ps5-bt-sync" >&2; exit 1; }
 install -D -m 0755 /ctx/bluetooth/ps5-bt-sync-stage1 /usr/libexec/ps5/ps5-bt-sync-stage1
@@ -114,11 +119,14 @@ if [ -L /root ] && [ ! -e /root ]; then
 fi
 # --add ostree: fedora-bootc turns the module on in its dracut.conf.d,
 # BlueBuild's base images do not; ublue's own builds pass it too.
+# amdgpu loads from the initramfs on every variant, not only on those with
+# plymouth: stage-1 puts the PS5 Pro GPU firmware there (stage1/init).
 DRACUT_NO_XATTR=1 dracut --no-hostonly --reproducible --force --add ostree \
-    --kver "$KVER" "$INITRAMFS"
+    --add-drivers amdgpu --kver "$KVER" "$INITRAMFS"
 [ -n "$made_roothome" ] && rmdir "$made_roothome"
 lsinitrd "$INITRAMFS" > /tmp/initramfs.list
-for f in usr/lib/systemd/systemd usr/lib/ostree/ostree-prepare-root; do
+for f in usr/lib/systemd/systemd usr/lib/ostree/ostree-prepare-root \
+    "usr/lib/modules/$KVER/kernel/drivers/gpu/drm/amd/amdgpu/amdgpu.ko.*"; do
     grep -q " $f\$" /tmp/initramfs.list ||
         { echo "initramfs for $KVER lacks $f" >&2; exit 1; }
 done

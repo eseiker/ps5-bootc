@@ -13,8 +13,9 @@ name: loader
 #
 # The loader gets the patches in payload/loader, so Linux with its root
 # on the M.2 SSD starts without a stick: data-path.patch makes it also
-# look for its files in /data/ps5-linux/, and bt-sync-initrd.patch passes
-# the Bluetooth pairings in the initrd when they come from there. Its
+# look for its files in /data/ps5-linux/, and initrd-files.patch passes
+# the Bluetooth pairings and the IW620 Wi-Fi firmware in the initrd when
+# they come from there, and the PS5 Pro GPU firmware always. Its
 # version says so (-ps5-bootc.<time of the last patch change>).
 #
 # Upstream releases lag far behind main, so this saves building it by

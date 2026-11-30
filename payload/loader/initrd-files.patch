@@ -1,0 +1,235 @@
+diff --git a/include/initrd_cpio.h b/include/initrd_cpio.h
+new file mode 100644
+index 0000000..99614c4
+--- /dev/null
++++ b/include/initrd_cpio.h
+@@ -0,0 +1,11 @@
++#ifndef INITRD_CPIO_H
++#define INITRD_CPIO_H
++
++#include <stddef.h>
++
++// ps5-bootc: room initrd_add_files() needs behind initrd.img.
++#define INITRD_CPIO_ROOM (8u << 20)
++int initrd_add_files(const char *boot_file_path, void *initrd, size_t *size,
++                     size_t room, int from_data);
++
++#endif
+diff --git a/source/initrd_cpio.c b/source/initrd_cpio.c
+new file mode 100644
+index 0000000..72cca45
+--- /dev/null
++++ b/source/initrd_cpio.c
+@@ -0,0 +1,170 @@
++#include "initrd_cpio.h"
++#include <fcntl.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++
++/* ps5-bootc: files from beside boot_file_path that Linux needs but cannot
++ * read itself go into an uncompressed cpio archive in front of the size
++ * bytes at initrd (the kernel unpacks concatenated archives, like an early
++ * microcode cpio). room is the size of the buffer at initrd.
++ * With from_data (the boot files are on /data, which Linux cannot read):
++ * - ps5-bt-sync.json, as /ps5-bt-sync.json. Stage-1 hands it on to the
++ *   root.
++ * - the IW620 Wi-Fi firmware that dump_device_firmwares() wrote, as
++ *   /lib/firmware/nxp/: for the installer, and stage-1 keeps it for the
++ *   root, where ps5-stage-firmware looks for it on the boot partition.
++ * Always:
++ * - the PS5 Pro GPU firmware that dump_device_firmwares() wrote, when all
++ *   of it is there, as /lib/firmware/amdgpu/: amdgpu loads it from the
++ *   deployment's initramfs, which stage-1 starts with kexec. Stage-1 puts
++ *   it in front of that initramfs.
++ * Returns 0 with *size grown, 1 with nothing to add, -1 on errors (the
++ * initrd is left as it was). */
++
++#define CPIO_PAD(x) (((x) + 3) & ~(size_t)3)
++#define MAX_ENTRIES 24
++
++#define VIOLA(n) "lib/firmware/amdgpu/viola_" n ".bin"
++static const char *const viola[] = {VIOLA("ce"),  VIOLA("me"),   VIOLA("mec"),
++                                    VIOLA("mec2"), VIOLA("pfp"), VIOLA("rlc"),
++                                    VIOLA("sdma"), VIOLA("sdma1")};
++
++struct entry {
++  const char *name; // in the archive
++  const char *src;  // beside boot_file_path, NULL for a directory
++  size_t namelen;   // of name, for a directory a prefix of it
++  unsigned mode;
++  size_t size;
++};
++
++struct list {
++  struct entry e[MAX_ENTRIES];
++  size_t count;
++  const char *dir;
++};
++
++// Size of src beside the boot files, or -1.
++static long file_size(const struct list *l, const char *src) {
++  char path[640];
++  if (snprintf(path, sizeof(path), "%s/%s", l->dir, src) >= (int)sizeof(path))
++    return -1;
++  int fd = open(path, O_RDONLY);
++  if (fd < 0)
++    return -1;
++  off_t n = lseek(fd, 0, SEEK_END);
++  close(fd);
++  return n > 0 && n < (1 << 24) ? (long)n : -1;
++}
++
++// Adds the directories above name that are not in the list yet.
++static void add_dirs(struct list *l, const char *name) {
++  for (const char *s = strchr(name, '/'); s; s = strchr(s + 1, '/')) {
++    size_t len = (size_t)(s - name), i;
++    for (i = 0; i < l->count; i++)
++      if (!l->e[i].src && l->e[i].namelen == len &&
++          !strncmp(l->e[i].name, name, len))
++        break;
++    if (i == l->count && l->count < MAX_ENTRIES)
++      l->e[l->count++] = (struct entry){name, NULL, len, 040755, 0};
++  }
++}
++
++// Adds the files, all or none.
++static void add_files(struct list *l, const char *const *names,
++                      const char *const *srcs, size_t n, unsigned mode,
++                      size_t max) {
++  long size[MAX_ENTRIES];
++  if (n > MAX_ENTRIES)
++    return;
++  for (size_t i = 0; i < n; i++)
++    if ((size[i] = file_size(l, srcs[i])) <= 0 || (size_t)size[i] > max)
++      return;
++  for (size_t i = 0; i < n; i++) {
++    add_dirs(l, names[i]);
++    if (l->count < MAX_ENTRIES)
++      l->e[l->count++] = (struct entry){names[i], srcs[i], strlen(names[i]),
++                                        mode, (size_t)size[i]};
++  }
++}
++
++static void header(uint8_t *p, unsigned ino, unsigned mode, unsigned nlink,
++                   size_t size, size_t namesize) {
++  char h[111];
++  /* newc: ino mode uid gid nlink mtime filesize devmajor devminor
++   * rdevmajor rdevminor namesize check */
++  snprintf(h, sizeof(h),
++           "070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X", ino,
++           mode, 0, 0, nlink, 0, (unsigned)size, 0, 0, 0, 0,
++           (unsigned)namesize, 0);
++  memcpy(p, h, 110);
++}
++
++int initrd_add_files(const char *boot_file_path, void *initrd, size_t *size,
++                     size_t room, int from_data) {
++  static const char trailer[] = "TRAILER!!!";
++  static const char *const pairings[] = {"ps5-bt-sync.json"};
++  static const char *const wifi[] = {
++      "lib/firmware/nxp/pcieuartiw620_combo_v1.bin"};
++  static const char *const wifi_src[] = {"lib/nxp/pcieuartiw620_combo_v1.bin"};
++  static struct list l;
++  char dir[512], path[640];
++  const char *slash = strrchr(boot_file_path, '/');
++  size_t total = 0;
++
++  if (!slash || snprintf(dir, sizeof(dir), "%.*s",
++                         (int)(slash - boot_file_path),
++                         boot_file_path) >= (int)sizeof(dir))
++    return -1;
++  memset(&l, 0, sizeof(l));
++  l.dir = dir;
++  if (from_data) {
++    add_files(&l, pairings, pairings, 1, 0100600, 32768);
++    add_files(&l, wifi, wifi_src, 1, 0100644, 4u << 20);
++  }
++  add_files(&l, viola, viola, sizeof(viola) / sizeof(viola[0]), 0100644,
++            1u << 20);
++  if (!l.count)
++    return 1;
++
++  for (size_t i = 0; i < l.count; i++)
++    total += CPIO_PAD(110 + l.e[i].namelen + 1) + CPIO_PAD(l.e[i].size);
++  total += CPIO_PAD(110 + sizeof(trailer));
++  if (*size > room || total > room - *size)
++    return -1;
++
++  uint8_t *p = initrd, *at = p;
++  memmove(p + total, p, *size);
++  memset(p, 0, total);
++  for (size_t i = 0; i < l.count; i++) {
++    const struct entry *e = &l.e[i];
++    header(at, (unsigned)i + 1, e->mode, e->src ? 1 : 2, e->size,
++           e->namelen + 1);
++    memcpy(at + 110, e->name, e->namelen); // the NUL is there from memset
++    at += CPIO_PAD(110 + e->namelen + 1);
++    if (!e->src)
++      continue;
++    snprintf(path, sizeof(path), "%s/%s", dir, e->src);
++    int fd = open(path, O_RDONLY);
++    size_t got = 0;
++    while (fd >= 0 && got < e->size) {
++      ssize_t r = read(fd, at + got, e->size - got);
++      if (r <= 0)
++        break;
++      got += (size_t)r;
++    }
++    if (fd >= 0)
++      close(fd);
++    if (got != e->size) {
++      memmove(p, p + total, *size);
++      memset(p + *size, 0, total);
++      return -1;
++    }
++    at += CPIO_PAD(e->size);
++  }
++  header(at, 0, 0, 1, 0, sizeof(trailer));
++  memcpy(at + 110, trailer, sizeof(trailer));
++  *size += total;
++  return 0;
++}
+diff --git a/source/loader.c b/source/loader.c
+index 82b69ee..0a8ab1e 100644
+--- a/source/loader.c
++++ b/source/loader.c
+@@ -2,6 +2,7 @@
+ #include "bluetooth.h"
+ #include "config.h"
+ #include "firmware.h"
++#include "initrd_cpio.h"
+ #include "linux.h"
+ #include "loader_staging_1160.h"
+ #include "utils.h"
+@@ -199,8 +200,9 @@ int fetch_linux(struct linux_info *info) {
+     return -1;
+   }
+ 
+-  size_t initrd_map = initrd_size ? ALIGN_UP((size_t)initrd_size, PAGE_SIZE)
+-                                  : (512u << 20);
++  size_t initrd_map = (initrd_size ? ALIGN_UP((size_t)initrd_size, PAGE_SIZE)
++                                   : (512u << 20)) +
++                      INITRD_CPIO_ROOM; // ps5-bootc: initrd_add_files()
+   void *initrd = mmap(NULL, initrd_map, PROT_READ | PROT_WRITE,
+                       MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+   if (initrd == MAP_FAILED) {
+@@ -228,6 +230,17 @@ int fetch_linux(struct linux_info *info) {
+   if (dump_bluetooth_pairings(initrd_path) < 0)
+     notify("Could not export Bluetooth pairings - Continuing\n");
+ 
++  // ps5-bootc: pass on in the initrd what Linux cannot read: the pairings
++  // and the Wi-Fi firmware when the files are on /data, and the PS5 Pro
++  // GPU firmware.
++  size_t with_files = (size_t)initrd_size;
++  int added = initrd_add_files(initrd_path, initrd, &with_files, initrd_map,
++                               !strncmp(initrd_path, "/data/", 6));
++  if (added < 0)
++    notify("Could not pass files to Linux in the initrd - Continuing\n");
++  else if (added == 0)
++    initrd_size = (ssize_t)with_files;
++
+   size_t vram_size;
+   char buf_vram[16] = {};
+   int ret = find_and_read_file("vram.txt", buf_vram, sizeof(buf_vram) - 1);

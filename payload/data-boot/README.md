@@ -77,10 +77,15 @@ Linux cannot read or write `/data`, so:
 - Bluetooth pairings from PS5 OS still reach Linux, another way: the
   loader writes `ps5-bt-sync.json` to `/data/ps5-linux/`, which Linux
   cannot read, so it also puts the file into the initrd it starts
-  (`bt-sync-initrd.patch`, an uncompressed cpio in front of stage-1).
+  (`initrd-files.patch`, an uncompressed cpio in front of stage-1).
   Stage-1 copies it to `/var/lib/ps5-bootc/` on the root, and
   `ps5-bt-sync-stage1.service` imports it there with ps5-bt-sync and
   deletes it, before Bluetooth starts.
+- The first PS5's IW620 Wi-Fi firmware, which the loader dumps beside
+  the boot files, travels the same way. Stage-1 keeps it in
+  `/var/lib/ps5-bootc/firmware/`, where `ps5-stage-firmware.service`
+  takes it from when there is none on a stick, and the installer loads
+  it from the initrd.
 - Stage-1 on `/data` does not change with updates; it does not need to.
   After a new stick image, run the payload again to copy its files, or
   without a stick, to take them from the image again.

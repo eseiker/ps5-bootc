@@ -28,8 +28,9 @@ p1 ext4 "ps5root"  bootc/ostree root, BLS entries in /boot/loader/entries
 
 The loader itself (`ps5-linux-loader.elf`) is built daily from upstream
 main by the `loader` workflow, with the patches in `payload/loader` (it
-also looks in `/data/ps5-linux/`, and passes the Bluetooth pairings on
-from there),
+also looks in `/data/ps5-linux/`, passes the Bluetooth pairings and the
+first PS5's Wi-Fi firmware on from there, and passes the PS5 Pro GPU
+firmware on, see [PS5 Pro](#ps5-pro)),
 and served on GitHub Pages, together with this repository's payloads, as a
 [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager)
 custom repository. Add `https://eseiker.github.io/ps5-bootc/payloads.json`
@@ -102,7 +103,7 @@ What the PS5 layer changes on top of the base image:
    Linux leaves a PS5 at "no signal". So `bootc upgrade` and a reboot,
    or Bazzite's first-boot hardware setup, work as on a PC. Installs
    `kexec-tools` if the base image lacks it.
-4. Rebuilds the initramfs.
+4. Rebuilds the initramfs, with amdgpu in it on every variant.
 
 ### Kernel packages
 
@@ -204,14 +205,17 @@ repository). It copies the boot files from the stick to
 when no stick has them. Then the stick can come out. Linux cannot reach
 `/data`, so `cmdline.txt` is edited there from PS5 OS. Bluetooth
 pairings from PS5 OS still come over: the loader puts them into the
-initrd, and stage-1 hands them to the root. See
+initrd, and stage-1 hands them to the root. So does the IW620 Wi-Fi
+firmware of the first PS5, which the loader dumps beside the boot files
+and Linux otherwise copies from the stick. See
 [payload/data-boot](payload/data-boot/README.md).
 
 ### Install with nothing but the PS5
 
 Without any stick, the `ps5-bootc-data-boot` payload and stage-1 do the
-whole install, over ethernet or the Wi-Fi PS5 OS uses (on the PS5 Slim's
-MediaTek MT7961; not yet on the IW620 of the first PS5). **This erases
+whole install, over ethernet or the Wi-Fi PS5 OS uses (the PS5 Slim's
+MediaTek MT7961, the PS5 Pro's MT7925 or the first PS5's NXP IW620).
+**This erases
 the SSD, and PS5 OS cannot use it for games any more.**
 
 1. Fit the SSD and format it in PS5 OS (Settings → Storage → M.2 SSD
@@ -253,6 +257,35 @@ stage-1 on `/data` up to date. See
 [stage1/installer/run](stage1/installer/run) and
 [payload/data-boot](payload/data-boot/README.md).
 
+## PS5 Pro
+
+The images are the same for every model. The kernel patches drive the
+PS5 Pro's GPU (`1002:13da`, `1002:13dc`) with the Cyan Skillfish firmware
+of linux-firmware, like the other models, or with its own Viola firmware
+(`amdgpu/viola_*.bin`, 64 compute units) when all of it loads. That
+firmware is Sony's, so it is not in the images: ps5-linux-loader dumps it
+beside the boot files on every start (`lib/firmware/amdgpu/` on the
+stick, or in `/data/ps5-linux/`). amdgpu loads it from the initramfs, and
+on bootc that is the deployment's, which stage-1 starts with kexec, not
+the FAT's `initrd.img`. So, instead of upstream's
+`ps5-stage-gpu-firmware`:
+
+1. The loader from this repository's Pages puts the dumped firmware into
+   the initrd it starts (`payload/loader/initrd-files.patch`), from the
+   stick and from `/data`.
+2. On a PS5 Pro, stage-1 puts it in front of the deployment's initramfs,
+   as an uncompressed cpio archive, and keeps a copy in
+   `/var/lib/ps5-bootc/firmware/amdgpu/` for starts that do not bring it
+   (a warm reboot, or the upstream loader after one start with ours).
+
+Without it amdgpu falls back to the Cyan Skillfish firmware. Check with
+`sudo dmesg | grep "PS5 Pro"`. `amdgpu.dpm=0` (from upstream's images)
+leaves the Viola SMU backend (GPU clock and temperature) off.
+
+The Pro's Bluetooth (MediaTek `0e8d:3605`) stays out of USB autosuspend
+like the other chips, and the stick-less installer carries the MT7925
+Wi-Fi driver.
+
 ## Build locally
 
 On an x86_64 Linux host with root podman:
@@ -279,12 +312,9 @@ disks in CI (`disk` workflow) or on x86_64.
 
 ## Not done yet
 
-- Not booted on a PS5 yet.
+- Only tested on a PS5 Slim: not on a PS5 Pro or the first PS5.
 - Debian (bootcrew/mono) and other non-RPM bases. They use the composefs
   backend, where `bootc install --bootloader=none` is not supported.
-- PS5 Pro GPU firmware. Upstream `ps5-stage-gpu-firmware` rewrites
-  `/boot/efi/initrd.img`, which is the stage-1 here, so `kernel/repack.sh`
-  leaves it out.
 - Image signing.
 
 ## Credits
@@ -357,7 +387,7 @@ protections of any device. This repository has no exploit code of its
 own. The loader on Pages is upstream ps5-linux-loader, built so that users
 of these images do not have to build it, with two patches that only add
 a place to look for the Linux boot files and pass the Bluetooth
-pairings on from there. Whether you may run
+pairings and the Wi-Fi and PS5 Pro GPU firmware on to Linux. Whether you may run
 any of this on your console depends on where you live and on the
 agreements you accepted. That is your responsibility.
 
