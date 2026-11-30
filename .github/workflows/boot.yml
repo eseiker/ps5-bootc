@@ -1,0 +1,92 @@
+name: boot
+
+# The boot files alone, to try stage-1 and the installer without waiting
+# for disk images: ghcr.io/<owner>/ps5-boot, :latest from main and :pr-<n>
+# from pull requests, with the kernel of ps5-kernel:latest. The payload's
+# "Update boot files" writes them to the stick and /data/ps5-linux.
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "stage1/**"
+      - "build/m2/**"
+      - "disk/cmdline.txt"
+      - "disk/vram.txt"
+      - ".github/workflows/boot.yml"
+  pull_request:
+    paths: *paths
+  workflow_run:
+    workflows: [kernel]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: boot-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: true
+
+jobs:
+  boot:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Tags
+        id: tags
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          kernel="ghcr.io/$owner/ps5-kernel@$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/$owner/ps5-kernel:latest")"
+          # shellcheck disable=SC2046 # one path per word
+          key="$( (echo "$kernel"; cat $(find stage1 build/m2 disk/cmdline.txt disk/vram.txt -type f | sort)) | sha256sum | cut -c1-12)"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            tags="pr-${{ github.event.number }}"
+          else
+            tags="$key latest"
+            if skopeo inspect --raw "docker://ghcr.io/$owner/ps5-boot:$key" >/dev/null 2>&1; then tags=; fi
+          fi
+          echo "kernel=$kernel" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/$owner/ps5-boot" >> "$GITHUB_OUTPUT"
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        if: steps.tags.outputs.tags != ''
+        env:
+          KERNEL: ${{ steps.tags.outputs.kernel }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libarchive-tools >/dev/null
+          sudo podman pull -q "$KERNEL"
+          rpms="$(sudo podman image mount "$KERNEL")/rpm"
+          mkdir -p work/root out
+          for r in "$rpms"/*.rpm; do sudo bsdtar -xf "$r" -C work/root; done
+          kver="$(ls work/root/usr/lib/modules)"
+          sudo bash stage1/build.sh out/initrd.img out/install.img "work/root/usr/lib/modules/$kver"
+          sudo cp "work/root/usr/lib/modules/$kver/vmlinuz" out/bzImage
+          sudo cp disk/cmdline.txt disk/vram.txt out/
+          ls -l out
+
+      - name: Push
+        if: steps.tags.outputs.tags != ''
+        env:
+          IMAGE: ${{ steps.tags.outputs.image }}
+          TAGS: ${{ steps.tags.outputs.tags }}
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for t in $TAGS; do
+            sudo podman artifact add "$IMAGE:$t" out/bzImage out/initrd.img out/install.img out/cmdline.txt out/vram.txt
+            sudo podman artifact push "$IMAGE:$t"
+          done
+
+      - name: Prune untagged versions
+        if: steps.tags.outputs.tags != ''
+        uses: actions/delete-package-versions@v5
+        with:
+          package-name: ps5-boot
+          package-type: container
+          delete-only-untagged-versions: "true"
+          min-versions-to-keep: 0

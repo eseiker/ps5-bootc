@@ -7,7 +7,6 @@ use ps5_std_rt as _;
 mod databoot;
 mod disk;
 mod ext4;
-mod fat;
 mod registry;
 
 use serde_json::{Value, json};
@@ -226,6 +225,7 @@ fn handle(mut req: Request) {
         (Method::Post, "/api/file") => save_file(&arg("name"), args["text"].as_str().unwrap_or("")),
         (Method::Post, "/api/reinstall") => start("reinstall", move || disk::reinstall(args["image"].as_str().unwrap_or("").trim())),
         (Method::Post, "/api/data-boot") => start("data-boot", databoot::run),
+        (Method::Post, "/api/boot-files") => start("boot-files", move || databoot::update(args["ref"].as_str().unwrap_or(""))),
         (Method::Post, "/api/linux") => start("linux", start_linux),
         (Method::Post, "/api/quit") => {
             let job = STATE.lock().unwrap().job;
@@ -331,6 +331,9 @@ fn start(name: &'static str, f: impl FnOnce() -> Result<(), String> + Send + 'st
 
 /// Sends ps5-linux-loader to the ELF loader on port 9021.
 fn start_linux() -> Result<(), String> {
+    if let Err(e) = databoot::refresh_settings() {
+        log(&format!("installer settings left as they were: {e}"));
+    }
     let elf = if LOADER.is_empty() { registry::get_bytes(LOADER_URL)? } else { LOADER.to_vec() };
     if !elf.starts_with(b"\x7fELF") {
         return Err("ps5-linux-loader is not an ELF file".into());

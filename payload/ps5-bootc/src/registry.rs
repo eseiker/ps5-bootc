@@ -1,5 +1,6 @@
-//! Disk images on ghcr.io: ghcr.io/<owner>/<name>[:tag] is pushed as
-//! <name>-disk, one zstd layer.
+//! Artifacts on ghcr.io: disk images (ghcr.io/<owner>/<name>[:tag] is
+//! pushed as <name>-disk, one zstd layer) and the boot files (one layer
+//! per file, named by its title).
 use crate::log;
 use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
 use serde_json::Value;
@@ -69,28 +70,53 @@ fn token(repo: &str) -> Result<String, String> {
     v["token"].as_str().map(|t| format!("Bearer {t}")).ok_or_else(|| "no token from ghcr.io".into())
 }
 
-pub fn find(image: &str) -> Result<Blob, String> {
+fn layers(image: &str, disk: bool) -> Result<Vec<Blob>, String> {
     let rest = image.strip_prefix("ghcr.io/").ok_or_else(|| format!("only ghcr.io images: {image}"))?;
     let (repo, tag) = match rest.rsplit_once(':') {
         Some((r, t)) if !t.contains('/') => (r, t),
         _ => (rest, "latest"),
     };
-    let repo = if repo.ends_with("-disk") { repo.to_string() } else { format!("{repo}-disk") };
+    let repo = if !disk || repo.ends_with("-disk") { repo.to_string() } else { format!("{repo}-disk") };
     let auth = token(&repo)?;
     let m = get_json(&format!("{}/v2/{repo}/manifests/{tag}", registry()), Some(&auth))?;
-    let layer = &m["layers"][0];
-    let (Some(digest), Some(size)) = (layer["digest"].as_str(), layer["size"].as_u64()) else {
-        return Err(format!("ghcr.io/{repo}:{tag} is not a disk image"));
-    };
-    Ok(Blob {
-        title: layer["annotations"]["org.opencontainers.image.title"]
-            .as_str()
-            .map_or_else(|| format!("{repo}:{tag}"), str::to_string),
-        url: format!("{}/v2/{repo}/blobs/{digest}", registry()),
-        digest: digest.to_string(),
-        repo,
-        size,
-    })
+    let layers = m["layers"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let blobs: Vec<Blob> = layers
+        .iter()
+        .filter_map(|l| {
+            Some(Blob {
+                title: l["annotations"]["org.opencontainers.image.title"]
+                    .as_str()
+                    .map_or_else(|| format!("{repo}:{tag}"), str::to_string),
+                url: format!("{}/v2/{repo}/blobs/{}", registry(), l["digest"].as_str()?),
+                digest: l["digest"].as_str()?.to_string(),
+                repo: repo.clone(),
+                size: l["size"].as_u64()?,
+            })
+        })
+        .collect();
+    if blobs.is_empty() {
+        return Err(format!("ghcr.io/{repo}:{tag} has no layers"));
+    }
+    Ok(blobs)
+}
+
+/// The disk image of `image`.
+pub fn find(image: &str) -> Result<Blob, String> {
+    layers(image, true)?.into_iter().next().ok_or_else(|| format!("{image} is not a disk image"))
+}
+
+/// Each layer of `image`, by its title, whole and checked.
+pub fn files(image: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+    layers(image, false)?
+        .into_iter()
+        .map(|b| {
+            let mut r = BlobReader::new(&b);
+            let mut data = Vec::with_capacity(b.size as usize);
+            r.read_to_end(&mut data).map_err(|e| format!("{}: {e}", b.title))?;
+            r.verify().map_err(|e| format!("{}: {e}", b.title))?;
+            Ok((b.title.clone(), data))
+        })
+        .collect()
 }
 
 /// The blob as one stream: reconnects with Range where a connection ends,
