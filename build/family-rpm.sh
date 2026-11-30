@@ -22,10 +22,6 @@ install_ps5_kernel() {
         { echo "kernel-uname-r is provided by: $providers" >&2; exit 1; }
 }
 
-install_kexec_tools() {
-    rpm -q kexec-tools >/dev/null || dnf -y install kexec-tools
-}
-
 ensure_first_user_setup() {
     # `bootc install` makes no user. All the setups run `usermod -G wheel`,
     # which only reads /etc/group.
