@@ -11,9 +11,11 @@ name: loader
 # (and the CA list the reinstall payload embeds), and the GPL-3.0 license
 # text, are published next to the ELFs.
 #
-# The loader gets one patch, payload/loader/data-path.patch: it also
-# looks for its files in /data/ps5-linux/, so Linux with its root on the
-# M.2 SSD starts without a stick. Its version says so (-ps5-bootc).
+# The loader gets the patches in payload/loader, so Linux with its root
+# on the M.2 SSD starts without a stick: data-path.patch makes it also
+# look for its files in /data/ps5-linux/, and bt-sync-initrd.patch passes
+# the Bluetooth pairings in the initrd when they come from there. Its
+# version says so (-ps5-bootc).
 #
 # Upstream releases lag far behind main, so this saves building it by
 # hand. Runs daily and only deploys when the loader commit, the reinstall
@@ -131,10 +133,12 @@ jobs:
           RVERSION: ${{ steps.v.outputs.rversion }}
           RDATE: ${{ steps.v.outputs.rdate }}
         run: |
-          # Committed, so the source tarball below has the patch.
-          git -C loader apply "$PWD/self/payload/loader/data-path.patch"
-          git -C loader -c user.name=ps5-bootc -c user.email=ps5-bootc@users.noreply.github.com \
-            commit -q -a -m "ps5-bootc: also look in /data/ps5-linux/"
+          # Committed, so the source tarball below has the patches.
+          for p in self/payload/loader/*.patch; do
+            git -C loader apply "$PWD/$p"
+            git -C loader -c user.name=ps5-bootc -c user.email=ps5-bootc@users.noreply.github.com \
+              commit -q -a -m "ps5-bootc: $(basename "$p" .patch)"
+          done
           make -C loader
           make -C self/payload/reinstall DEPS="$RUNNER_TEMP/deps"
           make -C self/payload/data-boot
@@ -202,7 +206,7 @@ jobs:
               filename: $file,
               url: $url,
               source: "https://github.com/\(env.UPSTREAM)",
-              description: ("Linux payload implementing HV exploits to run a custom bootloader. Built from upstream main with ps5-payload-sdk " + $sdk + ", with one ps5-bootc patch: without a USB stick it starts Linux from /data/ps5-linux/."),
+              description: ("Linux payload implementing HV exploits to run a custom bootloader. Built from upstream main with ps5-payload-sdk " + $sdk + ", with ps5-bootc patches: without a USB stick it starts Linux from /data/ps5-linux/ and passes the Bluetooth pairings in the initrd."),
               last_update: $date,
               version: $version,
               category: "Loaders",

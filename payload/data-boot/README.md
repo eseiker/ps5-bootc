@@ -5,7 +5,7 @@ A PS5 payload that copies the Linux boot files from the USB stick to
 install on the M.2 SSD starts without the stick.
 
 The loader on this repository's Pages (`ps5-linux-loader`, with
-`payload/loader/data-path.patch`) looks for `bzImage`, `initrd.img`,
+the patches in `payload/loader`) looks for `bzImage`, `initrd.img`,
 `cmdline.txt` and the rest in `/data/ps5-linux/` when no stick has them.
 A stick that has them still wins, so plugging one in boots from it.
 
@@ -37,8 +37,13 @@ Linux cannot read or write `/data`, so:
 - Warm reboots load the running kernel and the deployment's own stage-1
   instead of the FAT files, with `ps5boot.root=` of the running root
   only.
-- Bluetooth pairings made in PS5 OS after that no longer reach Linux
-  (`ps5-bt-sync.json` lands in `/data/ps5-linux/`). Pair in Linux.
+- Bluetooth pairings from PS5 OS still reach Linux, another way: the
+  loader writes `ps5-bt-sync.json` to `/data/ps5-linux/`, which Linux
+  cannot read, so it also puts the file into the initrd it starts
+  (`bt-sync-initrd.patch`, an uncompressed cpio in front of stage-1).
+  Stage-1 copies it to `/var/lib/ps5-bootc/` on the root, and
+  `ps5-bt-sync-stage1.service` imports it there with ps5-bt-sync and
+  deletes it, before Bluetooth starts.
 - Stage-1 on `/data` does not change with updates; it does not need to.
   After a new stick image, run the payload again to copy its files.
 

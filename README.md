@@ -27,8 +27,9 @@ p1 ext4 "ps5root"  bootc/ostree root, BLS entries in /boot/loader/entries
 ```
 
 The loader itself (`ps5-linux-loader.elf`) is built daily from upstream
-main by the `loader` workflow, with one patch
-(`payload/loader/data-path.patch`: it also looks in `/data/ps5-linux/`),
+main by the `loader` workflow, with the patches in `payload/loader` (it
+also looks in `/data/ps5-linux/`, and passes the Bluetooth pairings on
+from there),
 and served on GitHub Pages, together with this repository's payloads, as a
 [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager)
 custom repository. Add `https://eseiker.github.io/ps5-bootc/payloads.json`
@@ -63,7 +64,7 @@ has no USB keyboard driver). See `stage1/init`.
 | `build/m2/` | `ps5-m2-install`: puts the root on the M.2 SSD |
 | `payload/reinstall/` | PS5 payload that reinstalls a disk image onto the stick from PS5 OS |
 | `payload/data-boot/` | PS5 payload that copies the boot files to `/data/ps5-linux/`, to start without the stick |
-| `payload/loader/` | The patch the loader on Pages is built with |
+| `payload/loader/` | The patches the loader on Pages is built with |
 | `tests/` | Stage-1 test with a stub kexec; kernel RPM and pin test with dnf |
 
 A variant is one line in `.github/workflows/images.yml`: a name and a base
@@ -201,8 +202,9 @@ Once Linux has booted from the SSD with the stick in, run
 repository). It copies the boot files from the stick to
 `/data/ps5-linux/`, where the loader from this repository's Pages looks
 when no stick has them. Then the stick can come out. Linux cannot reach
-`/data`, so `cmdline.txt` is edited there from PS5 OS, and Bluetooth
-pairings no longer come over from PS5 OS. See
+`/data`, so `cmdline.txt` is edited there from PS5 OS. Bluetooth
+pairings from PS5 OS still come over: the loader puts them into the
+initrd, and stage-1 hands them to the root. See
 [payload/data-boot](payload/data-boot/README.md).
 
 ## Build locally
@@ -285,11 +287,11 @@ What it builds is not. Each artifact carries the licenses of what is in it:
 | `ps5-kernel`, `ps5-kernel-ogc` images, `kernel-ps5*` RPMs | Linux (OGC for `-ogc`) with ps5-linux-patches, NXP mwifiex | GPL-2.0-only |
 | `ps5-platform` RPM | PS5 helpers from ps5-linux-image; stage-1 with busybox, kexec-tools, musl | helpers: no license stated upstream; GPL-2.0-only, MIT and others |
 | `ps5-*` bootc images | The base image plus the above | Those of the base image and its packages |
-| `ps5-linux-loader.elf` on Pages | ps5-linux-loader with `payload/loader/data-path.patch`, built with ps5-payload-sdk | GPL-3.0 |
+| `ps5-linux-loader.elf` on Pages | ps5-linux-loader with the patches in `payload/loader`, built with ps5-payload-sdk | GPL-3.0 |
 | `ps5-bootc-data-boot.elf` on Pages | `payload/data-boot` built with ps5-payload-sdk | GPL-3.0 (SDK), Apache-2.0 (this repository) |
 | `ps5-bootc-reinstall.elf` on Pages | `payload/reinstall` built with ps5-payload-sdk, zstd and Mbed TLS, with the Mozilla CA list | GPL-3.0 (SDK), Apache-2.0 (this repository, Mbed TLS), BSD-3-Clause (zstd), MPL-2.0 (CA list) |
 
-Sources: the loader (with its patch), this repository's payloads, and
+Sources: the loader (with its patches), this repository's payloads, and
 the SDK, zstd and Mbed TLS they link (and the CA list) are published as
 tarballs next to the ELFs on Pages, with the license text (see `build-info.json`). The
 kernel is built from this repository and the upstream commit in the image
@@ -305,8 +307,9 @@ trademarks of Sony Interactive Entertainment Inc.
 ps5-bootc does not endorse or encourage jailbreaking or circumventing the
 protections of any device. This repository has no exploit code of its
 own. The loader on Pages is upstream ps5-linux-loader, built so that users
-of these images do not have to build it, with one patch that only adds
-a place to look for the Linux boot files. Whether you may run
+of these images do not have to build it, with two patches that only add
+a place to look for the Linux boot files and pass the Bluetooth
+pairings on from there. Whether you may run
 any of this on your console depends on where you live and on the
 agreements you accepted. That is your responsibility.
 

@@ -1,0 +1,114 @@
+diff --git a/include/bluetooth.h b/include/bluetooth.h
+index f6a71fc..6353216 100644
+--- a/include/bluetooth.h
++++ b/include/bluetooth.h
+@@ -1,6 +1,12 @@
+ #ifndef BLUETOOTH_H
+ #define BLUETOOTH_H
+ 
++#include <stddef.h>
++
+ int dump_bluetooth_pairings(const char *boot_file_path);
++// ps5-bootc: room initrd_pairings_cpio() needs behind initrd.img.
++#define BT_INITRD_ROOM (64u << 10)
++int initrd_pairings_cpio(const char *boot_file_path, void *initrd,
++                         size_t *size, size_t room);
+ 
+ #endif
+diff --git a/source/bluetooth.c b/source/bluetooth.c
+index 1d1677a..7b4e858 100644
+--- a/source/bluetooth.c
++++ b/source/bluetooth.c
+@@ -124,3 +124,61 @@ int dump_bluetooth_pairings(const char *boot_file_path) {
+     notify("Exported %u Bluetooth pairing(s)\n", count);
+   return 0;
+ }
++
++/* ps5-bootc: Linux cannot read /data, so when the boot files come from
++ * there the pairings travel in the initramfs instead. Puts
++ * ps5-bt-sync.json from beside boot_file_path, as /ps5-bt-sync.json, in
++ * an uncompressed cpio archive in front of the size bytes at initrd (the
++ * kernel unpacks concatenated archives, like an early microcode cpio).
++ * Stage-1 hands the file on to the root. room is the size of the buffer
++ * at initrd. */
++int initrd_pairings_cpio(const char *boot_file_path, void *initrd,
++                         size_t *size, size_t room) {
++  static const char name[] = "ps5-bt-sync.json", trailer[] = "TRAILER!!!";
++  static uint8_t data[32768];
++  const char *slash = strrchr(boot_file_path, '/');
++  char path[512], header[111];
++  if (!slash || snprintf(path, sizeof(path), "%.*s/%s",
++                         (int)(slash - boot_file_path), boot_file_path,
++                         name) >= (int)sizeof(path))
++    return -1;
++  int fd = open(path, O_RDONLY);
++  if (fd < 0)
++    return -1;
++  ssize_t n = read(fd, data, sizeof(data));
++  char extra;
++  int whole = n > 0 && read(fd, &extra, 1) == 0;
++  close(fd);
++  if (!whole) {
++    memset(data, 0, sizeof(data));
++    return -1;
++  }
++#define CPIO_PAD(x) (((x) + 3) & ~(size_t)3)
++  size_t file = CPIO_PAD(110 + sizeof(name)) + CPIO_PAD((size_t)n);
++  size_t total = file + CPIO_PAD(110 + sizeof(trailer));
++  if (*size > room || total > room - *size) {
++    memset(data, 0, sizeof(data));
++    return -1;
++  }
++  uint8_t *p = initrd;
++  memmove(p + total, p, *size);
++  memset(p, 0, total);
++  /* newc: ino mode uid gid nlink mtime filesize devmajor devminor
++   * rdevmajor rdevminor namesize check */
++  snprintf(header, sizeof(header),
++           "070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X", 1,
++           0100600, 0, 0, 1, 0, (unsigned)n, 0, 0, 0, 0, (unsigned)sizeof(name),
++           0);
++  memcpy(p, header, 110);
++  memcpy(p + 110, name, sizeof(name));
++  memcpy(p + CPIO_PAD(110 + sizeof(name)), data, n);
++  snprintf(header, sizeof(header),
++           "070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X", 0, 0,
++           0, 0, 1, 0, 0, 0, 0, 0, 0, (unsigned)sizeof(trailer), 0);
++  memcpy(p + file, header, 110);
++  memcpy(p + file + 110, trailer, sizeof(trailer));
++#undef CPIO_PAD
++  memset(data, 0, sizeof(data));
++  *size += total;
++  return 0;
++}
+diff --git a/source/loader.c b/source/loader.c
+index 82b69ee..38bd0f6 100644
+--- a/source/loader.c
++++ b/source/loader.c
+@@ -199,8 +199,9 @@ int fetch_linux(struct linux_info *info) {
+     return -1;
+   }
+ 
+-  size_t initrd_map = initrd_size ? ALIGN_UP((size_t)initrd_size, PAGE_SIZE)
+-                                  : (512u << 20);
++  size_t initrd_map = (initrd_size ? ALIGN_UP((size_t)initrd_size, PAGE_SIZE)
++                                   : (512u << 20)) +
++                      BT_INITRD_ROOM; // ps5-bootc: initrd_pairings_cpio()
+   void *initrd = mmap(NULL, initrd_map, PROT_READ | PROT_WRITE,
+                       MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+   if (initrd == MAP_FAILED) {
+@@ -227,6 +228,14 @@ int fetch_linux(struct linux_info *info) {
+ 
+   if (dump_bluetooth_pairings(initrd_path) < 0)
+     notify("Could not export Bluetooth pairings - Continuing\n");
++  else if (!strncmp(initrd_path, "/data/", 6)) {
++    // ps5-bootc: Linux cannot read /data; pass the pairings in the initrd.
++    size_t with_pairings = (size_t)initrd_size;
++    if (initrd_pairings_cpio(initrd_path, initrd, &with_pairings, initrd_map))
++      notify("Could not pass Bluetooth pairings to Linux - Continuing\n");
++    else
++      initrd_size = (ssize_t)with_pairings;
++  }
+ 
+   size_t vram_size;
+   char buf_vram[16] = {};

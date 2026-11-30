@@ -61,6 +61,14 @@ install -D -m 0644 /ctx/boot-efi-device.conf \
 install -D -m 0644 /ctx/boot-efi.rules /usr/lib/udev/rules.d/70-ps5-boot-efi.rules
 install -D -m 0644 /ctx/bluetooth/70-ps5-bluetooth.rules \
     /usr/lib/udev/rules.d/70-ps5-bluetooth.rules
+# PS5 OS pairings that stage-1 passes on when there is no stick.
+[ -x /usr/libexec/ps5/ps5-bt-sync ] || { echo "no /usr/libexec/ps5/ps5-bt-sync" >&2; exit 1; }
+install -D -m 0755 /ctx/bluetooth/ps5-bt-sync-stage1 /usr/libexec/ps5/ps5-bt-sync-stage1
+install -D -m 0644 /ctx/bluetooth/ps5-bt-sync-stage1.service \
+    /usr/lib/systemd/system/ps5-bt-sync-stage1.service
+mkdir -p /usr/lib/systemd/system/bluetooth.service.wants
+ln -sf ../ps5-bt-sync-stage1.service \
+    /usr/lib/systemd/system/bluetooth.service.wants/ps5-bt-sync-stage1.service
 mkdir -p /usr/lib/systemd/system/local-fs.target.wants
 ln -sf ../boot-efi.mount /usr/lib/systemd/system/local-fs.target.wants/boot-efi.mount
 # Warm reboot: a firmware reboot leaves a PS5 at "no signal", so every
