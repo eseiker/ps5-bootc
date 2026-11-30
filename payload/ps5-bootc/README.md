@@ -36,5 +36,5 @@ Rust nightly with [ps5-rust](https://github.com/neokuze/ps5-rust)
 PS5_BOOTC_LOADER=ps5-linux-loader.elf ./build.sh   # without it, it downloads the loader
 ```
 
-`tests/ps5-bootc-test.sh` runs it on a host against a stand-in registry
-and file system.
+`cargo test` runs it on the host against a stand-in registry and file
+system.

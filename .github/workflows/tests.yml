@@ -68,10 +68,12 @@ jobs:
           rustup toolchain install
         working-directory: payload/ps5-bootc
       - name: The payload on the host, against a stand-in registry, then ghcr.io
+        working-directory: payload/ps5-bootc
         run: |
+          ./deps.sh
           boot="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-boot:latest"
           skopeo inspect --raw "docker://$boot" >/dev/null 2>&1 || boot=
-          GHCR_BOOT="$boot" bash tests/ps5-bootc-test.sh
+          GHCR_BOOT="$boot" cargo test --locked
 
   m2:
     needs: changes
@@ -82,8 +84,10 @@ jobs:
       - name: M.2 installer on files
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs fdisk zstd >/dev/null
-          (cd install && cargo test --locked -q && cargo build --release --locked -q)
-          sudo M2="$PWD/install/target/release/ps5-m2-install" bash tests/m2-test.sh
+          cargo test --locked -- --include-ignored
+        working-directory: install
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo
 
   tests-ok:
     if: always()
