@@ -2,7 +2,7 @@
 # Checks that the installer initramfs (stage1/build.sh, second image)
 # holds what stage1/installer/run and ps5-m2-install call, and that it
 # runs there: bash, curl with its CA list against ghcr.io, zstd,
-# e2fsprogs, lsblk, findmnt, on stage-1's busybox.
+# e2fsprogs, lsblk, findmnt, wpa_supplicant, on stage-1's busybox.
 # Usage: sudo tests/installer-test.sh <installer.img>   (needs network)
 set -euo pipefail
 PODMAN="${PODMAN:-podman}"
@@ -28,6 +28,7 @@ check='
     findmnt --version
     tune2fs 2>&1 | head -1 || true
     resize2fs 2>&1 | head -1 || true
+    wpa_supplicant -v | head -1
     bash /usr/bin/ps5-m2-install --help | head -2 || true
     curl -fsS -o /dev/null -w "ghcr.io token: HTTP %{http_code}\n" \
         "https://ghcr.io/token?scope=repository:eseiker/ps5-bazzite-disk:pull&service=ghcr.io"

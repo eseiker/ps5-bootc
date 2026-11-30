@@ -33,7 +33,7 @@ It copies `bzImage`, `initrd.img` (stage-1), `cmdline.txt` and, if there,
 See "Install with nothing but the PS5" in the main README. In short:
 format the SSD in PS5 OS, put `image=ghcr.io/eseiker/ps5-<variant>:latest`
 into `/data/ps5-linux/ps5-install.txt` (over FTP), run the payload, plug
-in ethernet and start the loader.
+in ethernet (or use the Wi-Fi PS5 OS is set up for) and start the loader.
 
 What the payload does then:
 
@@ -45,8 +45,11 @@ What the payload does then:
   `bzImage`, `initrd.img`, `install.img`, `cmdline.txt` and `vram.txt`
   are in. That is a few dozen MiB of several GiB.
 - Writes `bzImage`, and as `initrd.img` a small cpio archive with
-  `ps5-install.conf` (the lines of `ps5-install.txt` and the time, as the
-  PS5 has no clock driver for Linux before the network is up) followed by
+  `ps5-install.conf` (the lines of `ps5-install.txt`; the SSID and
+  passphrase of the Wi-Fi connection PS5 OS has set up, read with
+  `sceRegMgrGetStr` with the key IDs that ps5-payload-dev/regdump lists,
+  unless `ps5-install.txt` sets `wifi_ssid=`; and the time, as the PS5
+  has no clock driver for Linux before the network is up) followed by
   `install.img`: stage-1 with the installer (`stage1/installer`).
 - Writes `cmdline.txt` from the image's, with
   `ps5boot.root=LABEL=ps5root-m2`. One already in `/data/ps5-linux/` is

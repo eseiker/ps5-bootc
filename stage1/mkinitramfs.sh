@@ -36,9 +36,11 @@ pack "$R" "$1"
 [ -n "${2:-}" ] || exit 0
 
 # The installer. ps5-m2-install needs bash, curl (with the CA list),
-# zstd and e2fsprogs; busybox has the rest.
-apk add --no-cache bash curl e2fsprogs e2fsprogs-extra lsblk findmnt ca-certificates-bundle kmod >/dev/null
-for b in bash curl zstd e2fsck tune2fs resize2fs lsblk findmnt; do
+# zstd and e2fsprogs; Wi-Fi needs wpa_supplicant and the firmware of
+# the modules; busybox has the rest.
+apk add --no-cache bash curl e2fsprogs e2fsprogs-extra lsblk findmnt ca-certificates-bundle kmod \
+    wpa_supplicant linux-firmware-mediatek >/dev/null
+for b in bash curl zstd e2fsck tune2fs resize2fs lsblk findmnt wpa_supplicant; do
     p="$(command -v "$b")" || { echo "no $b" >&2; exit 1; }
     copy_bin "$R" "$p"
 done
@@ -48,9 +50,10 @@ ln -s /proc/mounts "$R/etc/mtab"
 install -m 0755 /m2/ps5-m2-install "$R/usr/bin/ps5-m2-install"
 install -m 0755 /src/installer/run /src/installer/udhcpc "$R/installer/"
 
-# Modules, uncompressed for busybox insmod, in load order. modules.list
-# names them one per line. The module tree is read-only here, so
-# depmod writes its modules.dep elsewhere.
+# Modules, uncompressed for busybox insmod, in load order, and their
+# firmware, uncompressed too. modules.list names them one per line.
+# The module tree is read-only here, so depmod writes its modules.dep
+# elsewhere.
 : > "$R/installer/modules.list"
 if [ "$3" != none ]; then
     kver="$(ls "$3/lib/modules")"
@@ -72,6 +75,21 @@ if [ "$3" != none ]; then
             *) cat "$M/$ko" ;;
         esac > "$R/installer/modules/$name.ko"
         echo "$name" >> "$R/installer/modules.list"
+        # The firmware it asks for, where linux-firmware has it.
+        for fw in $(modinfo -F firmware "$R/installer/modules/$name.ko"); do
+            for f in /lib/firmware/"$fw" /lib/firmware/"$fw".zst /lib/firmware/"$fw".xz \
+                /usr/lib/firmware/"$fw" /usr/lib/firmware/"$fw".zst /usr/lib/firmware/"$fw".xz; do
+                [ -e "$f" ] || continue
+                mkdir -p "$R/lib/firmware/$(dirname "$fw")"
+                case "$f" in
+                    *.zst) zstd -q -d -c "$f" ;;
+                    *.xz) xz -d -c "$f" ;;
+                    *) cat "$f" ;;
+                esac > "$R/lib/firmware/$fw"
+                echo "firmware: $fw"
+                break
+            done
+        done
     done
     echo "installer modules: $(tr '\n' ' ' < "$R/installer/modules.list")"
 fi

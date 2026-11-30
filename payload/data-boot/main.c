@@ -37,6 +37,8 @@
 
 int sceKernelSendNotificationRequest(int, void *, size_t, int);
 int sceSystemServicePowerTick(void);
+int sceRegMgrGetInt(long, int *);
+int sceRegMgrGetStr(long, char *, int);
 
 static void notify(const char *fmt, ...) {
   struct {
@@ -228,6 +230,57 @@ static int read_install_conf(char *conf, size_t cap, char *image, size_t n) {
   return used < cap && image[0] ? 0 : -1;
 }
 
+/* The Wi-Fi network PS5 OS joins, so that the installer can join it
+ * too: SSID and passphrase of a connection profile, from the registry.
+ * Key IDs as ps5-payload-dev/regdump lists them: profiles 1 to 10, the
+ * one in use first. Appends wifi_ssid= and wifi_psk= to conf, unless
+ * ps5-install.txt sets wifi_ssid= (and wifi_psk=) itself. The SSID goes
+ * into ssid. */
+#define NET_PROFILE(n, base) ((long)((n) - 1) * 0x10000 + (base))
+#define NET_COMMON_current_profile 0x14190B00L
+#define NET_device 0x143C0200L    /* 0 ethernet, 1 Wi-Fi */
+#define NET_WIFI_ssid 0x143C4001L /* 33 bytes */
+#define NET_WIFI_wpa_key2 0x143C4006L /* 260 bytes */
+
+static void add_wifi(char *conf, size_t cap, char *ssid, size_t n) {
+  char s[33], psk[260];
+  int cur = 0;
+  const char *set = !strncmp(conf, "wifi_ssid=", 10)
+                        ? conf
+                        : strstr(conf, "\nwifi_ssid=");
+  ssid[0] = 0;
+  if (set) {
+    set = strchr(set, '=') + 1;
+    snprintf(ssid, n, "%.*s", (int)strcspn(set, "\n"), set);
+    return;
+  }
+  if (sceRegMgrGetInt(NET_COMMON_current_profile, &cur))
+    cur = 0;
+  for (int i = 0; i <= 10; i++) {
+    int p = i ? i : cur, dev = 0;
+    if (p < 1 || p > 10 || (i && p == cur))
+      continue;
+    memset(s, 0, sizeof(s));
+    memset(psk, 0, sizeof(psk));
+    if (sceRegMgrGetInt(NET_PROFILE(p, NET_device), &dev) || dev != 1 ||
+        sceRegMgrGetStr(NET_PROFILE(p, NET_WIFI_ssid), s, sizeof(s)) ||
+        sceRegMgrGetStr(NET_PROFILE(p, NET_WIFI_wpa_key2), psk, sizeof(psk)))
+      continue;
+    s[sizeof(s) - 1] = psk[sizeof(psk) - 1] = 0;
+    if (!s[0] || strpbrk(s, "\r\n") || strpbrk(psk, "\r\n"))
+      continue;
+    size_t used = strlen(conf);
+    int w = snprintf(conf + used, cap - used, "wifi_ssid=%s\nwifi_psk=%s\n",
+                     s, psk);
+    if (w < 0 || (size_t)w >= cap - used) {
+      conf[used] = 0;
+      return;
+    }
+    snprintf(ssid, n, "%s", s);
+    return;
+  }
+}
+
 /* Reads the boot files out of the start of the disk image. */
 static struct bootfiles *fetch_bootfiles(struct disk_blob *blob) {
   static uint8_t buf[256 * 1024];
@@ -269,6 +322,7 @@ static struct bootfiles *fetch_bootfiles(struct disk_blob *blob) {
 
 static int from_network(void) {
   static char conf[8192], image[512], err[512], cpio[16384], line[4096];
+  static char ssid[33];
   static struct disk_blob blob;
   if (read_install_conf(conf, sizeof(conf) - 64, image, sizeof(image))) {
     notify("ps5-bootc data-boot: no Linux stick, and no image= in " INSTALL_CONF
@@ -312,8 +366,9 @@ static int from_network(void) {
     notify("ps5-bootc data-boot: cannot create " DEST ": %s", strerror(errno));
     goto fail;
   }
-  /* The installer's settings, plus the time: Linux has no clock on the
-   * PS5 before the network, and TLS needs one. */
+  /* The installer's settings, the Wi-Fi PS5 OS uses, and the time: Linux
+   * has no clock on the PS5 before the network, and TLS needs one. */
+  add_wifi(conf, sizeof(conf) - 64, ssid, sizeof(ssid));
   size_t cl = strlen(conf);
   snprintf(conf + cl, sizeof(conf) - cl, "time=%lld\n", (long long)time(NULL));
   size_t cpio_size = cpio_one(cpio, sizeof(cpio), "ps5-install.conf", conf,
@@ -356,10 +411,11 @@ static int from_network(void) {
   }
   bootfiles_free(b);
   notify("ps5-bootc data-boot: the boot files of %s are in " DEST
-         ". Start ps5-linux-loader with the ethernet cable in: if the M.2 "
-         "SSD has no Linux yet, it ERASES the SSD and installs it, then "
-         "boots it.",
-         blob.title);
+         ". Start ps5-linux-loader with the ethernet cable in%s%s%s: if "
+         "the M.2 SSD has no Linux yet, it ERASES the SSD and installs it, "
+         "then boots it.",
+         blob.title, ssid[0] ? " or in reach of the Wi-Fi " : "",
+         ssid[0] ? ssid : "", ssid[0] ? " (from the PS5 settings)" : "");
   return 0;
 fail:
   bootfiles_free(b);

@@ -12,6 +12,10 @@
 #   time=<seconds since 1970>                   when the payload ran; the
 #                                               PS5 has no RTC driver, and
 #                                               TLS needs a clock
+#   wifi_ssid=, wifi_psk=                       the Wi-Fi to join besides
+#                                               the ethernet; the payload
+#                                               takes PS5 OS's own unless
+#                                               ps5-install.txt sets them
 #
 # It only ever writes a drive that has no Linux on it yet:
 # - no partition named ps5root-m2: the SSD as PS5 OS formatted it.
@@ -69,10 +73,50 @@ for m in $(cat /installer/modules.list); do
     insmod "/installer/modules/$m.ko" 2> /dev/null || log "could not load $m"
 done
 
+# Wi-Fi: wpa_supplicant joins it, then DHCP below runs on it like on
+# the ethernet. The interface comes up once the firmware is loaded.
+ssid="$(get wifi_ssid)"
+if [ -n "$ssid" ]; then
+    psk="$(get wifi_psk)"
+    i=0
+    while [ -z "$(ls -d /sys/class/net/*/phy80211 2> /dev/null)" ] && [ "$i" -lt 15 ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+    for w in /sys/class/net/*/phy80211; do
+        [ -e "$w" ] || { log "no Wi-Fi device; ethernet only"; break; }
+        w="${w%/phy80211}"
+        w="${w##*/}"
+        # The SSID in hex: any bytes. A passphrase of 8 to 63
+        # characters, or the 64 hex digits of the key itself.
+        {
+            echo "network={"
+            echo "  ssid=$(printf %s "$ssid" | od -An -tx1 | tr -d ' \n')"
+            if [ -z "$psk" ]; then
+                echo "  key_mgmt=NONE"
+            else
+                echo "  key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE"
+                echo "  ieee80211w=1"
+                if printf %s "$psk" | grep -qE '^[0-9a-fA-F]{64}$'; then
+                    printf "  psk=%s\n" "$psk"
+                else
+                    printf "  psk=\"%s\"\n" "$psk"
+                fi
+            fi
+            echo "}"
+        } > /tmp/wpa.conf
+        ip link set "$w" up
+        log "joining the Wi-Fi $ssid on $w"
+        wpa_supplicant -B -q -D nl80211 -i "$w" -c /tmp/wpa.conf > /dev/null 2>&1 ||
+            log "wpa_supplicant failed on $w"
+        break
+    done
+fi
+
 # The first interface with a DHCP lease.
 up=
 i=0
-while [ -z "$up" ] && [ "$i" -lt 3 ]; do
+while [ -z "$up" ] && [ "$i" -lt 4 ]; do
     for n in /sys/class/net/*; do
         n="${n##*/}"
         [ "$n" = lo ] && continue
@@ -86,7 +130,7 @@ while [ -z "$up" ] && [ "$i" -lt 3 ]; do
     i=$((i + 1))
     [ -n "$up" ] || sleep 5
 done
-[ -n "$up" ] || die "no network. Plug in the ethernet cable, then start the loader again"
+[ -n "$up" ] || die "no network. Plug in the ethernet cable${ssid:+ or check the Wi-Fi $ssid}, then start the loader again"
 log "network on $up: $(ip -4 addr show dev "$up" | sed -n 's/.*inet \([^ ]*\).*/\1/p')"
 
 PS5_M2_EFI=none ps5-m2-install install "$image" --yes || die "install failed; start the loader again to retry"

@@ -14,7 +14,7 @@ CFLAGS := -O2 -Wall -I$(ZSTD_SRC)/lib -DZSTD_DISABLE_ASM -DZSTD_LEGACY_SUPPORT=0
 	-I$(MBEDTLS_SRC)/include -I$(R) -DMBEDTLS_USER_CONFIG_FILE='"tls-config.h"' \
 	-DCA_BUNDLE='"$(abspath $(CA_BUNDLE))"' \
 	-ffile-prefix-map=$(MBEDTLS_SRC)=mbedtls -ffile-prefix-map=$(ZSTD_SRC)=zstd
-LIBS := -lSceNet -lSceRandom -lSceSystemService
+LIBS := -lSceNet -lSceRandom -lSceSystemService -lSceRegMgr
 
 ps5-bootc-data-boot.elf: main.c bootfiles.c $(R)/http.c $(R)/registry.c $(ZSTD) $(MBEDTLS) $(R)/tls-config.h $(CA_BUNDLE)
 	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^) $(LIBS)

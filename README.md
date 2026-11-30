@@ -210,8 +210,9 @@ initrd, and stage-1 hands them to the root. See
 ### Install with nothing but the PS5
 
 Without any stick, the `ps5-bootc-data-boot` payload and stage-1 do the
-whole install, over ethernet (Wi-Fi is not there yet). **This erases the
-SSD, and PS5 OS cannot use it for games any more.**
+whole install, over ethernet or the Wi-Fi PS5 OS uses (on the PS5 Slim's
+MediaTek MT7961; not yet on the IW620 of the first PS5). **This erases
+the SSD, and PS5 OS cannot use it for games any more.**
 
 1. Fit the SSD and format it in PS5 OS (Settings → Storage → M.2 SSD
    Storage).
@@ -227,10 +228,14 @@ SSD, and PS5 OS cannot use it for games any more.**
    and `cmdline.txt` out of the start of that image's disk image on
    ghcr.io, a few dozen MiB of it, and writes them to `/data/ps5-linux/`,
    with the settings from `ps5-install.txt` in front of the initramfs.
-4. Plug in the ethernet cable and start ps5-linux-loader. Stage-1 does
+   It adds the SSID and passphrase of the Wi-Fi PS5 OS has set up, from
+   its registry, unless `ps5-install.txt` has `wifi_ssid=` (and
+   `wifi_psk=`) lines of its own. They stay in `/data/ps5-linux/initrd.img`.
+4. Plug in the ethernet cable, or stay in reach of that Wi-Fi, and start
+   ps5-linux-loader. Stage-1 does
    not find `LABEL=ps5root-m2` and runs the installer: after a 30 second
    countdown on screen (turn the PS5 off to keep the SSD), it runs
-   `ps5-m2-install init`, gets an address by DHCP and runs
+   `ps5-m2-install init`, joins the Wi-Fi, gets an address by DHCP and runs
    `ps5-m2-install install` with the image, then boots it.
 5. Boot PS5 OS once and check that it does not ask to format the SSD. If
    it does, do not format.
@@ -323,7 +328,7 @@ What it builds is not. Each artifact carries the licenses of what is in it:
 | Artifact | Contains | Licenses |
 |---|---|---|
 | `ps5-kernel`, `ps5-kernel-ogc` images, `kernel-ps5*` RPMs | Linux (OGC for `-ogc`) with ps5-linux-patches, NXP mwifiex | GPL-2.0-only |
-| `ps5-platform` RPM | PS5 helpers from ps5-linux-image; stage-1 with busybox, kexec-tools, musl; the installer initramfs with those plus bash, curl, OpenSSL, zstd, e2fsprogs, util-linux and the network modules of the kernel | helpers: no license stated upstream; GPL-2.0-only, GPL-3.0, MIT, Apache-2.0, BSD and others |
+| `ps5-platform` RPM | PS5 helpers from ps5-linux-image; stage-1 with busybox, kexec-tools, musl; the installer initramfs with those plus bash, curl, OpenSSL, zstd, e2fsprogs, util-linux, wpa_supplicant, the network modules of the kernel and their MediaTek firmware (linux-firmware) | helpers: no license stated upstream; GPL-2.0-only, GPL-3.0, MIT, Apache-2.0, BSD and others; firmware: redistributable, as in linux-firmware |
 | `ps5-*` bootc images | The base image plus the above | Those of the base image and its packages |
 | `ps5-linux-loader.elf` on Pages | ps5-linux-loader with the patches in `payload/loader`, built with ps5-payload-sdk | GPL-3.0 |
 | `ps5-bootc-data-boot.elf` on Pages | `payload/data-boot` built with ps5-payload-sdk, zstd and Mbed TLS, with the Mozilla CA list | GPL-3.0 (SDK), Apache-2.0 (this repository, Mbed TLS), BSD-3-Clause (zstd), MPL-2.0 (CA list) |
