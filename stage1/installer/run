@@ -110,6 +110,10 @@ if [ -n "$t" ] && [ "$(date +%s)" -lt "$t" ]; then
     date -u -s "@$t" > /dev/null && log "clock set to $(date -u)"
 fi
 
+# Up early: a cable has its link by the first DHCP round.
+for n in /sys/class/net/*; do
+    [ "${n##*/}" = lo ] || ip link set "${n##*/}" up
+done
 ssid="$(get wifi_ssid)"
 wifi=
 if [ -n "$ssid" ]; then
@@ -151,32 +155,25 @@ if [ -n "$ssid" ]; then
     done
 fi
 
-# The Wi-Fi first, then the cable: five tries each.
-dhcp() { # <interface>...
-    for try in 1 2 3 4 5; do
-        for n in "$@"; do
-            ip link set "$n" up
-            log "DHCP on $n, try $try of 5"
-            if udhcpc -i "$n" -n -q -t 5 -T 3 -s /installer/udhcpc > /dev/null 2>&1; then
-                up="$n"
-                return 0
-            fi
-        done
-        [ "$try" = 5 ] || sleep 3
-    done
-    return 1
-}
+# Five rounds: the cable when it has a link, then the Wi-Fi, which joins
+# in the background meanwhile.
 wired=
 for n in /sys/class/net/*; do
     n="${n##*/}"
     [ "$n" = lo ] || [ "$n" = "$wifi" ] || wired="$wired $n"
 done
 up=
-if [ -n "$wifi" ] && ! dhcp "$wifi"; then
-    log "no address over the Wi-Fi $ssid${wired:+; trying the cable}"
-fi
-# shellcheck disable=SC2086 # one interface per word
-[ -n "$up" ] || [ -z "$wired" ] || dhcp $wired
+for try in 1 2 3 4 5; do
+    for n in $wired $wifi; do
+        [ "$n" = "$wifi" ] || [ "$(cat "/sys/class/net/$n/carrier" 2> /dev/null)" = 1 ] || continue
+        log "DHCP on $n, try $try of 5"
+        if udhcpc -i "$n" -n -q -t 5 -T 3 -s /installer/udhcpc > /dev/null 2>&1; then
+            up="$n"
+            break 2
+        fi
+    done
+    [ "$try" = 5 ] || sleep 3
+done
 if [ -z "$up" ]; then
     offline "no network: check the Wi-Fi${ssid:+ $ssid} or plug in the ethernet cable"
 fi
@@ -195,7 +192,9 @@ if [ -n "$DRY" ]; then
         "https://ghcr.io/token?service=ghcr.io&scope=repository:${repo%%[:@]*}-disk:pull" 2>&1)"
     log "ghcr.io answers: $code"
     [ "$code" = 200 ] || offline "dryrun: ghcr.io not reached"
-    log "dryrun: ${wifi:+the Wi-Fi $ssid and }ghcr.io work. Remove dryrun= and get the boot files again to install"
+    via=
+    [ "$up" != "$wifi" ] || via="the Wi-Fi $ssid and "
+    log "dryrun: ${via}ghcr.io work. Remove dryrun= and get the boot files again to install"
     exit 0
 fi
 
