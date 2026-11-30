@@ -56,7 +56,7 @@ page() {
         echo '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="10">'
         echo '<title>ps5-bootc install</title><pre>'
         tail -n 80 "$LOG" | tr '\r' '\n' | sed 's/&/\&amp;/g; s/</\&lt;/g'
-        echo '</pre><p><a href="log.txt">whole log</a></p>'
+        echo '</pre><p><a href="log.txt">whole log</a> · <a href="wpa.txt">Wi-Fi log</a></p>'
     } > "$WWW/index.new" && mv "$WWW/index.new" "$WWW/index.html"
 }
 
@@ -73,6 +73,14 @@ progress() {
         page
     done
 }
+
+# devtmpfs has no /dev/fd; ps5-m2-install has curl write to /dev/fd/3.
+[ -e /dev/fd ] || ln -s /proc/self/fd /dev/fd
+i=0
+for n in stdin stdout stderr; do
+    [ -e "/dev/$n" ] || ln -s "/proc/self/fd/$i" "/dev/$n"
+    i=$((i + 1))
+done
 
 [ "$1" = "LABEL=$LABEL" ] || die "ps5boot.root is $1, not LABEL=$LABEL; not installing"
 image="$(get image)"
@@ -160,7 +168,8 @@ if [ -n "$ssid" ]; then
         } > /tmp/wpa.conf
         ip link set "$w" up
         log "joining the Wi-Fi $ssid on $w"
-        wpa_supplicant -B -q -D nl80211 -i "$w" -c /tmp/wpa.conf > /dev/null 2>&1 ||
+        # Its log is on the web page (keys show as [REMOVED]).
+        wpa_supplicant -B -d -t -f "$WWW/wpa.txt" -D nl80211 -i "$w" -c /tmp/wpa.conf ||
             log "wpa_supplicant failed on $w"
         break
     done
@@ -187,7 +196,7 @@ done
 addr="$(ip -4 addr show dev "$up" | sed -n 's/.*inet \([^ ]*\).*/\1/p')"
 log "network on $up: $addr"
 page
-httpd -p 80 -h "$WWW" && log "progress: http://${addr%/*}/"
+busybox-extras httpd -p 80 -h "$WWW" && log "progress: http://${addr%/*}/"
 progress &
 PROGRESS=$!
 # The last page; and the pipe to tee closes once progress is gone.
