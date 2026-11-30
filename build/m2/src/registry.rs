@@ -5,8 +5,11 @@ use crate::log;
 use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::fs::File;
 use std::io::{self, Read};
+use std::os::unix::fs::FileExt;
 use std::sync::OnceLock;
+use std::sync::mpsc::sync_channel;
 use std::time::{Duration, Instant};
 
 fn agent() -> &'static ureq::Agent {
@@ -203,7 +206,7 @@ impl<'a> BlobReader<'a> {
         }
         if self.reported.elapsed() >= Duration::from_secs(30) {
             self.reported = Instant::now();
-            crate::power_tick();
+            crate::tick();
             log(&format!("{} of {} MiB, {:.1} MiB/s", self.pos >> 20, self.blob.size >> 20, self.rate()));
         }
     }
@@ -329,4 +332,57 @@ pub fn partition(gpt: &[u8], name: &str) -> Result<(u64, u64), String> {
         return Ok((first * 512, (last - first + 1) * 512));
     }
     Err(format!("the image has no {name} partition"))
+}
+
+/// Writes the partition at `start` (past the first MiB, which `img` has
+/// read) of `size` bytes to `dev`, all but its own first MiB, which it
+/// returns once the whole blob is in and checked. A thread writes, so the
+/// download doesn't wait.
+pub fn write_partition(img: &mut Image, start: u64, size: u64, dev: &File, name: &str) -> Result<Vec<u8>, String> {
+    let io = |e: io::Error| format!("download: {e}");
+    img.skip(start - img.pos).map_err(io)?;
+    let mut head = vec![0; (1u64 << 20).min(size) as usize];
+    img.read_exact(&mut head).map_err(io)?;
+    // Progress is what is written: the image's free space at the end is
+    // GiBs of zeros in the last MiB of the download.
+    img.src.show = None;
+    let t = Instant::now();
+    std::thread::scope(|sc| {
+        let (tx, rx) = sync_channel::<(u64, Vec<u8>)>(8);
+        let writer = sc.spawn(|| {
+            let mut shown = Instant::now();
+            for (off, buf) in rx {
+                dev.write_all_at(&buf, off).map_err(|e| format!("{name}: write at {off}: {e}"))?;
+                if shown.elapsed().as_millis() >= 500 {
+                    shown = Instant::now();
+                    let done = off + buf.len() as u64;
+                    crate::progress(done, size, done as f64 / 1048576.0 / t.elapsed().as_secs_f64().max(0.001));
+                }
+            }
+            Ok::<_, String>(())
+        });
+        let mut off = head.len() as u64;
+        let read = loop {
+            if off >= size {
+                break io::copy(img, &mut io::sink()).map(|_| ()).map_err(io);
+            }
+            let mut buf = vec![0; (size - off).min(4 << 20) as usize];
+            if let Err(e) = img.read_exact(&mut buf) {
+                break Err(io(e));
+            }
+            let n = buf.len() as u64;
+            if tx.send((off, buf)).is_err() {
+                break Ok(());
+            }
+            off += n;
+        };
+        drop(tx);
+        writer.join().unwrap().and(read)
+    })?;
+    log(&format!("{}; {} MiB written in {:.0} s", img.src.summary(), size >> 20, t.elapsed().as_secs_f64()));
+    img.src.verify()?;
+    if let Err(e) = dev.sync_all() {
+        log(&format!("{name}: fsync: {e}"));
+    }
+    Ok(head)
 }

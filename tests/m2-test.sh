@@ -2,13 +2,14 @@
 # ps5-m2-install on files: init's GPT against a Python copy of the PS5
 # kernel's checks, a blank drive refused; install from a stand-in registry
 # that cuts the first download off, with and without a FAT.
-# Usage: sudo tests/m2-test.sh   (needs e2fsprogs, fdisk, zstd, python3)
+# Usage: sudo tests/m2-test.sh   (needs cargo, e2fsprogs, fdisk, zstd, python3)
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-M2="$HERE/build/m2/ps5-m2-install"
+(cd "$HERE/build/m2" && cargo build --release --locked -q)
+M2="$HERE/build/m2/target/release/ps5-m2-install"
 WORK="$(mktemp -d)"
-trap 'mountpoint -q "$WORK/mnt" && umount "$WORK/mnt"; rm -rf "$WORK"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null; mountpoint -q "$WORK/mnt" && umount "$WORK/mnt"; rm -rf "$WORK"' EXIT
 cd "$WORK"
 
 fails() { if "$@"; then echo "expected to fail: $*" >&2; exit 1; fi; }
@@ -95,39 +96,51 @@ umount mnt
 dd if=root.ext4 of=disk.img bs=1M seek=4 conv=notrunc status=none
 zstd -q -T0 disk.img -o blob
 digest="sha256:$(sha256sum blob | cut -d' ' -f1)"
-size="$(stat -c %s blob)"
+echo "$digest" > digest
 
-# Stand-in curl: token, manifest, blob with Range. The first blob
-# request stops half way, as the registry's blob host does.
-mkdir bin
-cat > bin/curl <<EOF
-#!/bin/bash
-out=/dev/stdout range=0 wfmt= url=
-while [ \$# -gt 0 ]; do
-    case "\$1" in
-        -o) out="\$2"; shift ;;
-        -r) range="\${2%-}"; shift ;;
-        -w) wfmt="\$2"; shift ;;
-        -H) shift ;;
-        -*) ;;
-        *) url="\$1" ;;
-    esac
-    shift
-done
-case "\$url" in
-    */token*) echo '{"token":"t0k3n"}' ;;
-    */manifests/latest)
-        echo '{"schemaVersion":2,"layers":[{"mediaType":"application/zstd","digest":"$digest","size":$size}]}' ;;
-    */blobs/$digest)
-        n=\$(($size - range))
-        if [ ! -e "$WORK/cut" ]; then touch "$WORK/cut"; n=\$((n / 2)); fi
-        tail -c +\$((range + 1)) "$WORK/blob" | head -c "\$n" > "\$out"
-        [ -n "\$wfmt" ] && printf '%s %s' "\$([ "\$range" -gt 0 ] && echo 206 || echo 200)" "\$n"
-        [ "\$n" -eq \$(($size - range)) ] || exit 18 ;;
-    *) echo "unexpected url \$url" >&2; exit 22 ;;
-esac
+# Stand-in registry: the first blob download stops a third of the way, as
+# ghcr.io's blob host does.
+cat > registry.py <<'EOF'
+import http.server, json, os
+blob = open("blob", "rb").read()
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def send(self, code, body):
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_GET(self):
+        p = self.path
+        if p.startswith("/token"):
+            return self.send(200, b'{"token":"t"}')
+        if "/manifests/latest" in p:
+            m = {"layers": [{"digest": open("digest").read().strip(), "size": len(blob)}]}
+            return self.send(200, json.dumps(m).encode())
+        if "/blobs/" in p:
+            start = int(self.headers.get("Range", "bytes=0-")[6:].rstrip("-"))
+            body = blob[start:]
+            self.send_response(206 if start else 200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if not os.path.exists("cut"):
+                open("cut", "w").close()
+                self.wfile.write(body[: len(body) // 3])
+                self.close_connection = True
+                return
+            self.wfile.write(body)
+            return
+        self.send(404, b"{}")
+    def log_message(self, *a):
+        pass
+http.server.ThreadingHTTPServer(("127.0.0.1", 18081), H).serve_forever()
 EOF
-chmod +x bin/curl
+python3 registry.py 2> registry.log &
+for _ in $(seq 50); do
+    python3 -c 'import urllib.request as u; u.urlopen("http://127.0.0.1:18081/token")' 2>/dev/null && break
+    sleep 0.2
+done
+export PS5_BOOTC_REGISTRY=http://127.0.0.1:18081
 
 truncate -s 200M part.img
 mkdir -p efi modules
@@ -138,7 +151,7 @@ echo new-kernel > modules/vmlinuz
 echo CONFIG_BLK_DEV_NVME=y > modules/config
 echo new-stage1 > stage1.img
 run() {
-    PATH="$WORK/bin:$PATH" PS5_M2_PART=part.img PS5_M2_EFI=efi PS5_M2_MODULES=modules \
+    PS5_M2_PART=part.img PS5_M2_EFI=efi PS5_M2_MODULES=modules \
         PS5_M2_STAGE1=stage1.img "$M2" "$@"
 }
 
@@ -165,14 +178,23 @@ echo "=== install for stage-1's installer: no FAT partition ==="
 truncate -s 0 part.img && truncate -s 200M part.img
 cp -a efi efi.before
 rm -f cut
-PATH="$WORK/bin:$PATH" PS5_M2_PART=part.img PS5_M2_EFI=none PS5_M2_MODULES=/nonexistent \
+PS5_M2_PART=part.img PS5_M2_EFI=none PS5_M2_MODULES=/nonexistent \
     "$M2" install ghcr.io/test/ps5-test:latest --yes
 [ "$(blkid -o value -s LABEL part.img)" = ps5root-m2 ]
 diff -r efi efi.before
 
 echo "=== install refuses an image that does not fit ==="
 truncate -s 32M small.img
-fails env PATH="$WORK/bin:$PATH" PS5_M2_PART=small.img PS5_M2_EFI=efi PS5_M2_MODULES=modules \
+fails env PS5_M2_PART=small.img PS5_M2_EFI=efi PS5_M2_MODULES=modules \
     PS5_M2_STAGE1=stage1.img "$M2" install ghcr.io/test/ps5-test:latest --yes
+
+echo "=== a download that does not match leaves no file system ==="
+echo "sha256:$(printf '0%.0s' {1..64})" > digest
+fails env PS5_M2_PART=part.img PS5_M2_EFI=none "$M2" install ghcr.io/test/ps5-test:latest --yes
+[ -z "$(blkid -o value -s TYPE part.img)" ]
+echo "$digest" > digest
+
+echo "=== dry run ==="
+PS5_M2_PART=/nonexistent "$M2" install ghcr.io/test/ps5-test:latest --dry-run
 
 echo "=== all m2 tests passed ==="

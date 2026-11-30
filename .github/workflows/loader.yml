@@ -10,7 +10,7 @@ on:
     - cron: "0 0 * * *"
   push:
     branches: [main]
-    paths: [".github/workflows/loader.yml", "payload/**"]
+    paths: [".github/workflows/loader.yml", "payload/**", "build/m2/**"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -159,7 +159,7 @@ jobs:
           git -C "$RUNNER_TEMP/sdk-src" archive --format=tar.gz --prefix="ps5-payload-sdk-$SDK/" \
             -o "$PWD/site/ps5-payload-sdk_$SDK-source.tar.gz" HEAD
           (cd self/payload/ps5-bootc && cargo vendor --locked -q "$RUNNER_TEMP/src/vendor" > /dev/null)
-          git -C self archive "$RSHA" payload LICENSE | tar -x -C "$RUNNER_TEMP/src"
+          git -C self archive "$RSHA" payload build/m2 LICENSE | tar -x -C "$RUNNER_TEMP/src"
           cp -r self/payload/ps5-bootc/deps "$RUNNER_TEMP/src/payload/ps5-bootc/"
           tar -czf "site/ps5-bootc_${RVERSION//+/_}-source.tar.gz" -C "$RUNNER_TEMP/src" --exclude=.git \
             --transform "s,^\.,ps5-bootc-$RVERSION," .
