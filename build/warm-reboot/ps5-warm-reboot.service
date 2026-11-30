@@ -1,8 +1,5 @@
-# Loads stage-1 for kexec while shutting down, before /boot/efi is
-# unmounted. Stage-1 reads the BLS entries only when it runs, so a staged
-# update that ostree finalizes later in the shutdown is still picked up.
-# Wants, not Requires: without a stick there is no /boot/efi, and
-# ps5-warm-reboot-load uses the deployment's stage-1 instead.
+# Loads stage-1 for kexec before /boot/efi is unmounted. Stage-1 reads
+# the BLS entries when it runs, so staged updates still apply.
 [Unit]
 Description=Load PS5 stage-1 for warm reboot
 DefaultDependencies=no

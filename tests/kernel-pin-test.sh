@@ -1,16 +1,7 @@
 #!/bin/bash
-# Tests the kernel-ps5 RPMs without a kernel build or a bootc image.
-#
-# Builds the RPMs from a fake kernel tree with kernel/repack.sh and
-# kernel/rpm.sh, plus empty stand-ins for the stock Fedora kernel and for
-# packages that depend on it. Then checks with dnf, in throwaway install
-# roots, that:
-#   - the build-time swap (as in build/family-rpm.sh) removes the stock
-#     kernel and its kmods but keeps packages that only need "a kernel";
-#   - afterwards, a package that needs "a kernel" installs without the
-#     stock kernel, and anything that needs the stock kernel is refused.
-#
-# Runs in a Fedora container; inside it, the same script runs with --inside.
+# The kernel-ps5 RPMs from a fake tree, with dnf: the swap drops the stock
+# kernel and its kmods, keeps what needs "a kernel", and later refuses
+# anything that needs the stock one. Runs itself in Fedora with --inside.
 # Usage: sudo tests/kernel-pin-test.sh
 set -euo pipefail
 

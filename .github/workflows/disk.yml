@@ -1,7 +1,6 @@
 name: disk
 
-# Writes a PS5 USB image from a published variant. Run by hand; after the
-# first install, the PS5 updates itself with `bootc upgrade`.
+# Writes a USB image from a published variant, by hand.
 
 on:
   workflow_dispatch:
@@ -37,8 +36,6 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-$ref"
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           sudo podman pull "$image"
-          # /mnt is a scratch disk on some runners and on / otherwise; ubuntu-26.04
-          # has over 100 GB free on / either way.
           sudo bash disk/make-disk.sh "$image" "/mnt/$name.img" "${{ inputs.size_mb }}"
           sudo zstd -T0 -10 --rm -q "/mnt/$name.img"
           ls -lh /mnt/*.img.zst

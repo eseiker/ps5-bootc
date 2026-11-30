@@ -1,10 +1,6 @@
 #!/bin/bash
-# Builds the kernel-ps5 RPMs (see kernel-ps5.spec) from the repack.sh
-# output. Needs rpmbuild; build.sh runs it in a Fedora container.
-#
-# Usage: rpm.sh <rootfs> <out-dir>
-# Env:
-#   RPM_RELEASE  package release (default: 0.local)
+# Builds the kernel-ps5 RPMs from repack.sh's output.
+# Usage: rpm.sh <rootfs> <out-dir>   Env: RPM_RELEASE
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -21,8 +17,7 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 M="/usr/lib/modules/$KVER"
 
-# Files depmod writes. The image build runs depmod again, so the packages
-# own them as %ghost and do not ship them.
+# depmod runs again in the image build.
 is_depmod_output() {
     case "$(basename "$1")" in
         modules.alias|modules.alias.bin|modules.builtin.alias.bin|modules.builtin.bin|\
@@ -32,7 +27,6 @@ is_depmod_output() {
     return 1
 }
 
-# kernel-ps5-core: the image and what describes it.
 {
     echo "%dir $M"
     for f in vmlinuz System.map config modules.builtin modules.builtin.modinfo modules.builtin.ranges; do
@@ -42,7 +36,6 @@ is_depmod_output() {
 } > "$T/core.list"
 grep -q "^$M/vmlinuz\$" "$T/core.list" || { echo "no $M/vmlinuz" >&2; exit 1; }
 
-# kernel-ps5-modules: everything else under the module directory.
 (cd "$R" && find ".$M" -mindepth 1 \( -type f -o -type l \) | sed 's#^\.##' | sort) |
     while read -r f; do
         grep -qxF "$f" "$T/core.list" && continue
@@ -51,9 +44,7 @@ grep -q "^$M/vmlinuz\$" "$T/core.list" || { echo "no $M/vmlinuz" >&2; exit 1; }
 (cd "$R" && find ".$M" -mindepth 1 -type d | sed 's#^\.##' | sort) |
     sed 's#^#%dir #' >> "$T/modules.list"
 
-# ps5-platform: everything outside /usr/lib/modules. Directories that only
-# PS5 files live in are owned too; shared ones such as
-# /usr/lib/systemd/system belong to their usual packages.
+# ps5-platform: the rest; shared directories stay with their packages.
 (cd "$R" && find . \( -type f -o -type l \) -not -path "./usr/lib/modules/*" | sed 's#^\.##' | sort) |
     while read -r f; do
         case "$f" in

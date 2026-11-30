@@ -1,8 +1,6 @@
 #!/bin/sh
-# Imports the PS5 OS Bluetooth pairings that stage-1 put into
-# /var/lib/ps5-bootc (booted from /data/ps5-linux/ without a stick; see
-# stage1/init) with ps5-bt-sync, as if they were on the FAT partition.
-# ps5-bt-sync deletes the file once it has read it.
+# Imports the pairings stage-1 put into /var/lib/ps5-bootc (boot from
+# /data) with ps5-bt-sync, which deletes the file.
 set -eu
 conf=/run/ps5-bt-sync-stage1.conf
 sed 's|^boot_directory[[:space:]]*=.*|boot_directory = /var/lib/ps5-bootc|' \

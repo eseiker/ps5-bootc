@@ -1,8 +1,5 @@
 #!/bin/bash
-# Checks that the installer initramfs (stage1/build.sh, second image)
-# holds what stage1/installer/run and ps5-m2-install call, and that it
-# runs there: bash, curl with its CA list against ghcr.io, zstd,
-# e2fsprogs, lsblk, findmnt, wpa_supplicant, on stage-1's busybox.
+# Runs what the installer calls inside the installer initramfs.
 # Usage: sudo tests/installer-test.sh <installer.img>   (needs network)
 set -euo pipefail
 PODMAN="${PODMAN:-podman}"

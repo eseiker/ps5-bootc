@@ -1,8 +1,5 @@
 #!/bin/bash
-# Runs initial-setup's own script, which starts the GUI when the default
-# target is graphical.target. If the GUI fails, that script gives up and
-# leaves the unit enabled, and the next boot fails the same way. Then
-# ask again in text mode, here on the console.
+# initial-setup's script; if its GUI fails, text mode on the console.
 set -u
 
 IS=/usr/libexec/initial-setup

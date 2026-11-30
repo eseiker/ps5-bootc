@@ -1,8 +1,4 @@
-# Keep the PS5's Bluetooth chips out of USB runtime suspend. They sit on
-# the Salina xHCI (40:00.6); a chip that suspends drops off that bus until
-# a cold boot, and can take the controller down with it ("xHCI host
-# controller not responding, assume dead"). After ps5-linux-image's
-# debian13 rule and VivaLaVent/ps5-bazzite-deck's 99-ps5-usb-power.rules.
+# A suspended chip can take the Salina xHCI down with it.
 #   1286:2059  Marvell/NXP IW620 (original PS5)
 #   0e8d:3603  MediaTek MT7921 (Slim, some original PS5s)
 #   0e8d:3605  MediaTek (PS5 Pro)

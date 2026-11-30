@@ -1,12 +1,8 @@
 #!/bin/bash
-# Tests the writer of the reinstall payload (payload/reinstall) on the
-# host: a small disk image laid out like disk/make-disk.sh, compressed
-# like the disk workflow, goes onto a bigger "root partition". Then a
-# cut-off download and a wrong digest must leave the partition's first
-# MiB (the old superblock) as it was, and an image that does not fit
-# must not write at all. Last, the ext4 reader must find the image that
-# the newest deployment follows.
-# Needs gcc, libzstd-dev, zstd, fdisk and e2fsprogs.
+# The reinstall writer: an image onto a bigger partition; a cut-off download
+# or wrong digest leaves the first MiB alone, a too big one writes nothing;
+# the ext4 reader finds the followed image. Needs gcc, libzstd-dev, zstd,
+# fdisk, e2fsprogs.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$HERE/payload/reinstall"

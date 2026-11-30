@@ -1,23 +1,13 @@
 #!/bin/bash
-# Moves the kernel-builder staging tree into the layout a bootc image needs.
-#
-# Upstream installs PS5 helpers into /etc and /usr/local. On bootc,
-# /usr/local is a symlink into /var and /etc is merged per machine, so
-# image updates would never replace them. This script moves them under
-# /usr. It works by directory, not by file name, so helpers that upstream
-# adds later are picked up without changes here.
-#
+# Moves upstream's helpers from /etc and /usr/local (which bootc updates
+# never replace) under /usr, by directory so new helpers need no change.
 # Usage: repack.sh <staging> <out>
 set -euo pipefail
 
 S="$1"
 O="$2"
 
-# Helpers that must not run on bootc. Match by base name.
-#   ps5-stage-gpu-firmware: rebuilds the initramfs and copies it to
-#   /boot/efi/initrd.img. On bootc, that file is the stage-1 initramfs,
-#   and the real initramfs is part of the image. Stage-1 hands the PS5
-#   Pro GPU firmware to the deployment's initramfs instead (stage1/init).
+# It would overwrite stage-1 on the FAT; stage-1 does its job instead.
 EXCLUDE='ps5-stage-gpu-firmware'
 
 KVER="$(ls "$S/lib/modules")"
@@ -53,9 +43,7 @@ if [ -d "$S/etc/systemd/system" ]; then
     done
 fi
 
-# /etc/modprobe.d -> /usr/lib/modprobe.d
-# /etc/modules-load.d -> /usr/lib/modules-load.d. systemd reads only
-# *.conf there; upstream names the file "moal", so add the suffix.
+# modules-load.d needs *.conf; upstream's file is "moal".
 for f in "$S"/etc/modprobe.d/*; do
     [ -e "$f" ] && install -D -m 0644 "$f" "$O/usr/lib/modprobe.d/$(basename "$f")"
 done
@@ -65,16 +53,13 @@ for f in "$S"/etc/modules-load.d/*; do
     install -D -m 0644 "$f" "$O/usr/lib/modules-load.d/$n"
 done
 
-# Anything else in /etc stays in /etc (for example ps5-bt-sync.conf,
-# which users may edit).
+# The rest stays in /etc: users edit it.
 (cd "$S/etc" && find . -maxdepth 1 -type f) | while read -r f; do
     excluded "$f" && continue
     install -D -m 0644 "$S/etc/$f" "$O/etc/$f"
 done
 
-# Point units and helpers at the new helper paths.
-# Only directories that exist: grep exits 2 on a missing one, and pipefail
-# would end the script (there is no /etc when upstream ships no config).
+# Existing dirs only: grep exits 2 on a missing one.
 dirs=()
 for d in "$O/usr/libexec" "$O/usr/lib/systemd" "$O/etc"; do
     [ -d "$d" ] && dirs+=("$d")

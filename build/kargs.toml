@@ -1,7 +1,4 @@
-# Kernel arguments for every PS5 deployment. bootc applies this file at
-# install and on every update.
-# Taken from ps5-linux-image boot/cmdline.txt. amdgpu options are kargs
-# rather than modprobe.d so they do not depend on the initramfs.
+# Kernel arguments of every deployment, from ps5-linux-image's cmdline.txt.
 kargs = [
     "console=ttyTitania0",
     "console=tty0",
@@ -11,20 +8,12 @@ kargs = [
     "preempt=full",
     "amdgpu.dpm=0",
     "amdgpu.gpu_recovery=0",
-    # Not from upstream cmdline.txt. With ERTM off the DualSense pairs and
-    # connects but its HID channel never opens, so no input device appears
-    # (seen on a PS5 Slim; ps5-cachyos-setup reports the same). Bazzite's
-    # first-boot hardware setup adds disable_ertm=1 and reboots unless the
-    # kargs already name disable_ertm, so say =0 rather than leave it out.
+    # =0: ERTM off breaks DualSense HID. Bazzite's hardware setup adds =1
+    # unless disable_ertm is named.
     "bluetooth.disable_ertm=0",
-    # Not from upstream either: the kernel config turns btusb autosuspend
-    # on, and the patches turn it off for the IW620 only. A suspended
-    # MediaTek chip can take the Salina xHCI down with it. The udev rules
-    # in build/bluetooth cover the same chips.
+    # A suspended MediaTek chip can take the Salina xHCI down.
     "btusb.enable_autosuspend=0",
-    # The FAT partition has the ESP type, and systemd-gpt-auto-generator
-    # would put an automount for it on /boot, under ostree's /boot.
-    # boot-efi.mount mounts it instead.
+    # The FAT has the ESP type; boot-efi.mount mounts it, not gpt-auto.
     "systemd.gpt_auto=no",
 ]
 match-architectures = ["x86_64"]

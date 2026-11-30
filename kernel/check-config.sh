@@ -1,6 +1,5 @@
 #!/bin/bash
-# Fails if `make olddefconfig` dropped an option from the fragment, for
-# example because a dependency is off in the PS5 config.
+# Fails if olddefconfig dropped an option of the fragment.
 # Usage: check-config.sh <.config> <fragment>
 set -euo pipefail
 

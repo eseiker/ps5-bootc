@@ -1,8 +1,5 @@
 #!/bin/bash
-# Tests disk/make-disk.sh and build/grow-root/ps5-grow-root without a bootc image:
-# a stand-in podman writes some files where bootc would install. Then
-# the image goes onto a bigger "stick" and ps5-grow-root grows p1 while
-# it is mounted, as on first boot.
+# make-disk.sh with a stand-in podman, then ps5-grow-root on a bigger stick.
 # Usage: sudo tests/disk-test.sh
 set -euo pipefail
 
@@ -18,8 +15,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Stand-in for podman: "run" fills the target with 300 MiB and a BLS
-# entry, "image mount" returns a tree with a kernel and stage-1.
 mkdir -p "$WORK/image/usr/lib/modules/6.0.0-ps5/" "$WORK/image/usr/lib/ps5-boot"
 echo kernel > "$WORK/image/usr/lib/modules/6.0.0-ps5/vmlinuz"
 echo stage1 > "$WORK/image/usr/lib/ps5-boot/stage1.img"

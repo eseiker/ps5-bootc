@@ -1,12 +1,7 @@
 #!/bin/bash
-# Tests build/m2/ps5-m2-install on files instead of an M.2 SSD.
-# init: the GPT must be where and what the PS5 kernel's parser expects
-# (checked by a Python copy of its rules), and a blank drive must be
-# refused. install: a stand-in curl serves a disk image laid out like
-# disk/make-disk.sh as a registry would, cutting the first download off;
-# the root must end up on the partition with its own UUID and label,
-# grown, with the BLS entry and cmdline.txt pointing at it; and without
-# a FAT partition (PS5_M2_EFI=none), as stage-1's installer runs it.
+# ps5-m2-install on files: init's GPT against a Python copy of the PS5
+# kernel's checks, a blank drive refused; install from a stand-in registry
+# that cuts the first download off, with and without a FAT.
 # Usage: sudo tests/m2-test.sh   (needs e2fsprogs, fdisk, zstd, python3)
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }

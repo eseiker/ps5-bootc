@@ -1,27 +1,8 @@
 #!/bin/bash
-# Moves a ps5-linux-patches tree onto an OGC kernel, the one Bazzite
-# ships (https://github.com/OpenGamingCollective/linux).
-#
-# A three-way merge: the PS5 patches are the change from the linux tag
-# they were made for to the patched tree, and the OGC tree is taken as a
-# change from that same tag. Both touch amdgpu display code, and plain
-# `patch` would apply some of those hunks with fuzz in the wrong place.
-# The known conflicts are resolved by resolve.patch, a diff from the
-# conflicted files to the resolved ones. When the conflicts change, it no
-# longer applies and the build stops.
-#
-# Usage: merge.sh <linux> <ogc-tag>
-#   <linux>    shallow clone of the linux tag, PS5 patches applied but not
-#              committed (as build.sh leaves it)
-#   <ogc-tag>  for example v7.3.5-ogc3
-# Env:
-#   OGC_REPO   OGC linux git URL
-#
-# To write a new resolve.patch after a failure: in <workdir>/linux, copy
-# each conflicted file <f> to <f>.conflicted, fix <f>, then
-#   for f in <files>; do
-#       diff -u --label "a/$f" --label "b/$f" "$f.conflicted" "$f"
-#   done > kernel/ogc/resolve.patch
+# Merges ps5-linux-patches into an OGC kernel tag as a three-way merge
+# (plain patch puts amdgpu display hunks in the wrong place). Known
+# conflicts: resolve.patch, a diff from <f>.conflicted to the fixed <f>.
+# Usage: merge.sh <linux, patches applied, uncommitted> <ogc-tag>
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

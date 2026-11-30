@@ -1,19 +1,8 @@
 #!/bin/bash
-# Tests the HTTPS client of the reinstall payload (payload/reinstall/
-# http.c, Mbed TLS) on the host against the real ghcr.io: a registry
-# token, a disk image's manifest, and the start of its blob through the
-# redirect to GitHub's blob storage, which must be the image's GPT, and
-# the same bytes again from an offset, as a resumed download asks.
-# Then the data-boot payload's download (payload/data-boot: registry.c
-# and bootfiles.c) must read the kernel out of the image's FAT partition
-# without the rest of the blob. Last, a build that trusts no CA of the
-# server must refuse it.
-# Needs gcc, git, curl, jq and zstd; network.
-#   DEPS     where payload/reinstall/deps.sh puts the sources (fetched
-#            if missing)
-#   IMAGE    disk image to read (default ghcr.io/<owner>/ps5-bazzite-disk:latest)
-#   CA_BUNDLE  CA list to trust instead of the pinned one, e.g. behind a
-#            TLS-intercepting proxy (with HTTPS_PROXY)
+# The payloads' HTTPS client against the real ghcr.io: token, manifest,
+# blob start through the redirect, a resumed range, data-boot's FAT read,
+# and a refused server with no trusted CA. Needs gcc, git, curl, jq, zstd.
+# Env: DEPS, IMAGE, CA_BUNDLE (e.g. behind a TLS-intercepting proxy).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$HERE/payload/reinstall"
