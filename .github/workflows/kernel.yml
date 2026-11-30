@@ -74,7 +74,7 @@ jobs:
           fi
           [ -n "$ref" ]
           echo "patches_ref=$ref" >> "$GITHUB_OUTPUT"
-          files="$(find kernel stage1 -type f | sort)"
+          files="$(find kernel stage1 build/m2/ps5-m2-install -type f | sort)"
           if [ "$FLAVOR" = ogc ]; then
             # Bazzite stable's kernel, for example 7.3.5-ogc3.1.fc45.x86_64,
             # is built from the OGC tag v7.3.5-ogc3.

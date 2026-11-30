@@ -4,7 +4,10 @@
 # token, a disk image's manifest, and the start of its blob through the
 # redirect to GitHub's blob storage, which must be the image's GPT, and
 # the same bytes again from an offset, as a resumed download asks.
-# Then a build that trusts no CA of the server must refuse it.
+# Then the data-boot payload's download (payload/data-boot: registry.c
+# and bootfiles.c) must read the kernel out of the image's FAT partition
+# without the rest of the blob. Last, a build that trusts no CA of the
+# server must refuse it.
 # Needs gcc, git, curl, jq and zstd; network.
 #   DEPS     where payload/reinstall/deps.sh puts the sources (fetched
 #            if missing)
@@ -34,6 +37,9 @@ build() { # <output> <CA bundle>
     "$SRC/host-get.c" "$SRC/http.c" libmbedtls.a
 }
 build get "$CA_BUNDLE"
+gcc -Wall -Wextra -Werror "${flags[@]}" -I"$HERE/payload/data-boot" \
+  "-DCA_BUNDLE=\"$CA_BUNDLE\"" -o get-boot "$HERE/payload/data-boot/host-net.c" \
+  "$HERE/payload/data-boot/bootfiles.c" "$SRC/http.c" "$SRC/registry.c" libmbedtls.a -lzstd
 
 echo "=== token, manifest and blob of $repo:$tag ==="
 token="$(./get "https://ghcr.io/token?scope=repository:$repo:pull&service=ghcr.io" | jq -r .token)"
@@ -53,6 +59,14 @@ echo "=== resuming the blob from 1 MiB (Range) ==="
   head -c 1M > resumed.zst
 cmp resumed.zst <(tail -c +$((1048576 + 1)) start.zst | head -c 1M)
 echo "same bytes"
+
+echo "=== the boot files of ghcr.io/$repo:$tag (data-boot) ==="
+./get-boot "ghcr.io/$repo:$tag" | tee boot.txt
+grep -q '^bzImage [0-9]* HdrS$' boot.txt
+grep -q '^initrd.img ' boot.txt
+size="$(jq -r '.layers[0].size' manifest.json)"
+fed="$(sed -n 's/^downloaded \([0-9]*\) bytes$/\1/p' boot.txt)"
+[ "$fed" -lt $((size / 10)) ]
 
 echo "=== a server no trusted CA signed ==="
 openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=nobody -days 1 \

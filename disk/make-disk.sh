@@ -5,9 +5,10 @@
 #   p1  ext4  LABEL=ps5root  PARTLABEL=ps5root  bootc root, BOOT_MB..end
 #   p2  vfat  LABEL=boot     PARTLABEL=ps5boot  1 MiB..BOOT_MB, ESP type
 #
-# p2 holds only what the PS5 loader reads: bzImage, the stage-1
-# initramfs as initrd.img, cmdline.txt and vram.txt. These files do not
-# change on updates. Stage-1 reads the BLS entries on p1 and kexecs.
+# p2 holds what the PS5 loader reads: bzImage, the stage-1 initramfs as
+# initrd.img, cmdline.txt and vram.txt, and install.img for the
+# data-boot payload. These files do not change on updates. Stage-1
+# reads the BLS entries on p1 and kexecs.
 #
 # Usage: sudo disk/make-disk.sh <image> <out.img> [size-MB]
 # Without a size, the image is only as big as its content plus MARGIN_MB,
@@ -99,6 +100,12 @@ IMG_MNT="$("$PODMAN" image mount "$IMAGE")"
 mount "${LOOP}p2" "$MNT/boot-fat"
 cp "$IMG_MNT"/usr/lib/modules/*/vmlinuz "$MNT/boot-fat/bzImage"
 cp "$IMG_MNT/usr/lib/ps5-boot/stage1.img" "$MNT/boot-fat/initrd.img"
+# Not for the loader: the ps5-bootc-data-boot payload takes it from here
+# (an 8.3 name, which it can find without long file names) for an
+# install on the M.2 SSD with nothing but the PS5.
+if [ -f "$IMG_MNT/usr/lib/ps5-boot/installer.img" ]; then
+    cp "$IMG_MNT/usr/lib/ps5-boot/installer.img" "$MNT/boot-fat/install.img"
+fi
 cp "$HERE/vram.txt" "$MNT/boot-fat/vram.txt"
 # ps5-linux-image's boot/cmdline.txt with our root label. Stage-1 ignores
 # root= (its root is ps5boot.root=, default LABEL=ps5root) and adds the

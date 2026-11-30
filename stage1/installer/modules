@@ -1,0 +1,3 @@
+# Modules the installer loads, with what they depend on, from the
+# kernel's own module tree. The PS5 builds them as modules.
+mts         # the PS5's ethernet

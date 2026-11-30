@@ -1,24 +1,42 @@
-/* ps5-bootc data-boot: copies the files ps5-linux-loader starts (bzImage,
+/* ps5-bootc data-boot: puts the files ps5-linux-loader starts (bzImage,
  * initrd.img, cmdline.txt and the optional vram.txt, path-override.txt)
- * from the Linux stick's FAT partition to /data/ps5-linux/ on the
- * console's own storage. The ps5-bootc build of the loader looks there
- * when no stick has them, so with the root on the M.2 SSD
- * (ps5-m2-install) Linux starts without a stick.
+ * into /data/ps5-linux/ on the console's own storage. The ps5-bootc
+ * build of the loader looks there when no stick has them, so with the
+ * root on the M.2 SSD Linux starts without a stick.
  *
- * It only copies when cmdline.txt names the root with ps5boot.root=:
- * without it stage-1 would look for the stick's root. A stick with the
- * files still wins over /data/ps5-linux/. */
+ * With a Linux stick in, it copies them from the stick's FAT partition,
+ * after ps5-m2-install install put the root on the SSD. It only copies
+ * when cmdline.txt names the root with ps5boot.root=: without it
+ * stage-1 would look for the stick's root. A stick with the files still
+ * wins over /data/ps5-linux/.
+ *
+ * Without a stick it installs to the SSD with nothing but the PS5:
+ * /data/ps5-linux/ps5-install.txt names the image (image=ghcr.io/...).
+ * From the start of that image's disk image on ghcr.io it takes the
+ * kernel, the installer initramfs (stage-1 with stage1/installer) and
+ * cmdline.txt, and writes them there, with the settings for the
+ * installer in front of the initramfs. The loader then starts the
+ * installer, which installs the image over the network and boots it.
+ * Run again later, it brings the kernel and stage-1 up to date. */
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
+#include "bootfiles.h"
+#include "http.h"
+#include "registry.h"
+
 #define DEST "/data/ps5-linux/"
+#define INSTALL_CONF DEST "ps5-install.txt"
+#define ROOT_ARG "ps5boot.root=LABEL=ps5root-m2"
 
 int sceKernelSendNotificationRequest(int, void *, size_t, int);
+int sceSystemServicePowerTick(void);
 
 static void notify(const char *fmt, ...) {
   struct {
@@ -84,12 +102,7 @@ static int copy(const char *dir, const char *name) {
   return rc;
 }
 
-int main(void) {
-  const char *dir = fat_dir();
-  if (!dir) {
-    notify("ps5-bootc data-boot: no Linux stick with bzImage found");
-    return 1;
-  }
+static int from_stick(const char *dir) {
   char p[128], line[4096] = "";
   snprintf(p, sizeof(p), "%scmdline.txt", dir);
   FILE *f = fopen(p, "r");
@@ -125,4 +138,238 @@ int main(void) {
          ". Without a stick, ps5-linux-loader now starts Linux from there.",
          dir);
   return 0;
+}
+
+/* Writes the n parts as DEST name, through a temporary file. */
+struct part {
+  const void *data;
+  size_t size;
+};
+static int write_parts(const char *name, const struct part *parts, int n,
+                       mode_t mode) {
+  char tmp[128], dst[128];
+  snprintf(dst, sizeof(dst), DEST "%s", name);
+  snprintf(tmp, sizeof(tmp), DEST "%s.new", name);
+  int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, mode);
+  if (fd < 0)
+    return -1;
+  int rc = 0;
+  for (int i = 0; i < n && !rc; i++) {
+    const char *p = parts[i].data;
+    size_t left = parts[i].size;
+    while (left) {
+      ssize_t w = write(fd, p, left);
+      if (w <= 0) {
+        rc = -1;
+        break;
+      }
+      p += w;
+      left -= w;
+    }
+  }
+  if (fsync(fd))
+    rc = -1;
+  close(fd);
+  if (!rc && rename(tmp, dst))
+    rc = -1;
+  if (rc)
+    unlink(tmp);
+  return rc;
+}
+
+/* A newc cpio archive with one file, as the kernel unpacks in front of
+ * the initramfs. Returns its size, 0 if it does not fit. */
+static size_t cpio_one(char *out, size_t cap, const char *name,
+                       const char *data, size_t size) {
+  size_t n = 0, nl = strlen(name) + 1;
+  const char *names[2] = {name, "TRAILER!!!"};
+  for (int i = 0; i < 2; i++) {
+    size_t len = i ? 0 : size;
+    nl = strlen(names[i]) + 1;
+    if (n + 110 + nl + len + 8 > cap)
+      return 0;
+    n += sprintf(out + n,
+                 "070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X",
+                 i ? 0 : 1, i ? 0 : 0100600, 0, 0, 1, 0, (unsigned)len, 0, 0,
+                 0, 0, (unsigned)nl, 0);
+    memcpy(out + n, names[i], nl);
+    n += nl;
+    while (n % 4)
+      out[n++] = 0;
+    memcpy(out + n, data, len);
+    n += len;
+    while (n % 4)
+      out[n++] = 0;
+  }
+  return n;
+}
+
+/* key=value lines of ps5-install.txt, without comments, CRs and empty
+ * lines, into conf; the value of image= into image. */
+static int read_install_conf(char *conf, size_t cap, char *image, size_t n) {
+  char line[1024];
+  size_t used = 0;
+  FILE *f = fopen(INSTALL_CONF, "r");
+  if (!f)
+    return -1;
+  conf[0] = image[0] = 0;
+  while (fgets(line, sizeof(line), f)) {
+    line[strcspn(line, "\r\n")] = 0;
+    char *s = line;
+    while (*s == ' ' || *s == '\t')
+      s++;
+    if (!*s || *s == '#' || !strchr(s, '='))
+      continue;
+    if (!strncmp(s, "image=", 6))
+      snprintf(image, n, "%s", s + 6);
+    used += snprintf(conf + used, cap > used ? cap - used : 0, "%s\n", s);
+  }
+  fclose(f);
+  return used < cap && image[0] ? 0 : -1;
+}
+
+/* Reads the boot files out of the start of the disk image. */
+static struct bootfiles *fetch_bootfiles(struct disk_blob *blob) {
+  static uint8_t buf[256 * 1024];
+  static char err[512];
+  for (int attempt = 1; attempt <= 3; attempt++) {
+    struct bootfiles *b = bootfiles_new();
+    uint64_t len;
+    if (!b) {
+      notify("ps5-bootc data-boot: out of memory");
+      return NULL;
+    }
+    int req = attempt == 1 || !disk_blob_token(blob, err, sizeof(err))
+                  ? http_get(blob->url, blob->auth, NULL, 0, &len, err,
+                             sizeof(err))
+                  : -1;
+    int r = 0, n = 0;
+    if (req >= 0) {
+      while (!r && (n = http_read(req, buf, sizeof(buf))) > 0)
+        r = bootfiles_feed(b, buf, n);
+      http_close(req);
+      if (r == 1)
+        return b;
+      if (r < 0) {
+        notify("ps5-bootc data-boot: %s: %s", blob->title,
+               bootfiles_error(b));
+        bootfiles_free(b);
+        return NULL;
+      }
+      http_strerror(n ? n : HTTP_ERR_CLOSED, err, sizeof(err));
+    }
+    bootfiles_free(b);
+    notify("ps5-bootc data-boot: download failed (%s), attempt %d of 3", err,
+           attempt);
+    sceSystemServicePowerTick();
+    sleep(5);
+  }
+  return NULL;
+}
+
+static int from_network(void) {
+  static char conf[8192], image[512], err[512], cpio[16384], line[4096];
+  static struct disk_blob blob;
+  if (read_install_conf(conf, sizeof(conf) - 64, image, sizeof(image))) {
+    notify("ps5-bootc data-boot: no Linux stick, and no image= in " INSTALL_CONF
+           ". To install to the M.2 SSD with nothing but the PS5, put a line "
+           "such as image=ghcr.io/eseiker/ps5-bazzite:latest there (over "
+           "FTP) and run this again.");
+    return 1;
+  }
+  if (http_init()) {
+    notify("ps5-bootc data-boot: network init failed");
+    return 1;
+  }
+  if (disk_blob_find(image, &blob, err, sizeof(err))) {
+    notify("ps5-bootc data-boot: %s", err);
+    return 1;
+  }
+  notify("ps5-bootc data-boot: getting the boot files of %s", blob.title);
+  struct bootfiles *b = fetch_bootfiles(&blob);
+  if (!b)
+    return 1;
+
+  size_t kernel_size, inst_size, cmd_size = 0, vram_size = 0;
+  const uint8_t *kernel = bootfiles_get(b, "bzImage", &kernel_size);
+  const uint8_t *inst = bootfiles_get(b, "install.img", &inst_size);
+  const uint8_t *cmd = bootfiles_get(b, "cmdline.txt", &cmd_size);
+  const uint8_t *vram = bootfiles_get(b, "vram.txt", &vram_size);
+  static const uint8_t zstd_magic[4] = {0x28, 0xb5, 0x2f, 0xfd};
+  if (!kernel || kernel_size < 0x210 || memcmp(kernel + 0x202, "HdrS", 4)) {
+    notify("ps5-bootc data-boot: %s has no kernel on its FAT partition",
+           blob.title);
+    goto fail;
+  }
+  if (!inst || inst_size < 4 || memcmp(inst, zstd_magic, 4)) {
+    notify("ps5-bootc data-boot: %s has no installer (install.img) yet; "
+           "try a newer build",
+           blob.title);
+    goto fail;
+  }
+
+  if (mkdir(DEST, 0755) && errno != EEXIST) {
+    notify("ps5-bootc data-boot: cannot create " DEST ": %s", strerror(errno));
+    goto fail;
+  }
+  /* The installer's settings, plus the time: Linux has no clock on the
+   * PS5 before the network, and TLS needs one. */
+  size_t cl = strlen(conf);
+  snprintf(conf + cl, sizeof(conf) - cl, "time=%lld\n", (long long)time(NULL));
+  size_t cpio_size = cpio_one(cpio, sizeof(cpio), "ps5-install.conf", conf,
+                              strlen(conf));
+  struct part initrd[2] = {{cpio, cpio_size}, {inst, inst_size}};
+  struct part bz = {kernel, kernel_size};
+  if (!cpio_size || write_parts("bzImage", &bz, 1, 0644) ||
+      write_parts("initrd.img", initrd, 2, 0600)) {
+    notify("ps5-bootc data-boot: cannot write to " DEST ": %s",
+           strerror(errno));
+    goto fail;
+  }
+
+  /* cmdline.txt: one already there may carry the user's own arguments;
+   * it only has to name the SSD's root. */
+  FILE *f = fopen(DEST "cmdline.txt", "r");
+  int have = f && fgets(line, sizeof(line), f);
+  if (f)
+    fclose(f);
+  if (!have) {
+    size_t n = cmd && cmd_size < sizeof(line) ? cmd_size : 0;
+    memcpy(line, cmd, n);
+    line[n] = 0;
+  }
+  line[strcspn(line, "\r\n")] = 0;
+  if (!strstr(line, "ps5boot.root=")) {
+    size_t n = strlen(line);
+    snprintf(line + n, sizeof(line) - n, "%s" ROOT_ARG, n ? " " : "");
+  }
+  strncat(line, "\n", sizeof(line) - strlen(line) - 1);
+  struct part cl_part = {line, strlen(line)};
+  struct stat st;
+  struct part vr = {vram, vram_size};
+  if (write_parts("cmdline.txt", &cl_part, 1, 0644) ||
+      (vram && stat(DEST "vram.txt", &st) &&
+       write_parts("vram.txt", &vr, 1, 0644))) {
+    notify("ps5-bootc data-boot: cannot write to " DEST ": %s",
+           strerror(errno));
+    goto fail;
+  }
+  bootfiles_free(b);
+  notify("ps5-bootc data-boot: the boot files of %s are in " DEST
+         ". Start ps5-linux-loader with the ethernet cable in: if the M.2 "
+         "SSD has no Linux yet, it ERASES the SSD and installs it, then "
+         "boots it.",
+         blob.title);
+  return 0;
+fail:
+  bootfiles_free(b);
+  return 1;
+}
+
+int main(void) {
+  const char *dir = fat_dir();
+  int rc = dir ? from_stick(dir) : from_network();
+  if (!dir)
+    http_fini();
+  return rc;
 }
