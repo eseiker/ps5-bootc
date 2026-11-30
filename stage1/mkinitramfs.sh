@@ -1,7 +1,7 @@
 #!/bin/sh
 # In an Alpine container: stage-1, and optionally the installer (stage-1
 # + ps5-m2-install + the modules of stage1/installer/modules from $3), and
-# ps5-m2-install itself next to it.
+# ps5-m2-install and ps5boot themselves next to it, for the image.
 # Usage: mkinitramfs.sh <out.img> [<installer.img> <modules root>|none]
 set -eu
 # shellcheck disable=SC3040 # busybox ash has it
@@ -77,6 +77,7 @@ ln -s /proc/mounts "$R/etc/mtab"
 for d in "$R/usr/bin" "$(dirname "$2")"; do
     install -m 0755 "/tmp/target/$target/release/ps5-m2-install" "$d/"
 done
+install -m 0755 "$PS5BOOT" "$(dirname "$2")/"
 
 # Modules and firmware, uncompressed for busybox insmod, in load order.
 : > "$R/installer/modules.list"

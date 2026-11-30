@@ -5,8 +5,10 @@
 //!   ps5boot.wait=SEC   default 30, 10 with the installer
 //!   ps5boot.shell
 //! Other arguments are added to the entry's, unless it has them.
+//! `ps5boot load`, in the booted system: loads stage-1 for the next reboot.
 //! Test hooks: PS5BOOT_CMDLINE, PS5BOOT_PCI (for /sys/bus/pci/devices),
-//! PS5BOOT_KEXEC (a kexec(8) to run instead of the syscalls).
+//! PS5BOOT_KEXEC (a kexec(8) to run instead of the syscalls), PS5BOOT_EFI
+//! (for /boot/efi).
 
 use boot_loader_spec::{BLSEntry, BLSValue};
 use libblkid_rs::{BlkidCache, evaluate_spec};
@@ -46,9 +48,13 @@ struct Opts {
     pass: Vec<String>,
 }
 
+fn cmdline() -> String {
+    std::env::var("PS5BOOT_CMDLINE")
+        .unwrap_or_else(|_| fs::read_to_string("/proc/cmdline").unwrap_or_default())
+}
+
 fn opts() -> Opts {
-    let cmdline = std::env::var("PS5BOOT_CMDLINE")
-        .unwrap_or_else(|_| fs::read_to_string("/proc/cmdline").unwrap_or_default());
+    let cmdline = cmdline();
     let mut o = Opts {
         root: None,
         entry: 1,
@@ -314,7 +320,7 @@ fn viola_initrd(fw: &Path, initrd: &Path, out: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn kexec(kernel: &Path, initrd: &Path, cmdline: &str) -> io::Result<()> {
+fn kexec_load(kernel: &Path, initrd: &Path, cmdline: &str) -> io::Result<()> {
     if let Ok(k) = std::env::var("PS5BOOT_KEXEC") {
         let st = Command::new(&k)
             .arg("-l")
@@ -322,12 +328,11 @@ fn kexec(kernel: &Path, initrd: &Path, cmdline: &str) -> io::Result<()> {
             .arg(format!("--initrd={}", initrd.display()))
             .arg(format!("--command-line={cmdline}"))
             .status()?;
-        if !st.success() {
-            return Err(io::Error::other("kexec -l failed"));
-        }
-        unsafe { libc::umount(c"/mnt".as_ptr()) };
-        Command::new(&k).arg("-e").status()?;
-        return Err(io::Error::other("kexec -e returned"));
+        return if st.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other("kexec -l failed"))
+        };
     }
     let (k, i) = (File::open(kernel)?, File::open(initrd)?);
     let c = CString::new(cmdline).map_err(io::Error::other)?;
@@ -341,18 +346,68 @@ fn kexec(kernel: &Path, initrd: &Path, cmdline: &str) -> io::Result<()> {
             0 as libc::c_ulong,
         )
     };
-    if r != 0 {
-        return Err(io::Error::last_os_error());
+    if r == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
     }
-    drop((k, i));
-    unsafe {
-        libc::umount(c"/mnt".as_ptr());
-        libc::reboot(libc::LINUX_REBOOT_CMD_KEXEC);
+}
+
+fn kexec(kernel: &Path, initrd: &Path, cmdline: &str) -> io::Result<()> {
+    kexec_load(kernel, initrd, cmdline)?;
+    unsafe { libc::umount(c"/mnt".as_ptr()) };
+    if let Ok(k) = std::env::var("PS5BOOT_KEXEC") {
+        Command::new(&k).arg("-e").status()?;
+        return Err(io::Error::other("kexec -e returned"));
     }
+    unsafe { libc::reboot(libc::LINUX_REBOOT_CMD_KEXEC) };
     Err(io::Error::last_os_error())
 }
 
+/// For ps5-warm-reboot.service, as the system goes down: the FAT's bzImage,
+/// stage-1 and cmdline.txt, so a reboot goes through stage-1 like a cold
+/// boot (a firmware reboot leaves a PS5 at "no signal"). No FAT (booted
+/// from /data): the running kernel and the deployment's stage-1.
+fn load() -> Result<(), String> {
+    let b = PathBuf::from(std::env::var("PS5BOOT_EFI").unwrap_or_else(|_| "/boot/efi".into()));
+    let (mut kernel, mut initrd) = (b.join("bzImage"), b.join("initrd.img"));
+    // cmdline.txt may have been edited on another computer: no CR or newlines.
+    let fat = fs::read_to_string(b.join("cmdline.txt")).ok();
+    let args = match fat.filter(|_| kernel.is_file() && initrd.is_file()) {
+        Some(c) => c.split_whitespace().collect::<Vec<_>>().join(" "),
+        None => {
+            let kver = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+            kernel = format!("/usr/lib/modules/{}/vmlinuz", kver.trim()).into();
+            initrd = "/usr/lib/ps5-boot/stage1.img".into();
+            let cmdline = cmdline();
+            let root = cmdline
+                .split_whitespace()
+                .filter_map(|a| a.strip_prefix("root="))
+                .next_back();
+            let Some(root) = root.filter(|_| kernel.is_file() && initrd.is_file()) else {
+                log!(
+                    "no {}/bzImage and no {}, {} or root=; the reboot will not use kexec",
+                    b.display(),
+                    kernel.display(),
+                    initrd.display()
+                );
+                return Ok(());
+            };
+            log!("no {}/bzImage, using {}", b.display(), kernel.display());
+            format!("ps5boot.root={root}")
+        }
+    };
+    kexec_load(&kernel, &initrd, &args).map_err(|e| format!("kexec: {e}"))
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("load") {
+        return load().unwrap_or_else(|e| fail(format!("{e}; the reboot will not use kexec")));
+    }
+    boot()
+}
+
+fn boot() {
     let o = opts();
     let dev = find_root(&o);
     fs::create_dir_all(MNT).ok();

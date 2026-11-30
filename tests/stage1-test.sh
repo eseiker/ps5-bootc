@@ -228,4 +228,23 @@ else
     echo "ok   no installer without /ps5-install.conf"
 fi
 
+# ps5boot load, before a reboot: the FAT's files, cmdline.txt on one line;
+# without a FAT, nothing here to load.
+mkdir -p "$W/efi"
+echo k > "$W/efi/bzImage"
+echo i > "$W/efi/initrd.img"
+printf 'a=1  b\r\nc\n' > "$W/efi/cmdline.txt"
+load() { # [podman args]
+    rm -f "$W/kexec.log"
+    "$PODMAN" run --rm --platform linux/amd64 -e PS5BOOT_KEXEC=/bin/kexec "$@" \
+        -v "$W/initrd/bin/ps5boot:/bin/ps5boot:ro" -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
+        docker.io/library/alpine:3.24 /bin/ps5boot load
+}
+load -v "$W/efi:/boot/efi:ro"
+expect "load: the FAT's kernel, stage-1 and arguments" \
+    "^-l /boot/efi/bzImage --initrd=/boot/efi/initrd.img --command-line=a=1 b c\$"
+if grep -q '^-e' "$W/kexec.log"; then echo "FAIL load: kexec -e ran"; fail=1; fi
+load
+if [ -e "$W/kexec.log" ]; then echo "FAIL load without a FAT: kexec ran"; fail=1; else echo "ok   load without a FAT: nothing loaded"; fi
+
 exit "$fail"
