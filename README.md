@@ -31,8 +31,8 @@ The FAT is mounted at `/boot/efi`; updates never touch it. In
 - `ps5boot.shell` opens a shell in stage-1 (serial console only).
 
 Keep the file: without it the loader falls back to its built-in command
-line. Reboots kexec into stage-1, since a firmware reboot leaves a PS5 at
-"no signal".
+line. Reboots kexec into stage-1, so they stay in Linux; `sudo systemctl
+reboot ps5` is a firmware reboot, back to the PS5 OS.
 
 The loader (`ps5-linux-loader.elf`) is built daily from upstream main,
 with `payload/loader`'s patches (look in `/data/ps5-linux/`, pass the
