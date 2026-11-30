@@ -5,7 +5,8 @@ set -euo pipefail
 PODMAN="${PODMAN:-podman}"
 IMG="$(realpath "$1")"
 W="$(mktemp -d)"
-trap 'rm -rf "$W"' EXIT
+IMAGE="localhost/ps5-installer-test:$$"
+trap 'rm -rf "$W"; "$PODMAN" rmi -f "$IMAGE" > /dev/null 2>&1' EXIT
 mkdir "$W/r"
 (cd "$W/r" && zstd -dc "$IMG" | cpio -id --quiet)
 for f in init installer/modules.list usr/bin/ps5-m2-install; do
@@ -28,9 +29,7 @@ check='
     for _ in 1 2 3 4 5; do wget -q -O /tmp/page http://127.0.0.1/ && break; sleep 1; done
     grep "dryrun: ghcr.io work" /tmp/page
 '
-# The container's DNS and /dev/null, for the chroot.
-# shellcheck disable=SC2016 # $CHECK expands in the container
-"$PODMAN" run --rm --platform linux/amd64 -v "$W/r:/r" -e CHECK="$check" docker.io/library/alpine:3.24 \
-    sh -c 'cp /etc/resolv.conf /r/etc/resolv.conf && cp -a /dev/null /dev/urandom /r/dev/ &&
-        exec chroot /r /bin/busybox sh -euc "$CHECK"'
+# As a container's root file system, for its /dev, /proc and DNS.
+tar -C "$W/r" -c . | "$PODMAN" import -q - "$IMAGE" > /dev/null
+"$PODMAN" run --rm "$IMAGE" /bin/busybox sh -euc "$check"
 echo "=== installer initramfs ok ==="
