@@ -23,6 +23,31 @@ install_kexec_tools() {
     # the image.
     pacman -Sy --noconfirm --needed archlinux-keyring
     pacman -Su --noconfirm --needed kexec-tools
+    relink_bootc
+}
+
+relink_bootc() {
+    # bootcrew builds bootc from source, so no package owns it, and the
+    # upgrade can drop a library it links: OpenSSL 4 took libssl.so.3
+    # away. Install what has each missing library now (openssl-3).
+    local bins=() f so missing pkg
+    for f in /usr/bin/bootc /usr/bin/system-reinstall-bootc /usr/lib/bootc/initramfs-setup; do
+        if [ -x "$f" ]; then bins+=("$f"); fi
+    done
+    missing="$(ldd "${bins[@]}" | sed -n 's/^[[:space:]]*\([^[:space:]]*\) => not found$/\1/p' | sort -u)"
+    [ -n "$missing" ] || return 0
+    echo "bootc lacks: $missing"
+    pacman -Fy --noconfirm
+    for so in $missing; do
+        pkg="$(pacman -Fq "usr/lib/$so" | head -n 1 || true)"
+        [ -n "$pkg" ] || { echo "no package has $so" >&2; exit 1; }
+        pacman -S --noconfirm --needed "$pkg"
+    done
+    rm -f "$(pacman-conf DBPath)"/sync/*.files
+    if ldd "${bins[@]}" | grep 'not found'; then
+        echo "bootc still lacks libraries" >&2
+        exit 1
+    fi
 }
 
 ensure_first_user_setup() {
@@ -66,7 +91,7 @@ check_base_intact() {
     for p in ostree dracut; do
         pacman -Q "$p" >/dev/null || { echo "$p was removed" >&2; exit 1; }
     done
-    command -v bootc >/dev/null || { echo "bootc is missing" >&2; exit 1; }
+    bootc --version || { echo "bootc does not run" >&2; exit 1; }
     # bootcrew's image keeps neither the package cache nor the log.
     local d
     for d in $(pacman-conf CacheDir); do
