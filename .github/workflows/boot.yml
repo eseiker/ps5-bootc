@@ -61,9 +61,9 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq libarchive-tools >/dev/null
           sudo podman pull -q "$KERNEL"
-          rpms="$(sudo podman image mount "$KERNEL")/rpm"
           mkdir -p work/root out
-          for r in "$rpms"/*.rpm; do sudo bsdtar -xf "$r" -C work/root; done
+          # Only root can read the mount point.
+          sudo sh -c 'for r in "$1"/rpm/*.rpm; do bsdtar -xf "$r" -C work/root; done' - "$(sudo podman image mount "$KERNEL")"
           kver="$(ls work/root/usr/lib/modules)"
           sudo bash stage1/build.sh out/initrd.img out/install.img "work/root/usr/lib/modules/$kver"
           sudo cp "work/root/usr/lib/modules/$kver/vmlinuz" out/bzImage
