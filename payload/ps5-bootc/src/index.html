@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ps5-bootc</title>
+<style>
+  :root { color-scheme: dark; --bg: #111418; --fg: #e8eaed; --dim: #9aa0a6; --accent: #4c8dff; --card: #1b1f24; --danger: #c0392b; }
+  body { margin: 0 auto; max-width: 1100px; padding: 24px; background: var(--bg); color: var(--fg); font: 18px/1.45 system-ui, sans-serif; }
+  h1 { margin: 0; font-size: 28px; }
+  h2 { margin: 0 0 8px; font-size: 21px; }
+  .dim { color: var(--dim); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; margin: 16px 0; }
+  section { background: var(--card); border-radius: 12px; padding: 16px; }
+  button { font: inherit; padding: 12px 20px; margin: 10px 8px 0 0; border: 0; border-radius: 10px; background: var(--accent); color: #fff; transition: filter .15s, box-shadow .15s; }
+  button:focus { outline: 4px solid #fff; }
+  button:not(:disabled):hover { filter: brightness(1.25); box-shadow: 0 0 0 3px #ffffff80, 0 4px 14px #0008; cursor: pointer; }
+  button.danger { background: var(--danger); }
+  button:disabled { opacity: .4; }
+  input, textarea, select { font: inherit; padding: 10px; border-radius: 8px; border: 1px solid #444; background: #0c0e11; color: var(--fg); width: 100%; box-sizing: border-box; }
+  textarea { font: 15px/1.4 ui-monospace, monospace; min-height: 96px; }
+  label { display: block; margin-top: 10px; }
+  progress { width: 100%; height: 22px; accent-color: var(--accent); }
+  #job { margin-top: 12px; }
+  pre { margin: 0; max-height: 40vh; overflow: auto; font-size: 15px; white-space: pre-wrap; }
+</style>
+<h1>ps5-bootc</h1>
+<div class="dim" id="status">…</div>
+<section id="job" hidden>
+  <div id="job-text"></div>
+  <progress id="bar"></progress>
+  <button class="danger" id="cancel" onclick="cancelJob()">Cancel</button>
+</section>
+
+<div class="grid">
+  <section>
+    <h2>Linux</h2>
+    <div id="boot" class="dim"></div>
+    <button id="linux" onclick="confirm('Start Linux now?') && run('linux')">Start Linux</button>
+  </section>
+
+  <section>
+    <h2>USB stick</h2>
+    <div id="stick" class="dim"></div>
+    <label>Image <input id="image" placeholder="ghcr.io/eseiker/ps5-bazzite:latest"></label>
+    <button class="danger" id="reinstall" onclick="reinstall()">Erase and reinstall</button>
+  </section>
+
+  <section>
+    <h2>Without a stick</h2>
+    <div id="data" class="dim"></div>
+    <label id="conf-box">/data/ps5-linux/ps5-install.txt
+      <textarea id="conf"></textarea>
+    </label>
+    <button id="data-boot" onclick="dataBoot()"></button>
+  </section>
+
+  <section>
+    <h2>Kernel command line</h2>
+    <select id="which" onchange="loadCmdline()">
+      <option value="data/cmdline.txt">/data/ps5-linux/cmdline.txt</option>
+      <option value="stick/cmdline.txt">cmdline.txt on the stick</option>
+    </select>
+    <textarea id="cmdline"></textarea>
+    <button onclick="save(v('which'), v('cmdline'))">Save</button>
+  </section>
+</div>
+
+<section><pre id="log"></pre></section>
+
+<script>
+  var next = 0, s = {}, filled = false, lastDev, job = null;
+  function $(id) { return document.getElementById(id); }
+  function v(id) { return $(id).value; }
+  function post(url, body) {
+    return fetch(url, { method: 'POST', body: JSON.stringify(body || {}) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (j.error) alert(j.error); return j; });
+  }
+  var names = { linux: 'Starting Linux', reinstall: 'Reinstalling the stick', 'data-boot': 'Getting the boot files' };
+  function run(name, args) {
+    showJob(name, null);
+    return post('/api/' + name, args).then(function (j) { if (j.error) showJob(null, null); return j; });
+  }
+  function cancelJob() {
+    var warn = job == 'reinstall' ? ' The stick will not boot until a reinstall finishes.' : '';
+    if (confirm('Cancel ' + (names[job] || job).toLowerCase() + '?' + warn)) post('/api/cancel');
+  }
+  function mib(b) { return Math.round(b / 1048576); }
+  function buttons() {
+    ['linux', 'reinstall', 'data-boot'].forEach(function (id) { $(id).disabled = !!job || (id == 'reinstall' && !s.stick); });
+  }
+  function showJob(name, p) {
+    job = name;
+    $('job').hidden = !name;
+    $('cancel').hidden = name == 'linux';
+    buttons();
+    if (!name) return;
+    var t = names[name] || name;
+    if (!p) { $('job-text').textContent = t + '…'; $('bar').removeAttribute('value'); return; }
+    var rate = p.mib_s.toFixed(1) + ' MiB/s';
+    if (p.total) {
+      var left = Math.round((p.total - p.done) / 1048576 / Math.max(p.mib_s, 0.01) / 60);
+      $('job-text').textContent = t + ': ' + mib(p.done) + ' of ' + mib(p.total) + ' MiB · ' + rate + ' · about ' + left + ' min left';
+      $('bar').max = p.total; $('bar').value = p.done;
+    } else {
+      $('job-text').textContent = t + ': ' + mib(p.done) + ' MiB · ' + rate;
+      $('bar').removeAttribute('value');
+    }
+  }
+  function save(name, text) { return post('/api/file?name=' + name, { text: text }); }
+  function load(name) {
+    return fetch('/api/file?name=' + name).then(function (r) { return r.json(); }).then(function (j) { return j.text; });
+  }
+  function reinstall() {
+    var image = v('image') || (s.stick && s.stick.image);
+    if (confirm('ERASE Linux on ' + s.stick.dev + ' and install ' + image + '?')) run('reinstall', { image: v('image') });
+  }
+  function dataBoot() {
+    if (s.fat) return run('data-boot');
+    save('data/ps5-install.txt', v('conf')).then(function (j) { if (!j.error) run('data-boot'); });
+  }
+  function loadCmdline() { load(v('which')).then(function (t) { $('cmdline').value = t || ''; }); }
+
+  function show() {
+    var has = function (f) { return s.data.indexOf(f) >= 0; };
+    $('status').textContent = 'v' + s.version + ' · http://' + s.ip + ':8085 · up ' + s.uptime + ' s' + (s.job ? ' · running ' + s.job : '');
+    $('boot').textContent = s.fat ? 'Boots from the stick (' + s.fat + ').'
+      : has('bzImage') ? 'No stick: boots from /data/ps5-linux.'
+      : 'Nothing to boot yet: no stick with bzImage, nothing in /data/ps5-linux.';
+    $('stick').textContent = s.stick
+      ? s.stick.dev + ', ' + s.stick.mib + ' MiB · ' + (s.stick.image || s.stick.image_error)
+      : s.stick_error;
+    $('data').textContent = '/data/ps5-linux: ' + (s.data.join(', ') || 'empty') + '. ' + (s.fat
+      ? 'Copies the boot files from the stick, for Linux on the M.2 SSD (its cmdline.txt needs ps5boot.root=).'
+      : 'Takes the kernel and the installer from the image below; the next Linux start ERASES an M.2 SSD with no Linux and installs it. '
+        + (s.wifi ? 'Wi-Fi: ' + s.wifi + ' (from the PS5 settings), or ethernet.' : 'Plug in ethernet, or set wifi_ssid= and wifi_psk=.'));
+    $('conf-box').style.display = s.fat ? 'none' : '';
+    $('data-boot').textContent = s.fat ? 'Copy from the stick' : 'Save and get the boot files';
+    $('which').options[1].disabled = !s.fat;
+    var dev = s.stick && s.stick.dev;
+    if (dev != lastDev) {
+      lastDev = dev;
+      $('image').value = (s.stick && s.stick.image) || '';
+    }
+    buttons();
+    if (!filled) {
+      filled = true;
+      load('data/ps5-install.txt').then(function (t) { $('conf').value = t || 'image=ghcr.io/eseiker/ps5-bazzite:latest\n'; });
+      if (s.fat && !has('cmdline.txt')) $('which').value = 'stick/cmdline.txt';
+      loadCmdline();
+    }
+  }
+  var polling = false;
+  function poll() {
+    if (polling) return;
+    polling = true;
+    fetch('/api/log?from=' + next).then(function (r) { return r.json(); }).then(function (j) {
+      polling = false;
+      var el = $('log');
+      if (j.lines.length) { el.textContent += j.lines.join('\n') + '\n'; el.scrollTop = el.scrollHeight; }
+      next = j.next;
+      if (j.job || job) showJob(j.job, j.progress);
+    }).catch(function () { polling = false; });
+  }
+  function status() {
+    fetch('/api/status').then(function (r) { return r.json(); }).then(function (j) { s = j; show(); })
+      .catch(function () { $('status').textContent = 'offline'; });
+  }
+  poll(); status();
+  setInterval(poll, 1000); setInterval(status, 3000);
+</script>
