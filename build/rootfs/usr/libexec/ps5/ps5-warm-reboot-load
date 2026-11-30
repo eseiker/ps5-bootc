@@ -3,6 +3,8 @@
 # goes through stage-1 like a cold boot (after ps5-linux-tools'
 # ps5-linux-warm-reboot.sh). No FAT (booted from /data): the running
 # kernel and the deployment's stage-1. Missing files: firmware reboot.
+# `systemctl reboot ps5`: a firmware reboot, back to the PS5 OS.
+[ "$(cat /run/systemd/reboot-param 2>/dev/null)" = ps5 ] && exit 0
 B=/boot/efi
 if [ -f "$B/bzImage" ] && [ -f "$B/initrd.img" ] && [ -f "$B/cmdline.txt" ]; then
     kernel="$B/bzImage" initrd="$B/initrd.img"
