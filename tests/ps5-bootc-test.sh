@@ -1,8 +1,9 @@
 #!/bin/bash
 # The ps5-bootc payload built for the host, with a stand-in registry (that
-# redirects the blob and cuts its first download off) and a stand-in PS5
-# file system: the stick's image from its ext4, a reinstall and what must
-# not write, the boot files into /data from the image and from the stick.
+# redirects the disk blob and cuts its first download off) and a stand-in
+# PS5 file system: the stick's image from its ext4, a reinstall and what must
+# not write, the boot files into /data from ps5-boot and from the stick,
+# updating them, and the installer settings when Linux starts.
 # Needs cargo, python3, curl, jq, cpio, zstd, fdisk, e2fsprogs, dosfstools,
 # mtools.
 set -euo pipefail
@@ -14,7 +15,8 @@ trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$W"' EXIT
 cd "$W"
 
 "$ROOT/payload/ps5-bootc/deps.sh"
-(cd "$ROOT/payload/ps5-bootc" && cargo build --release --locked -q)
+printf '\177ELF stand-in' > loader.elf
+(cd "$ROOT/payload/ps5-bootc" && PS5_BOOTC_LOADER="$W/loader.elf" cargo build --release --locked -q)
 BIN="$ROOT/payload/ps5-bootc/target/release/ps5-bootc"
 fails() { if "$@"; then echo "expected to fail: $*" >&2; exit 1; fi; }
 
@@ -64,10 +66,16 @@ stick() { cp "$1" fs/dev/da0p1; }
 stick root.orig
 cp in/bzImage fs/mnt/usb0/
 
+# The boot files (ps5-boot), one layer each.
+mkdir boot
+cp in/bzImage in/initrd.img in/install.img in/cmdline.txt in/vram.txt boot/
+
 cat > registry.py <<'EOF'
-import http.server, json, os, sys, time
+import hashlib, http.server, json, os, sys, time
 blob = open("blob", "rb").read()
 cut = [True]
+def boot():
+    return {"sha256:" + hashlib.sha256(open("boot/" + n, "rb").read()).hexdigest(): n for n in sorted(os.listdir("boot"))}
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def send(self, code, body, extra=()):
@@ -83,6 +91,13 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send(200, b'{"token":"t"}')
         if self.headers.get("Authorization") != "Bearer t" and not p.startswith("/storage"):
             return self.send(401, b"{}")
+        if "/ps5-boot/manifests/" in p:
+            open("manifests.log", "a").write(p + "\n")
+            m = {"layers": [{"digest": d, "size": os.path.getsize("boot/" + n),
+                             "annotations": {"org.opencontainers.image.title": n}} for d, n in boot().items()]}
+            return self.send(200, json.dumps(m).encode())
+        if "/ps5-boot/blobs/" in p:
+            return self.send(200, open("boot/" + boot()[p.rsplit("/", 1)[1]], "rb").read())
         if "/manifests/" in p:
             m = {"layers": [{"digest": open("digest").read().strip(), "size": len(blob),
                              "annotations": {"org.opencontainers.image.title": "test.img.zst"}}]}
@@ -182,7 +197,7 @@ job data-boot
 for f in bzImage initrd.img vram.txt; do cmp "in/$f" "fs/data/ps5-linux/$f"; done
 grep -qx "ps5boot.root=LABEL=ps5root-m2 quiet" fs/data/ps5-linux/cmdline.txt
 
-echo "=== boot files and the installer from the image ==="
+echo "=== boot files and the installer from ps5-boot ==="
 rm -rf fs/mnt/usb0 fs/data
 fails job data-boot
 api file?name=data/ps5-install.txt -XPOST -d '{"text":"# ps5-install\nimage=ghcr.io/x/y:t\nwifi_ssid=net\nwifi_psk=secret"}'
@@ -195,9 +210,7 @@ head -c "$(($(stat -c %s fs/data/ps5-linux/initrd.img) - $(stat -c %s in/install
 cat conf
 grep -qx "image=ghcr.io/x/y:t" conf && grep -qx "wifi_psk=secret" conf && grep -q "^time=[0-9]" conf
 grep -qx "root=LABEL=ps5root rw console=tty0 ps5boot.root=LABEL=ps5root-m2" fs/data/ps5-linux/cmdline.txt
-dl="$(sed -n 's/^\([0-9]*\) of \([0-9]*\) MiB downloaded$/\1 \2/p' log | tail -1)"
-echo "downloaded $dl"
-[ "${dl% *}" -lt $((${dl#* } / 2)) ]
+grep -q '/ps5-boot/manifests/latest$' manifests.log
 
 echo "=== kept: cmdline.txt with a root, vram.txt ==="
 echo "ps5boot.root=LABEL=other mine" > fs/data/ps5-linux/cmdline.txt
@@ -205,6 +218,37 @@ echo 0x10 > fs/data/ps5-linux/vram.txt
 job data-boot
 grep -qx "ps5boot.root=LABEL=other mine" fs/data/ps5-linux/cmdline.txt
 grep -qx 0x10 fs/data/ps5-linux/vram.txt
+
+echo "=== Start Linux: the settings from ps5-install.txt as it is now ==="
+api file?name=data/ps5-install.txt -XPOST -d '{"text":"image=ghcr.io/x/y:t\ndryrun=1\nboot=pr-7"}'
+fails job linux
+grep -q "installer settings from ps5-install.txt" log
+settings() {
+  head -c "$(($(stat -c %s fs/data/ps5-linux/initrd.img) - $(stat -c %s boot/install.img)))" fs/data/ps5-linux/initrd.img |
+    cpio -i --quiet --to-stdout ps5-install.conf
+}
+cmp <(tail -c "$(stat -c %s boot/install.img)" fs/data/ps5-linux/initrd.img) boot/install.img
+settings | grep -qx dryrun=1
+[ "$(settings | grep -c '^time=')" = 1 ]
+
+echo "=== updating the boot files: the stick and /data ==="
+cp in/bzImage boot/bzImage && head -c 1M /dev/urandom >> boot/bzImage
+head -c 5M /dev/urandom | zstd -q -c > boot/install.img
+head -c 2M /dev/urandom > boot/initrd.img
+mkdir -p fs/mnt/usb0 && cp in/bzImage in/initrd.img in/cmdline.txt fs/mnt/usb0/
+job boot-files '{"ref":"pr-7"}'
+grep -q '/ps5-boot/manifests/pr-7$' manifests.log
+for f in bzImage initrd.img install.img; do cmp "boot/$f" "fs/mnt/usb0/$f"; done
+cmp in/cmdline.txt fs/mnt/usb0/cmdline.txt
+cmp boot/bzImage fs/data/ps5-linux/bzImage
+cmp <(tail -c "$(stat -c %s boot/install.img)" fs/data/ps5-linux/initrd.img) boot/install.img
+settings | grep -qx dryrun=1
+# /data copied from the stick: stage-1 alone.
+cp in/initrd.img fs/data/ps5-linux/initrd.img
+job boot-files '{"ref":"ghcr.io/eseiker/ps5-boot:pr-8"}'
+grep -q '/ps5-boot/manifests/pr-8$' manifests.log
+cmp boot/initrd.img fs/data/ps5-linux/initrd.img
+rm -rf fs/mnt/usb0
 
 echo "=== saving /data's cmdline.txt without a root adds the M.2's ==="
 api file?name=data/cmdline.txt -XPOST -d '{"text":"quiet"}'
@@ -214,12 +258,12 @@ grep -qx "ps5boot.root=LABEL=ps5root-m2" fs/data/ps5-linux/cmdline.txt
 
 cat log
 
-if [ -n "${GHCR_IMAGE:-}" ]; then
-  echo "=== the boot files of $GHCR_IMAGE from ghcr.io ==="
+if [ -n "${GHCR_BOOT:-}" ]; then
+  echo "=== the boot files $GHCR_BOOT from ghcr.io ==="
   kill %2 && wait %2 || true
   rm -rf fs/data
   PS5_BOOTC_FS="$W/fs" serve
-  api file?name=data/ps5-install.txt -XPOST -d "{\"text\":\"image=$GHCR_IMAGE\"}"
+  api file?name=data/ps5-install.txt -XPOST -d "{\"text\":\"image=ghcr.io/x/y\nboot=$GHCR_BOOT\"}"
   job data-boot || { cat log; exit 1; }
   cat log
   [ "$(dd if=fs/data/ps5-linux/bzImage bs=1 skip=$((0x202)) count=4 status=none)" = HdrS ]

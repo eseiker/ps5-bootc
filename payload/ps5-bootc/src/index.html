@@ -55,6 +55,13 @@
   </section>
 
   <section>
+    <h2>Boot files</h2>
+    <div class="dim">Kernel, stage-1 and installer from ghcr.io/eseiker/ps5-boot (latest from main, pr-N from a pull request) onto the stick and into /data/ps5-linux. cmdline.txt and vram.txt stay.</div>
+    <label>Tag <input id="boot-ref" placeholder="latest"></label>
+    <button id="boot-files" onclick="run('boot-files', { ref: v('boot-ref') })">Update boot files</button>
+  </section>
+
+  <section>
     <h2>Kernel command line</h2>
     <select id="which" onchange="loadCmdline()">
       <option value="data/cmdline.txt">/data/ps5-linux/cmdline.txt</option>
@@ -76,7 +83,7 @@
       .then(function (r) { return r.json(); })
       .then(function (j) { if (j.error) alert(j.error); return j; });
   }
-  var names = { linux: 'Starting Linux', reinstall: 'Reinstalling the stick', 'data-boot': 'Getting the boot files' };
+  var names = { linux: 'Starting Linux', reinstall: 'Reinstalling the stick', 'data-boot': 'Getting the boot files', 'boot-files': 'Updating the boot files' };
   function run(name, args) {
     showJob(name, null);
     return post('/api/' + name, args).then(function (j) { if (j.error) showJob(null, null); return j; });
@@ -87,7 +94,7 @@
   }
   function mib(b) { return Math.round(b / 1048576); }
   function buttons() {
-    ['linux', 'reinstall', 'data-boot'].forEach(function (id) { $(id).disabled = !!job || (id == 'reinstall' && !s.stick); });
+    ['linux', 'reinstall', 'data-boot', 'boot-files'].forEach(function (id) { $(id).disabled = !!job || (id == 'reinstall' && !s.stick); });
   }
   function showJob(name, p) {
     job = name;
@@ -132,7 +139,7 @@
       : s.stick_error;
     $('data').textContent = '/data/ps5-linux: ' + (s.data.join(', ') || 'empty') + '. ' + (s.fat
       ? 'Copies the boot files from the stick, for Linux on the M.2 SSD (its cmdline.txt needs ps5boot.root=).'
-      : 'Takes the kernel and the installer from the image below; the next Linux start ERASES an M.2 SSD with no Linux and installs it. '
+      : 'Takes the kernel and the installer from ghcr.io/eseiker/ps5-boot (boot= picks a tag); the next Linux start ERASES an M.2 SSD with no Linux and installs the image= below. '
         + (s.wifi ? 'Wi-Fi: ' + s.wifi + ' (from the PS5 settings), or ethernet.' : 'Plug in ethernet, or set wifi_ssid= and wifi_psk=.'));
     $('conf-box').style.display = s.fat ? 'none' : '';
     $('data-boot').textContent = s.fat ? 'Copy from the stick' : 'Save and get the boot files';

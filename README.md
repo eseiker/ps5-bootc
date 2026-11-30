@@ -110,16 +110,26 @@ stick can come out.
 1. Format the SSD in PS5 OS.
 2. In the `ps5-bootc` payload, under "Without a stick", set `image=` in
    `ps5-install.txt` and get the boot files: the kernel and the installer
-   from that image's disk image on ghcr.io. `wifi_ssid=` and `wifi_psk=`
-   lines are optional; otherwise PS5 OS's Wi-Fi is used.
+   from `ghcr.io/eseiker/ps5-boot` (`boot=` picks a tag). `wifi_ssid=`
+   and `wifi_psk=` lines are optional; otherwise PS5 OS's Wi-Fi is used.
 3. Start Linux with ethernet or that Wi-Fi. After a 30 s
    countdown (turn the PS5 off to keep the SSD) it partitions the SSD,
    installs and boots the image. Progress is on screen and at
    `http://<the PS5's address>/`.
 
-It only writes an SSD with no finished install. Run again, the payload
-brings the kernel and stage-1 in `/data/ps5-linux/` up to date. Linux
-cannot read `/data`: to change `cmdline.txt` there, use the payload.
+It only writes an SSD with no finished install. Start Linux rewrites the
+installer's settings from `ps5-install.txt`, so taking out `dryrun=1` takes
+effect without getting the boot files again. Linux cannot read `/data`: to
+change `cmdline.txt` there, use the payload.
+
+### Trying stage-1 and the installer
+
+`ghcr.io/eseiker/ps5-boot` holds the boot files alone (`bzImage`,
+`initrd.img`, `install.img`, `cmdline.txt`, `vram.txt`): `:latest` from
+main, `:pr-<n>` from a pull request that changes `stage1/` or `build/m2/`,
+minutes after a push. The payload's "Boot files" writes the first three to
+the stick and `/data/ps5-linux/`, keeping `cmdline.txt` and the
+installer's settings.
 
 ## PS5 Pro
 

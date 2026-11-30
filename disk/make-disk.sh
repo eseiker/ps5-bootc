@@ -83,10 +83,8 @@ cp "$IMG_MNT/usr/lib/ps5-boot/stage1.img" "$MNT/boot-fat/initrd.img"
 if [ -f "$IMG_MNT/usr/lib/ps5-boot/installer.img" ]; then
     cp "$IMG_MNT/usr/lib/ps5-boot/installer.img" "$MNT/boot-fat/install.img"
 fi
-cp "$HERE/vram.txt" "$MNT/boot-fat/vram.txt"
-# ps5-linux-image's cmdline.txt. Stage-1 drops root= and adds the rest.
-echo "root=LABEL=ps5root rw rootwait console=ttyTitania0 console=tty0 video=DP-1:1920x1080@60 mitigations=off idle=halt preempt=full" \
-    > "$MNT/boot-fat/cmdline.txt"
+# cmdline.txt: ps5-linux-image's. Stage-1 drops root= and adds the rest.
+cp "$HERE/vram.txt" "$HERE/cmdline.txt" "$MNT/boot-fat/"
 ls -la "$MNT/boot-fat"
 umount "$MNT/boot-fat"
 
