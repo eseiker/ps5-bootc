@@ -1,14 +1,4 @@
-//! PS5 stage-1: find the bootc root, pick a BLS entry, kexec into it.
-//!   ps5boot.root=SPEC  LABEL=, UUID=, PARTLABEL=, /dev/...; default LABEL=ps5root,
-//!                      after 10 s LABEL=ps5root-m2 (root= is the loader's)
-//!   ps5boot.entry=N    1 = default, 2 = rollback, ...
-//!   ps5boot.wait=SEC   default 30, 10 with the installer
-//!   ps5boot.shell
-//! Other arguments are added to the entry's, unless it has them.
-//! `ps5boot load`, in the booted system: loads stage-1 for the next reboot.
-//! Test hooks: PS5BOOT_CMDLINE, PS5BOOT_PCI (for /sys/bus/pci/devices),
-//! PS5BOOT_KEXEC (a kexec(8) to run instead of the syscalls), PS5BOOT_EFI
-//! (for /boot/efi).
+//! PS5 stage-1: finds the root, picks a BLS entry, kexecs into it (README).
 
 use boot_loader_spec::{BLSEntry, BLSValue};
 use libblkid_rs::{BlkidCache, evaluate_spec};
@@ -34,7 +24,6 @@ macro_rules! log {
     ($($a:tt)*) => { println!("ps5boot: {}", format!($($a)*)) };
 }
 
-/// Back to the shell in init, which says it and opens a shell.
 fn fail(msg: impl std::fmt::Display) -> ! {
     log!("{msg}");
     exit(1)
@@ -71,7 +60,7 @@ fn opts() -> Opts {
             ("ps5boot.entry", Some(v)) => o.entry = v.parse().unwrap_or(1),
             ("ps5boot.wait", Some(v)) => o.wait = v.parse().ok(),
             ("ps5boot.shell", None) => o.shell = true,
-            // The entry's own. "--" would hand the rest to systemd.
+            // "--" would hand the rest to systemd.
             ("--" | "rw" | "ro" | "rootwait", None) => {}
             (
                 "root" | "rootflags" | "rootfstype" | "ostree" | "init" | "rdinit" | "initrd"
@@ -88,7 +77,6 @@ fn find(spec: &str) -> Option<PathBuf> {
     evaluate_spec(spec, None).ok().filter(|d| d.exists())
 }
 
-/// The payload's installer; with no network it reboots after 5 s.
 fn run_installer(root: &str) -> bool {
     match Command::new(INSTALLER)
         .args(["auto", root])
@@ -110,7 +98,6 @@ fn run_installer(root: &str) -> bool {
 }
 
 fn find_root(o: &Opts) -> PathBuf {
-    // No ps5boot.root=: the stick's root, else the M.2 SSD's.
     let (mut root, mut fallback) = match &o.root {
         Some(r) => (r.clone(), None),
         None => (
@@ -118,16 +105,14 @@ fn find_root(o: &Opts) -> PathBuf {
             Some("LABEL=ps5root-m2".to_string()),
         ),
     };
-    // From the ps5-bootc payload's initrd. The SSD shows up at once.
+    // The SSD shows up at once.
     let mut install = Path::new(INSTALLER).exists() && Path::new(INSTALL_CONF).exists();
     let wait = o.wait.unwrap_or(if install { 10 } else { 30 });
     if install {
-        // Only stick-less boots have it: the root is on the M.2 SSD.
         if let Some(f) = fallback.take() {
             root = f;
         }
         let conf = fs::read_to_string(INSTALL_CONF).unwrap_or_default();
-        // dryrun=1: the installer only tries the network, then this boots on.
         if conf
             .lines()
             .any(|l| l.starts_with("dryrun=") && !l.starts_with("dryrun=0"))
@@ -144,7 +129,6 @@ fn find_root(o: &Opts) -> PathBuf {
         if let Some(dev) = find(&root) {
             return dev;
         }
-        // A stick can take seconds to show up.
         if let Some(f) = fallback.as_ref().filter(|_| i >= 10)
             && let Some(dev) = find(f)
         {
@@ -233,7 +217,6 @@ fn vercmp(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// The entry with the highest version is the default.
 fn entries(dir: &Path) -> Vec<(PathBuf, BLSEntry)> {
     let mut v: Vec<_> = fs::read_dir(dir)
         .map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>())
@@ -253,7 +236,7 @@ fn entries(dir: &Path) -> Vec<(PathBuf, BLSEntry)> {
     v
 }
 
-/// Paths are relative to the /boot filesystem, which may be a directory.
+/// Relative to /boot, which may be a directory of the root.
 fn resolve(p: &str) -> Option<PathBuf> {
     let p = p.trim_start_matches('/');
     [Path::new(MNT).join("boot").join(p), Path::new(MNT).join(p)]
@@ -294,7 +277,6 @@ fn has_viola(dir: &Path, like: Option<&Path>) -> bool {
     })
 }
 
-/// The firmware as a cpio, padded to 512 bytes, then the deployment's initramfs.
 fn viola_initrd(fw: &Path, initrd: &Path, out: &Path) -> io::Result<()> {
     let mut items = vec![];
     for d in [
@@ -364,14 +346,10 @@ fn kexec(kernel: &Path, initrd: &Path, cmdline: &str) -> io::Result<()> {
     Err(io::Error::last_os_error())
 }
 
-/// For ps5-warm-reboot.service, as the system goes down: the FAT's bzImage,
-/// stage-1 and cmdline.txt, so a reboot goes through stage-1 like a cold
-/// boot (a firmware reboot leaves a PS5 at "no signal"). No FAT (booted
-/// from /data): the running kernel and the deployment's stage-1.
+/// A firmware reboot leaves a PS5 at "no signal": reboots kexec into stage-1.
 fn load() -> Result<(), String> {
     let b = PathBuf::from(std::env::var("PS5BOOT_EFI").unwrap_or_else(|_| "/boot/efi".into()));
     let (mut kernel, mut initrd) = (b.join("bzImage"), b.join("initrd.img"));
-    // cmdline.txt may have been edited on another computer: no CR or newlines.
     let fat = fs::read_to_string(b.join("cmdline.txt")).ok();
     let args = match fat.filter(|_| kernel.is_file() && initrd.is_file()) {
         Some(c) => c.split_whitespace().collect::<Vec<_>>().join(" "),
@@ -466,8 +444,7 @@ fn boot() {
         );
     };
 
-    // Bluetooth pairings from the loader (from /data, which Linux cannot read),
-    // for ps5-bt-sync-stage1.service.
+    // From the loader: Linux cannot read /data.
     if Path::new(BT_SYNC).exists() {
         keep(
             "the Bluetooth pairings",
@@ -478,8 +455,7 @@ fn boot() {
         let _ = fs::remove_file(BT_SYNC);
     }
 
-    // PS5 Pro: amdgpu loads the Viola firmware from the deployment's initramfs,
-    // so put it in front as a cpio. Keep a copy in /var for warm reboots.
+    // amdgpu loads it from the initramfs; /var keeps a copy for warm reboots.
     if is_pro() {
         let fw = Path::new("/lib/firmware/amdgpu");
         let kept = var
@@ -519,7 +495,6 @@ fn boot() {
         }
     }
 
-    // First PS5's IW620 firmware from /data, for ps5-stage-firmware.service.
     let iw = Path::new("/lib/firmware").join(IW620);
     let iw_to = format!("lib/ps5-bootc/firmware/{IW620}");
     if iw.metadata().is_ok_and(|m| m.len() > 0)

@@ -1,6 +1,4 @@
 //! ps5-m2-install: puts a ps5-bootc install on the PS5's M.2 SSD.
-//! Env (tests): PS5_M2_DISK, PS5_M2_PART, PS5_M2_EFI (none: leave the FAT
-//! alone), PS5_M2_MODULES, PS5_M2_STAGE1, PS5_BOOTC_REGISTRY, PS5_BOOTC_CA.
 mod auto;
 
 use ps5_image::registry::{Image, find, partition, write_partition};
@@ -25,8 +23,7 @@ the USB stick.
   --dry-run    install: only look IMAGE up on ghcr.io";
 
 const LABEL: &str = "ps5root-m2";
-/// ps5-linux-tools' m2_init layout: PS5 OS keeps the first 32 MiB and the
-/// last 34224 sectors; 32 entries of 128 bytes.
+/// ps5-linux-tools' m2_init layout: PS5 OS keeps the first 32 MiB and the last 34224 sectors.
 const MBR_LBA: u64 = 65536;
 const TAIL: u64 = 34224;
 const ENTRIES: u64 = 32;
@@ -44,7 +41,6 @@ unsafe extern "C" {
 
 type Res<T = ()> = Result<T, String>;
 
-/// The installer's log file, which it serves.
 static LOG_FILE: OnceLock<File> = OnceLock::new();
 
 fn out(line: &str) {
@@ -106,7 +102,6 @@ fn confirm(yes: bool, what: &str) -> Res {
     (answer.trim() == "ERASE").then_some(()).ok_or_else(|| "nothing written".into())
 }
 
-/// /sys/class/block/<name>/<file> of a device node.
 fn sysfs(dev: &str, file: &str) -> Option<String> {
     let name = fs::canonicalize(dev).ok()?.file_name()?.to_string_lossy().into_owned();
     fs::read_to_string(format!("/sys/class/block/{name}/{file}")).ok().map(|s| s.trim().to_string())
@@ -118,7 +113,7 @@ struct Dev {
     block: bool,
 }
 
-/// Exclusively, for a block device: busy while anything on it is mounted.
+/// O_EXCL on a block device: busy while anything on it is mounted.
 fn open(path: &str, missing: &str) -> Res<Dev> {
     let block = fs::metadata(path).map_err(|_| format!("no {path}: {missing}"))?.file_type().is_block_device();
     let mut o = OpenOptions::new();
@@ -138,7 +133,6 @@ fn disk_path() -> String {
     env("PS5_M2_DISK").unwrap_or_else(|| "/dev/nvme0n1".into())
 }
 
-/// The SSD and its last LBA before what PS5 OS keeps at the end.
 fn open_disk() -> Res<(Dev, u64)> {
     let path = disk_path();
     let d = open(&path, "is the M.2 SSD in?")?;
@@ -168,7 +162,6 @@ fn crc32(b: &[u8]) -> u32 {
     !b.iter().fold(!0u32, |c, &x| (0..8).fold(c ^ x as u32, |c, _| if c & 1 != 0 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 }))
 }
 
-/// A random (version 4) GUID as GPT stores it.
 fn guid() -> Res<[u8; 16]> {
     let mut g = [0; 16];
     File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut g)).map_err(|e| format!("/dev/urandom: {e}"))?;
@@ -224,8 +217,7 @@ fn init(yes: bool) -> Res {
         put(&mut h, 16, crc as u64, 4);
         h
     };
-    // Protective MBR, as m2_init writes it: one 0xEE partition from the
-    // GPT header to the end of the GPT area.
+    // Protective MBR as m2_init writes it.
     let mut mbr = vec![0; 512];
     mbr[446 + 4] = 0xee;
     put(&mut mbr, 446 + 8, MBR_LBA + 1, 4);
@@ -369,11 +361,9 @@ fn install(image: Option<&str>, yes: bool, dry: bool) -> Res {
     Ok(())
 }
 
-/// bootc wrote root=LABEL=ps5root into the BLS entries. ostree takes the
-/// kernel arguments of a new deployment from the current entry, so the
-/// new label stays across updates.
+/// ostree copies the current entry's arguments into new deployments, so the label sticks.
 fn set_root_label(part: &str) -> Res {
-    // A new directory only root can make: not one a user put a link at.
+    // Not /tmp: a user could have put a link there.
     let m = Path::new("/run").join(format!("ps5-m2-install.{}", std::process::id()));
     fs::create_dir_all("/run").and_then(|_| fs::create_dir(&m)).map_err(|e| format!("{}: {e}", m.display()))?;
     let dir = m.to_string_lossy().into_owned();

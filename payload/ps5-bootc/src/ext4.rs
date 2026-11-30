@@ -1,5 +1,4 @@
-//! Just enough ext4 to read the ostree .origin files: extents, linear
-//! directory blocks (htree directories read the same), no inline data.
+//! Just enough ext4 to read ostree's .origin files: extents, no inline data.
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 
@@ -33,7 +32,6 @@ impl Fs {
         Ok(buf[(off - base) as usize..][..n as usize].to_vec())
     }
 
-    /// Where a block starts; the numbers are the disk's, so they may not fit.
     fn block(&self, n: u64) -> Result<u64, String> {
         n.checked_mul(self.bs).ok_or_else(|| "ext4: bad block number".into())
     }
@@ -123,7 +121,6 @@ fn origin_ref(text: &str) -> Option<String> {
     Some(r.trim().to_string())
 }
 
-/// The image of the newest deployment, as `bootc status` shows it.
 pub fn image_ref(f: File) -> Result<String, String> {
     let fs0 = Fs { f, bs: 0, ipg: 0, isize: 0, dsize: 0, first: 0, is64: false };
     let sb = fs0.rd(1024, 1024)?;

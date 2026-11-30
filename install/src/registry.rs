@@ -1,6 +1,4 @@
-//! Artifacts on ghcr.io: disk images (ghcr.io/<owner>/<name>[:tag] is
-//! pushed as <name>-disk, one zstd layer) and the boot files (one layer
-//! per file, named by its title).
+//! ghcr.io: disk images (<name>-disk, one zstd layer) and boot files (a layer per file).
 use crate::log;
 use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
 use serde_json::Value;
@@ -18,7 +16,6 @@ fn agent() -> &'static ureq::Agent {
         let mut c = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_recv_response(Some(Duration::from_secs(30)));
-        // Tests behind a TLS-intercepting proxy.
         if let Some(pem) = std::env::var_os("PS5_BOOTC_CA").and_then(|p| std::fs::read(p).ok()) {
             let certs = ureq::tls::parse_pem(&pem)
                 .filter_map(|i| match i {
@@ -43,7 +40,6 @@ pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("{url}: {e}"))
 }
 
-/// PS5_BOOTC_REGISTRY: a stand-in for ghcr.io, for tests.
 fn registry() -> String {
     std::env::var("PS5_BOOTC_REGISTRY").unwrap_or_else(|_| "https://ghcr.io".into())
 }
@@ -103,12 +99,10 @@ fn layers(image: &str, disk: bool) -> Result<Vec<Blob>, String> {
     Ok(blobs)
 }
 
-/// The disk image of `image`.
 pub fn find(image: &str) -> Result<Blob, String> {
     layers(image, true)?.into_iter().next().ok_or_else(|| format!("{image} is not a disk image"))
 }
 
-/// Each layer of `image`, by its title, whole and checked.
 pub fn files(image: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
     layers(image, false)?
         .into_iter()
@@ -125,8 +119,7 @@ pub fn files(image: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
         .collect()
 }
 
-/// The blob as one stream: reconnects with Range where a connection ends,
-/// with a new token where the old one expired.
+/// Resumes with Range, and gets a new token when the old one expires.
 pub struct BlobReader<'a> {
     blob: &'a Blob,
     auth: String,
@@ -163,7 +156,6 @@ impl<'a> BlobReader<'a> {
         }
     }
 
-    /// After the whole blob: is it the one the registry named?
     pub fn verify(&self) -> Result<(), String> {
         if self.pos != self.blob.size {
             return Err(format!("download stopped at {} of {} bytes", self.pos, self.blob.size));
@@ -265,7 +257,7 @@ impl Read for BlobReader<'_> {
     }
 }
 
-/// The disk image: one zstd frame after another.
+/// One zstd frame after another.
 pub struct Image<'a> {
     pub src: BlobReader<'a>,
     dec: FrameDecoder,
@@ -310,8 +302,7 @@ impl Read for Image<'_> {
     }
 }
 
-/// The partition named `name` in the GPT, from the image's first MiB:
-/// (start, size) in bytes.
+/// (start, size) in bytes, from the GPT in the image's first MiB.
 pub fn partition(gpt: &[u8], name: &str) -> Result<(u64, u64), String> {
     let le = |p: &[u8]| p.iter().rev().fold(0u64, |v, &b| v << 8 | b as u64);
     let h = &gpt[512..];
@@ -319,7 +310,6 @@ pub fn partition(gpt: &[u8], name: &str) -> Result<(u64, u64), String> {
         return Err("the image has no GPT".into());
     }
     let (lba, num, size) = (le(&h[72..80]), le(&h[80..84]), le(&h[84..88]));
-    // The image is not ours to trust: no sums that wrap.
     let table = lba.checked_mul(512).filter(|t| size >= 128 && t.saturating_add(num * size) <= gpt.len() as u64);
     let table = table.ok_or("unexpected GPT layout")?;
     for i in 0..num {
@@ -337,10 +327,7 @@ pub fn partition(gpt: &[u8], name: &str) -> Result<(u64, u64), String> {
     Err(format!("the image has no {name} partition"))
 }
 
-/// Writes the partition at `start` (past the first MiB, which `img` has
-/// read) of `size` bytes to `dev`, all but its own first MiB, which it
-/// returns once the whole blob is in and checked. A thread writes, so the
-/// download doesn't wait.
+/// Writes all but the partition's first MiB, which it returns once the blob is checked.
 pub fn write_partition(img: &mut Image, start: u64, size: u64, dev: &File, name: &str) -> Result<Vec<u8>, String> {
     let io = |e: io::Error| format!("download: {e}");
     img.skip(start - img.pos).map_err(io)?;

@@ -1,6 +1,4 @@
-//! ps5-bootc: a web UI on the PS5 (port 8085, the PS5 browser and the LAN)
-//! to install and start ps5-bootc Linux. It starts ps5-linux-loader, built
-//! in, through the ELF loader on port 9021.
+//! ps5-bootc: a web UI on port 8085 to install and start ps5-bootc Linux.
 #[cfg(target_vendor = "sie")]
 use ps5_std_rt as _;
 
@@ -19,7 +17,6 @@ use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 const PORT: u16 = 8085;
-/// CI sets it to <Cargo version>+<run>-g<commit>.
 const VERSION: &str = match option_env!("PS5_BOOTC_VERSION") {
     Some(v) => v,
     None => env!("CARGO_PKG_VERSION"),
@@ -40,18 +37,16 @@ fn uptime() -> u64 {
     START.get_or_init(Instant::now).elapsed().as_secs()
 }
 
-/// Where the running job's download is; total 0 when it reads only part.
 pub fn progress(done: u64, total: u64, mib_s: f64) {
     STATE.lock().unwrap().progress = Some(json!({ "done": done, "total": total, "mib_s": mib_s }));
 }
 
 pub fn log(msg: &str) {
-    // stdout is the ELF loader's connection, which the sender may close.
+    // stdout is the ELF loader's connection, which may be closed.
     let _ = writeln!(std::io::stdout(), "{msg}");
     STATE.lock().unwrap().log.push(format!("[{:>5}] {msg}", uptime()));
 }
 
-/// A PS5 path; PS5_BOOTC_FS puts them all under a directory, for tests.
 pub fn sys(path: &str) -> PathBuf {
     match std::env::var_os("PS5_BOOTC_FS") {
         Some(root) => PathBuf::from(root).join(path.trim_start_matches('/')),
@@ -78,14 +73,13 @@ mod ps5os {
         let _ = ps5::Toast::new(msg).sub("ps5-bootc").send();
     }
 
-    /// Keeps PS5 OS from going to rest mode during a long job.
     pub fn power_tick() {
         unsafe { sceSystemServicePowerTick() };
     }
 
     pub fn open_browser() {
         static INIT: std::sync::Once = std::sync::Once::new();
-        // As Payload Manager does: priority 256, kept for the process.
+        // As Payload Manager does.
         INIT.call_once(|| {
             let mut prio: i32 = 256;
             unsafe { sceUserServiceInitialize(&mut prio as *mut i32 as *mut _) };
@@ -104,8 +98,7 @@ mod ps5os {
         (!s.is_empty() && !s.contains(['\r', '\n'])).then_some(s)
     }
 
-    /// SSID and passphrase of a Wi-Fi profile in PS5 OS's settings, the one
-    /// in use first. Key IDs as ps5-payload-dev/regdump lists them.
+    /// Key IDs from ps5-payload-dev/regdump.
     pub fn wifi() -> Option<(String, String)> {
         let profile = |n: i64, key: i64| (n - 1) * 0x10000 + key;
         let mut cur = 0;
@@ -146,7 +139,6 @@ fn main() {
     uptime();
     ps5_image::set_hooks(ps5_image::Hooks { log, progress, tick: power_tick });
     let Some(server) = listen() else {
-        // Another one is busy with a job.
         ps5os::open_browser();
         return;
     };
@@ -170,7 +162,7 @@ fn main() {
     workers.into_iter().for_each(|w| drop(w.join()));
 }
 
-/// The port; one already running steps aside unless it has a job.
+/// One already running steps aside unless it has a job.
 fn listen() -> Option<Server> {
     for _ in 0..20 {
         if let Ok(s) = Server::http(("0.0.0.0", PORT)) {
@@ -201,9 +193,8 @@ fn json_reply(code: u16, v: Value) -> Resp {
     reply(code, "application/json", v.to_string().into_bytes())
 }
 
-/// Only this UI may ask: a page of another site, in a browser on the LAN,
-/// can send requests here too. Its POSTs cannot be JSON, and a name it
-/// points at this address (DNS rebinding) is not an address.
+/// A page of another site can send requests here too. It cannot send JSON or
+/// our Origin, and a name it rebinds to this address is not an address.
 fn refused(req: &Request) -> Option<&'static str> {
     let header = |n: &'static str| req.headers().iter().find(|h| h.field.equiv(n)).map(|h| h.value.as_str());
     let host = header("Host").unwrap_or("");
@@ -215,7 +206,6 @@ fn refused(req: &Request) -> Option<&'static str> {
         return Some("open ps5-bootc by the PS5's IP address, not by a name");
     }
     let json = header("Content-Type").is_some_and(|c| c.starts_with("application/json"));
-    // Origin too: a browser sends it with every cross-site POST.
     let own = header("Origin").is_none_or(|o| o.strip_prefix("http://") == Some(host));
     (*req.method() == Method::Post && !(json && own)).then_some("not a request of the ps5-bootc page")
 }
@@ -272,7 +262,6 @@ fn handle(mut req: Request) {
     let _ = req.respond(res);
 }
 
-/// The files the UI edits.
 fn file_path(name: &str) -> Option<PathBuf> {
     match name {
         "data/cmdline.txt" | "data/ps5-install.txt" => Some(databoot::data_dir().join(&name[5..])),
@@ -351,7 +340,6 @@ fn start(name: &'static str, f: impl FnOnce() -> Result<(), String> + Send + 'st
     json_reply(200, json!({ "started": name }))
 }
 
-/// Sends ps5-linux-loader to the ELF loader on port 9021.
 fn start_linux() -> Result<(), String> {
     if let Err(e) = databoot::refresh_settings() {
         log(&format!("installer settings left as they were: {e}"));

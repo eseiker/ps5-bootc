@@ -1,10 +1,4 @@
-//! `ps5-m2-install auto <root>`: the stick-less installer, run by stage-1
-//! when LABEL=ps5root-m2 is missing. /ps5-install.conf (from the ps5-bootc
-//! payload): image=, time= (no RTC, TLS needs a clock), wifi_ssid=,
-//! wifi_psk=, dryrun=1 (only the network and ghcr.io; writes nothing).
-//! Only writes an SSD with no finished Linux on it. The log is on screen
-//! and at http://<address>:8085/, the ps5-bootc payload's port. Exit 2: no network; stage-1 reboots.
-//! Env (tests): PS5_M2_CONF, PS5_M2_NET (an interface that is up already).
+//! The stick-less installer stage-1 runs (README). Exit 2: no network, stage-1 reboots.
 use crate::{LABEL, Res, disk_path, env, init, install, log, sysfs};
 use ps5_image::registry::find;
 use std::fs::{self, File};
@@ -19,9 +13,7 @@ const CONF: &str = "/ps5-install.conf";
 const MODULES: &str = "/installer";
 pub const LOG: &str = "/tmp/ps5-install.log";
 const WPA_LOG: &str = "/tmp/wpa.log";
-/// As the ps5-bootc payload's: one address for the PS5, whichever OS runs.
 const PORT: u16 = 8085;
-/// The address udhcpc got, from dhcp_event.
 const ADDR: &str = "/tmp/ps5-install.addr";
 
 fn offline(msg: &str) -> ! {
@@ -93,8 +85,7 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// A module's parameters: amdgpu's from build/kargs.toml, modprobe.d's and
-/// the command line's `module.param=`. insmod reads none of them.
+/// insmod reads neither modprobe.d nor the command line. amdgpu's: build/kargs.toml.
 fn module_args(module: &str, modprobe: &str, cmdline: &str) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     if module == "amdgpu" {
@@ -112,7 +103,6 @@ fn module_args(module: &str, modprobe: &str, cmdline: &str) -> Vec<String> {
     args
 }
 
-/// amdgpu first, for the screen.
 fn load_modules() {
     let read = |f: &str| fs::read_to_string(format!("{MODULES}/{f}")).unwrap_or_default();
     let (modprobe, cmdline) = (read("modprobe.conf"), fs::read_to_string("/proc/cmdline").unwrap_or_default());
@@ -129,8 +119,6 @@ fn tag(blkid: &str, name: &str) -> String {
     blkid.split_once(&format!(" {name}=\"")).and_then(|(_, v)| v.split('"').next()).unwrap_or("").to_string()
 }
 
-/// Partitions an SSD with no Linux partition, after a countdown; one with
-/// ours must hold nothing or an install that did not finish.
 fn prepare_disk(image: &str) -> Res {
     let disk = disk_path();
     let part = format!("{disk}p1");
@@ -179,8 +167,6 @@ fn interfaces() -> Vec<String> {
     v
 }
 
-/// The interface that got an address, and the Wi-Fi one. Wi-Fi only with
-/// an SSID from PS5 OS or ps5-install.txt.
 fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>) {
     if let Some(up) = env("PS5_M2_NET") {
         return (up, None);
@@ -212,8 +198,7 @@ fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>) {
             }
         }
     }
-    // Five rounds: the cable when it has a link, then the Wi-Fi, which
-    // joins in the background meanwhile.
+    // The Wi-Fi joins in the background meanwhile.
     let me = me();
     let wired = interfaces().into_iter().filter(|n| Some(n) != wifi.as_ref());
     let all: Vec<String> = wired.chain(wifi.clone()).collect();
@@ -236,7 +221,7 @@ fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>) {
     offline(&format!("no network: check the Wi-Fi{ssid} or plug in the ethernet cable"))
 }
 
-/// As udhcpc's script: address, default route, DNS.
+/// udhcpc's script.
 pub fn dhcp_event(event: &str) {
     let var = |k: &str| std::env::var(k).unwrap_or_default();
     let (iface, ip) = (var("interface"), var("ip"));
@@ -283,7 +268,6 @@ fn page(path: &str) -> (&'static str, Vec<u8>) {
     }
 }
 
-/// `ps5-m2-install serve-log`: the log on the payload's port.
 pub fn serve_log() -> Res {
     let l = TcpListener::bind(("0.0.0.0", PORT)).map_err(|e| format!("port {PORT}: {e}"))?;
     for mut s in l.incoming().flatten() {
