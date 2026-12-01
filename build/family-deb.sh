@@ -15,10 +15,15 @@ install_ps5_kernel() {
     keep_dracut_drivers_we_have
 }
 
-install_systemd_boot() {
-    # debian-bootc wipes the apt lists, and its own repository can be down.
+# debian-bootc wipes the apt lists after every dpkg run, and its own
+# repository can be down.
+apt_install() {
     apt-get update || echo "::warning::apt-get update failed; installing from what it fetched"
-    dpkg -s systemd-boot-efi >/dev/null 2>&1 || apt-get install -y --no-install-recommends systemd-boot-efi ||
+    apt-get install -y --no-install-recommends "$@"
+}
+
+install_systemd_boot() {
+    dpkg -s systemd-boot-efi >/dev/null 2>&1 || apt_install systemd-boot-efi ||
         echo "::warning::no systemd-boot-efi: the composefs backend cannot install this image"
 }
 
@@ -27,10 +32,10 @@ ensure_first_user_setup() {
         echo "first user: GDM runs gnome-initial-setup"
         return
     fi
-    echo "first user: ps5-first-user on the console"
+    echo "first user: systemd-homed on the console"
+    apt_install sudo systemd-homed libnss-systemd libpam-systemd
     # Debian's sudoers lets the sudo group in.
-    dpkg -s sudo >/dev/null 2>&1 || apt-get install -y --no-install-recommends sudo
-    install_first_user_prompt
+    use_homed_firstboot sudo
 }
 
 ps5_kver() {

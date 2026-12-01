@@ -55,12 +55,13 @@ ensure_first_user_setup() {
         echo "first user: GDM runs gnome-initial-setup"
         return
     fi
-    # Onyx has GDM but no gnome-initial-setup: the unit runs before GDM.
-    echo "first user: ps5-first-user on the console"
+    # Onyx has GDM but no gnome-initial-setup; homed asks before GDM starts.
+    echo "first user: systemd-homed on the console"
     rpm -q sudo >/dev/null 2>&1 || alt_install sudo
+    command -v homectl >/dev/null || alt_install systemd-homed
     # ALT's sudo lets nobody in until this is on.
     control sudowheel enabled
-    install_first_user_prompt
+    use_homed_firstboot wheel
 }
 
 ps5_kver() {
