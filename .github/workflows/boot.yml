@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths: &paths
       - "stage1/**"
+      - "ps5boot/**"
       - "install/**"
       - "disk/cmdline.txt"
       - "disk/vram.txt"

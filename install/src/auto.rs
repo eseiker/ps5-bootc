@@ -12,7 +12,6 @@ use std::time::Duration;
 
 /// The payload's settings; the second from payloads before 0.2.8.
 const CONF: [&str; 2] = ["/ps5-bootc-install.conf", "/ps5-install.conf"];
-const MODULES: &str = "/installer";
 pub const LOG: &str = "/tmp/ps5-install.log";
 const WPA_LOG: &str = "/tmp/wpa.log";
 const PORT: u16 = 8085;
@@ -115,33 +114,9 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// insmod reads neither modprobe.d nor the command line. amdgpu's: 10-ps5.toml.
-fn module_args(module: &str, modprobe: &str, cmdline: &str) -> Vec<String> {
-    let mut args: Vec<String> = Vec::new();
-    if module == "amdgpu" {
-        args.push("dpm=0".into());
-    }
-    for l in modprobe.lines() {
-        if let Some((m, opts)) = l.split_once(char::is_whitespace)
-            && m == module
-        {
-            args.extend(opts.split_whitespace().map(String::from));
-        }
-    }
-    let prefix = format!("{}.", module.replace('-', "_"));
-    args.extend(cmdline.split_whitespace().filter_map(|a| a.strip_prefix(&prefix)).map(String::from));
-    args
-}
-
 fn load_modules() {
-    let read = |f: &str| fs::read_to_string(format!("{MODULES}/{f}")).unwrap_or_default();
-    let (modprobe, cmdline) = (read("modprobe.conf"), fs::read_to_string("/proc/cmdline").unwrap_or_default());
-    for m in read("modules.list").split_whitespace() {
-        let args = module_args(m, &modprobe, &cmdline);
-        let loaded = Command::new("insmod").arg(format!("{MODULES}/modules/{m}.ko")).args(&args).stderr(Stdio::null()).status();
-        if !loaded.is_ok_and(|s| s.success()) {
-            log(&format!("could not load {m}"));
-        }
+    for m in ps5_image::kmod::load("installer.list") {
+        log(&format!("could not load {m}"));
     }
 }
 
@@ -343,13 +318,6 @@ mod tests {
         assert_eq!(wpa_conf("a b", None), "network={\n  ssid=612062\n  key_mgmt=NONE\n}\n");
         assert!(wpa_conf("x", Some("pass \"word\"")).contains("\n  psk=\"pass \"word\"\"\n"));
         assert!(wpa_conf("x", Some(&"aB".repeat(32))).contains(&format!("\n  psk={}\n", "aB".repeat(32))));
-    }
-
-    #[test]
-    fn modules() {
-        let args = module_args("amdgpu", "amdgpu  dc=1\nmoal x=1\n", "quiet amdgpu.dpm=1 amdgpux.y=1");
-        assert_eq!(args, ["dpm=0", "dc=1", "dpm=1"]);
-        assert_eq!(module_args("snd-hda", "", "snd_hda.a=b"), ["a=b"]);
     }
 
     #[test]

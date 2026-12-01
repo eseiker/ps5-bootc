@@ -11,9 +11,17 @@ any bootc system.
 
 The PS5 loader starts `bzImage`, `initrd.img` and `cmdline.txt` from a FAT
 partition and knows nothing about bootc. So the FAT holds a fixed stage-1
-(the PS5 kernel and a small initramfs: busybox and `stage1/ps5boot` in
-Rust), which finds the root, picks the default BLS entry and kexecs into
-it.
+(the PS5 kernel and a small initramfs: busybox and `ps5boot` in
+Rust), which finds the root, picks a BLS entry and kexecs into it.
+
+Stage-1 shows a boot menu on the TV: every root's entries, the default
+one highlighted, booting it after 8 s without input. Any input stops the
+countdown; Up/Down (keyboard or d-pad) choose, Enter, cross or options
+boot, `c` on a keyboard opens a shell. Input: USB keyboards, a DualSense
+by cable, or by Bluetooth (press its PS button) when it is paired in the
+PS5 OS or in Linux. For it stage-1 loads amdgpu, so starts take a few
+seconds longer. There is no menu with `ps5boot.entry=` (also the
+payload's pick for one start), nor while the installer runs.
 
 ```
 p2 FAT  "boot"     bzImage, initrd.img (stage-1), cmdline.txt, vram.txt
@@ -44,6 +52,7 @@ The payload's Start Linux offers them, and its pick goes to the loader as
 stays. Without a USB drive there is no list, only the default and its
 rollback.
   Lasting ones belong in `build/rootfs/usr/lib/bootc/kargs.d/10-ps5.toml`.
+- `ps5boot.menu=` sets the menu's countdown in seconds; `0`: no menu.
 - `ps5boot.shell` opens a shell in stage-1 (serial console only).
 
 Keep the file: without it the loader falls back to its built-in command

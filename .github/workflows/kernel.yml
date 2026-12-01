@@ -10,6 +10,7 @@ on:
     paths:
       - "kernel/**"
       - "stage1/**"
+      - "ps5boot/**"
       - "install/**"
       - "tests/kernel-pin-test.sh"
       - ".github/workflows/kernel.yml"
@@ -64,7 +65,7 @@ jobs:
           fi
           [ -n "$ref" ]
           echo "patches_ref=$ref" >> "$GITHUB_OUTPUT"
-          files="$(find kernel stage1 install -type f | sort)"
+          files="$(find kernel stage1 ps5boot install -type f | sort)"
           if [ "$FLAVOR" = ogc ]; then
             # 7.3.5-ogc3.1.fc45.x86_64 -> v7.3.5-ogc3
             linux="$(skopeo inspect --no-tags docker://ghcr.io/ublue-os/bazzite:stable |

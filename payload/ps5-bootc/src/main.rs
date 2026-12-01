@@ -302,6 +302,7 @@ fn save_file(name: &str, text: &str) -> Resp {
     let text = match name {
         // Without a USB drive the root is on the M.2 SSD.
         "data/cmdline.txt" => databoot::with_root(text),
+        "usb/cmdline.txt" => format!("{}\n", databoot::one_line(text)),
         _ if text.ends_with('\n') || text.is_empty() => text.to_string(),
         _ => format!("{text}\n"),
     };

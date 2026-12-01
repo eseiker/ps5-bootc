@@ -9,7 +9,7 @@ IMAGE="localhost/ps5-installer-test:$$"
 trap 'rm -rf "$W"; "$PODMAN" rmi -f "$IMAGE" > /dev/null 2>&1' EXIT
 mkdir "$W/r"
 (cd "$W/r" && zstd -dc "$IMG" | cpio -id --quiet)
-for f in init installer/modules.list usr/bin/ps5-m2-install; do
+for f in init modules/installer.list usr/bin/ps5-m2-install; do
     [ -e "$W/r/$f" ] || { echo "missing /$f" >&2; exit 1; }
 done
 check='
