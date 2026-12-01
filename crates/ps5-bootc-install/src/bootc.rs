@@ -1,5 +1,5 @@
-//! Roots other than ext4: mkfs and `bootc install to-filesystem`, run in a
-//! small Fedora runtime (stage1/installer/runtime) unpacked into RAM.
+//! Roots other than ext4 on ostree: mkfs and `bootc install to-filesystem`,
+//! run in a small Fedora runtime (stage1/installer/runtime) unpacked into RAM.
 use crate::root::Root;
 use crate::{Res, env, log, out, run};
 use ps5_bootc_registry::{Image, find_layer};
@@ -113,7 +113,7 @@ fn set_label(dir: &Path, label: &str) -> Res {
 }
 
 /// root's file system on part with image on it, labelled once installed;
-/// then runs with it mounted.
+/// then runs with it mounted, or for composefs its deployment.
 pub fn install(image: &str, part: &str, r: &Root, then: impl FnOnce(&Path) -> Res) -> Res {
     let (fs, label, runtime) = (r.fs, r.label.as_str(), r.runtime.as_str());
     let root = Path::new(DIR);
@@ -138,7 +138,12 @@ pub fn install(image: &str, part: &str, r: &Root, then: impl FnOnce(&Path) -> Re
         let _ = fs::copy("/etc/resolv.conf", &resolv);
 
         log(&format!("making a {fs} file system on {part}"));
-        inside(root, &format!("mkfs.{fs}"), &["-f", part])?;
+        // composefs wants fs-verity, which ext4 has only when asked.
+        let mkfs: &[&str] = match fs {
+            "ext4" => &["-F", "-O", "verity"],
+            _ => &["-f"],
+        };
+        inside(root, &format!("mkfs.{fs}"), &[mkfs, &[part]].concat())?;
         let target = root.join("target");
         fs::create_dir_all(&target).map_err(|e| format!("{}: {e}", target.display()))?;
         let t = target.to_string_lossy().into_owned();
@@ -148,8 +153,13 @@ pub fn install(image: &str, part: &str, r: &Root, then: impl FnOnce(&Path) -> Re
         log(&format!("bootc install to-filesystem from {image}; the download goes straight onto {part}"));
         let (source, target_ref) = (format!("--source-imgref=registry:{image}"), format!("--target-imgref={image}"));
         let spec = format!("--root-mount-spec=LABEL={label}");
-        let mut args =
-            vec!["install", "to-filesystem", &source, &target_ref, &spec, "--bootloader=none", "--skip-fetch-check"];
+        let mut args = vec!["install", "to-filesystem", &source, &target_ref, &spec, "--skip-fetch-check"];
+        // composefs: entries and kernels go to the ESP on part's disk, with
+        // systemd-boot that kboot stands in for; ostree: entries in /boot.
+        args.extend(match r.composefs {
+            true => &["--composefs-backend", "--bootloader=systemd", "--generic-image"][..],
+            false => &["--bootloader=none"][..],
+        });
         if fs == "btrfs" {
             args.extend(["--karg", "rootflags=compress=zstd:1"]);
         }
@@ -158,11 +168,25 @@ pub fn install(image: &str, part: &str, r: &Root, then: impl FnOnce(&Path) -> Re
         args.push("/target");
         inside(root, "bootc", &args)?;
 
-        // bootc leaves it read-only; boot-efi.mount's mount point, as make-disk.sh.
+        // bootc leaves it read-only.
         run("mount", &["-o", "remount,rw", &t], 0)?;
-        fs::create_dir_all(target.join("boot/efi")).map_err(|e| format!("boot/efi: {e}"))?;
         set_label(&target, label)?;
-        then(&target)?;
+        if r.composefs {
+            let d = root.join("deployment");
+            fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+            inside(
+                root,
+                "bootc",
+                &["install", "mount", "--sysroot=/target", "--latest", "--read-only", "/deployment"],
+            )?;
+            let done = then(&d);
+            run("umount", &["-R", &d.to_string_lossy()], 0)?;
+            done?;
+        } else {
+            // boot-efi.mount's mount point, as make-disk.sh.
+            fs::create_dir_all(target.join("boot/efi")).map_err(|e| format!("boot/efi: {e}"))?;
+            then(&target)?;
+        }
         unsafe { libc::sync() };
         Ok(())
     })();

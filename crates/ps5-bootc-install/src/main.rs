@@ -33,7 +33,11 @@ drives too). Run it on a PS5 booted from the USB drive.
   --filesystem ext4|btrfs|xfs
                          install: the root's (default ext4); btrfs and xfs
                          go through bootc install in a runtime from ghcr.io
-  --label NAME           install: the root's label (default ps5root-m2)";
+  --label NAME           install: the root's label (default ps5root-m2)
+  --backend ostree|composefs
+                         install: bootc's backend (default ostree); composefs
+                         goes through bootc install and needs an ESP on the
+                         root's disk";
 
 const BLKRRPART: libc::Ioctl = 0x125f;
 
@@ -58,8 +62,8 @@ fn env(name: &str) -> Option<String> {
 
 fn main() {
     ps5_bootc_registry::set_hooks(ps5_bootc_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
-    let (mut yes, mut dry, mut fs, mut label, mut args) =
-        (false, false, "ext4".to_string(), M2_ROOT.to_string(), Vec::new());
+    let (mut yes, mut dry, mut fs, mut label, mut backend, mut args) =
+        (false, false, "ext4".to_string(), M2_ROOT.to_string(), String::new(), Vec::new());
     let mut argv = std::env::args().skip(1);
     while let Some(a) = argv.next() {
         match a.as_str() {
@@ -69,6 +73,8 @@ fn main() {
             _ if a.starts_with("--filesystem=") => fs = a["--filesystem=".len()..].to_string(),
             "--label" => label = argv.next().unwrap_or_default(),
             _ if a.starts_with("--label=") => label = a["--label=".len()..].to_string(),
+            "--backend" => backend = argv.next().unwrap_or_default(),
+            _ if a.starts_with("--backend=") => backend = a["--backend=".len()..].to_string(),
             "-h" | "--help" => {
                 println!("{USAGE}");
                 exit(0);
@@ -80,7 +86,7 @@ fn main() {
         _ if unsafe { libc::geteuid() } != 0 => Err("run as root".into()),
         ["init"] => m2::init(yes),
         ["install", ref image @ ..] if image.len() < 2 => {
-            Root::new(&fs, &label, None).and_then(|r| m2::install(image.first().copied(), yes, dry, &r))
+            Root::new(&fs, &label, &backend, None).and_then(|r| m2::install(image.first().copied(), yes, dry, &r))
         }
         ["auto", root] => auto::run(root),
         ["serve-log"] => auto::serve_log(),

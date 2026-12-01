@@ -105,6 +105,11 @@
       <button onclick="saveInstaller()">Save</button>
     </section>
     <section>
+      <h2>bootc backend</h2>
+      <select id="backend" onchange="saveBackend()"><option>ostree</option><option>composefs</option></select>
+      <div class="dim note">For installs to the USB drive. composefs puts the kernels and boot entries on the FAT partition and always goes through the installer at the next start of Linux. Not for the M.2 SSD yet: it has no ESP.</div>
+    </section>
+    <section>
       <h2>Boot files</h2>
       <div class="dim note">Kernel, stage-1 and installer from <span id="boot-repo"></span>: latest is from main, pr-N from a pull request. Updating writes them to the USB drive and <span class="data-dir"></span>; cmdline.txt and vram.txt stay.</div>
       <label>Tag <input id="boot-ref" placeholder="latest"></label>
@@ -272,6 +277,7 @@
       ? s.usb.dev + ', ' + s.usb.mib + ' MiB, now ' + (s.usb.image ? short(s.usb.image) : 'unknown (' + s.usb.image_error + ')') + '. Writes the image over the Linux on the USB drive; its boot files and cmdline.txt stay.'
       : 'No USB drive with Linux on it (' + s.usb_error + '). Write a disk image to one on a computer first, or install to the M.2 SSD.';
     if (s.usb && v('filesystem') != 'ext4') $('usb-info').textContent += ' PS5 OS cannot make ' + v('filesystem') + ': it empties the root, and the next start of Linux installs the image (needs ethernet or a Wi-Fi).';
+    else if (s.usb && v('backend') == 'composefs') $('usb-info').textContent += ' composefs (Advanced): it empties the root, and the next start of Linux installs the image (needs ethernet or a Wi-Fi).';
     var net = i.wifi_ssid ? 'the Wi-Fi ' + i.wifi_ssid : s.wifi ? 'the Wi-Fi ' + s.wifi + ' (from the PS5 settings)' : null;
     $('m2-info').textContent = mode == 'keep' ? ''
       : 'The installer needs ethernet' + (net ? ' or ' + net : '; or set a Wi-Fi under Advanced') + '.'
@@ -283,13 +289,14 @@
 
   function reinstall() {
     var image = imageValue() || (s.usb && s.usb.image);
-    var fs = v('filesystem');
-    if (confirm('ERASE Linux on ' + s.usb.dev + ' and install ' + image + ' as ' + fs + '?')) run('reinstall', { image: imageValue(), filesystem: fs });
+    var fs = v('filesystem'), backend = v('backend');
+    if (confirm('ERASE Linux on ' + s.usb.dev + ' and install ' + image + ' as ' + fs + ' on ' + backend + '?')) run('reinstall', { image: imageValue(), filesystem: fs, backend: backend });
   }
   function dataBoot() {
     if (mode == 'keep') return run('data-boot', { install: false });
     var image = imageValue();
     if (!image) return alert('Pick an image.');
+    if (v('backend') == 'composefs') return alert('composefs installs to the USB drive only so far. Pick ostree under Advanced.');
     post('/api/settings', { image: image, filesystem: v('filesystem') }).then(function (j) {
       if (j.error) return;
       if (s.installer) status(); else run('data-boot', { install: true });
@@ -298,6 +305,9 @@
   function saveInstaller() {
     var ssid = v('wifi-ssid'), psk = v('wifi-psk');
     post('/api/settings', { dryrun: $('dryrun').checked, wifi_ssid: ssid, wifi_psk: psk || (ssid ? null : ''), label: v('label').trim() }).then(function () { $('wifi-psk').value = ''; status(); });
+  }
+  function saveBackend() {
+    post('/api/settings', { backend: v('backend') }).then(function () { status(); });
   }
   function saveDataDir() {
     post('/api/settings', { data_dir: v('data-dir').trim() }).then(function () { status(); loadCmdline(); });
@@ -334,6 +344,7 @@
       $('dryrun').checked = i.dryrun;
       $('wifi-ssid').value = i.wifi_ssid || '';
       $('filesystem').value = i.filesystem || 'ext4';
+      $('backend').value = i.backend || 'ostree';
       $('label').value = i.label || '';
       $('boot-ref').value = i.boot || '';
       $('data-dir').value = s.data_dir == '/data/ps5-linux/' ? '' : s.data_dir;

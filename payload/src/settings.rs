@@ -89,7 +89,7 @@ pub fn save(args: &serde_json::Value) -> Result<(), String> {
     let path = conf_path();
     let mut lines: Vec<String> =
         std::fs::read_to_string(&path).unwrap_or_default().lines().map(str::to_string).collect();
-    for key in ["image", "boot", "dryrun", "wifi_ssid", "wifi_psk", "filesystem", "label", "data_dir"] {
+    for key in ["image", "boot", "dryrun", "wifi_ssid", "wifi_psk", "filesystem", "backend", "label", "data_dir"] {
         let v = match &args[key] {
             serde_json::Value::String(s) if key.starts_with("wifi") => s.clone(),
             serde_json::Value::String(s) if key == "image" => crate::images::normalize(s),
@@ -102,6 +102,9 @@ pub fn save(args: &serde_json::Value) -> Result<(), String> {
         }
         if key == "filesystem" && !["", "ext4", "btrfs", "xfs"].contains(&v.as_str()) {
             return Err(format!("filesystem {v}: ext4, btrfs or xfs"));
+        }
+        if key == "backend" && !["", "ostree", "composefs"].contains(&v.as_str()) {
+            return Err(format!("backend {v}: ostree or composefs"));
         }
         if key == "label" && (v.len() > 12 || !v.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))) {
             return Err(format!("label {v}: up to 12 letters, digits, -, _ or ."));

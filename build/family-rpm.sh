@@ -22,6 +22,12 @@ install_ps5_kernel() {
         { echo "kernel-uname-r is provided by: $providers" >&2; exit 1; }
 }
 
+# bootc's composefs backend installs systemd-boot, from the image, onto the ESP.
+install_systemd_boot() {
+    rpm -q systemd-boot-unsigned >/dev/null 2>&1 || dnf -y install systemd-boot-unsigned ||
+        echo "::warning::no systemd-boot-unsigned: the composefs backend cannot install this image"
+}
+
 ensure_first_user_setup() {
     # `bootc install` makes no user. All the setups run `usermod -G wheel`,
     # which only reads /etc/group.

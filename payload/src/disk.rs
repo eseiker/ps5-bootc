@@ -103,7 +103,7 @@ pub fn usb_image(root: &Root) -> Result<String, String> {
     })
 }
 
-pub fn reinstall(image: &str, fs: &str) -> Result<(), String> {
+pub fn reinstall(image: &str, fs: &str, backend: &str) -> Result<(), String> {
     let root = find_root()?;
     let dev = root.dev.display().to_string();
     let image = match image {
@@ -118,10 +118,15 @@ pub fn reinstall(image: &str, fs: &str) -> Result<(), String> {
             log(&format!("cannot save {LAST}: {e}"));
         }
     }
-    match fs {
-        "" | "ext4" => {}
-        "btrfs" | "xfs" => return in_linux(&root, &image, fs),
+    let fs = match fs {
+        "" => "ext4",
+        "ext4" | "btrfs" | "xfs" => fs,
         _ => return Err(format!("filesystem {fs}: ext4, btrfs or xfs")),
+    };
+    match backend {
+        "" | "ostree" if fs == "ext4" => {}
+        "" | "ostree" | "composefs" => return in_linux(&root, &image, fs, backend),
+        _ => return Err(format!("backend {backend}: ostree or composefs")),
     }
     let mut img = Image::new(&blob);
     let mut gpt = vec![0; 1 << 20];
@@ -146,7 +151,7 @@ pub fn reinstall(image: &str, fs: &str) -> Result<(), String> {
 }
 
 /// PS5 OS cannot make these: the installer in stage-1 does, at the next start.
-fn in_linux(root: &Root, image: &str, fs: &str) -> Result<(), String> {
+fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), String> {
     let dir = fat_dir().ok_or("the USB drive's FAT partition is not mounted")?;
     crate::registry::find_layer(&crate::registry::runtime())?;
     let files = crate::databoot::boot_files("")?;
@@ -157,7 +162,9 @@ fn in_linux(root: &Root, image: &str, fs: &str) -> Result<(), String> {
             cmdline::ROOT
         ));
     }
-    let (settings, ssid) = crate::settings::installer(&format!("image={image}\nfilesystem={fs}\ntarget=usb\n"));
+    let backend = if backend.is_empty() { "ostree" } else { backend };
+    let (settings, ssid) =
+        crate::settings::installer(&format!("image={image}\nfilesystem={fs}\nbackend={backend}\ntarget=usb\n"));
     let conf = crate::databoot::cpio(ps5_bootc_common::conf::INSTALL, settings.as_bytes());
     crate::databoot::write_in(&dir, "bzImage", &[&files["bzImage"]])?;
     crate::databoot::write_in(&dir, "initrd.img", &[&conf, &files["install.img"]])?;
@@ -171,8 +178,8 @@ fn in_linux(root: &Root, image: &str, fs: &str) -> Result<(), String> {
     f.write_all_at(&head, 0).and_then(|_| f.sync_all()).map_err(|e| format!("{}: {e}", root.dev.display()))?;
     let net = ssid.map_or(String::new(), |s| format!(" or in reach of the Wi-Fi {s}"));
     log(&format!(
-        "Start Linux with the ethernet cable in{net}: it installs {image} on the USB drive as {fs}, then boots it."
+        "Start Linux with the ethernet cable in{net}: it installs {image} on the USB drive as {fs} on {backend}, then boots it."
     ));
-    crate::toast(&format!("Start Linux to install {image} on the USB drive as {fs}."));
+    crate::toast(&format!("Start Linux to install {image} on the USB drive as {fs} on {backend}."));
     Ok(())
 }

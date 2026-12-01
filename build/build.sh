@@ -16,6 +16,7 @@ esac
 
 # ostree needs exactly one kernel in /usr/lib/modules.
 install_ps5_kernel
+install_systemd_boot
 ensure_first_user_setup
 KVER="$(ps5_kver)"
 [ -n "$KVER" ] && [ -f "/usr/lib/modules/$KVER/vmlinuz" ]
@@ -45,6 +46,9 @@ for c in findmnt lsblk blkid sfdisk partx resize2fs; do
     command -v "$c" >/dev/null || { echo "ps5-grow-root needs $c" >&2; exit 1; }
 done
 cp -RP /ctx/rootfs/. /
+# boot-efi.mount's mount point. ostree mounts the root's /boot over it; the
+# composefs backend's root is the image itself (bootc lint warns, no more).
+mkdir -p /boot/efi
 for u in system/bootloader-update system/greenboot-healthcheck \
     system/greenboot-set-rollback-trigger user/grub-boot-success; do
     [ -f "/usr/lib/systemd/$u.service" ] || continue
@@ -71,7 +75,11 @@ if [ -L /root ] && [ ! -e /root ]; then
     made_roothome="$(readlink -f /root)"
 fi
 # BlueBuild's bases lack ostree. Stage-1 puts the Pro's GPU firmware in here.
-DRACUT_NO_XATTR=1 dracut --no-hostonly --reproducible --force --add ostree \
+# bootc's own module mounts a composefs backend's root; it is opt-in.
+bootc_module=
+[ -d /usr/lib/dracut/modules.d/51bootc ] && bootc_module="--add bootc"
+# shellcheck disable=SC2086 # empty or two words
+DRACUT_NO_XATTR=1 dracut --no-hostonly --reproducible --force --add ostree $bootc_module \
     --add-drivers amdgpu --kver "$KVER" "$INITRAMFS"
 [ -n "$made_roothome" ] && rmdir "$made_roothome"
 lsinitrd "$INITRAMFS" > /tmp/initramfs.list
@@ -80,5 +88,11 @@ for f in usr/lib/systemd/systemd usr/lib/ostree/ostree-prepare-root \
     grep -q " $f\$" /tmp/initramfs.list ||
         { echo "initramfs for $KVER lacks $f" >&2; exit 1; }
 done
+if [ -n "$bootc_module" ]; then
+    grep -q ' usr/lib/bootc/initramfs-setup$' /tmp/initramfs.list ||
+        { echo "initramfs for $KVER lacks bootc's initramfs-setup" >&2; exit 1; }
+else
+    echo "::warning::bootc has no dracut module here: the composefs backend cannot boot this image"
+fi
 
 check_base_intact

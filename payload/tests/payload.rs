@@ -253,9 +253,22 @@ fn payload() {
     assert!(read(&p("fs/mnt/usb0/bzImage")) == read(&p("in/bzImage")));
     let initrd = read(&p("fs/mnt/usb0/initrd.img"));
     let conf = String::from_utf8_lossy(&initrd[..512]);
-    assert!(conf.contains("image=ghcr.io/eseiker/ps5-bazzite:latest\nfilesystem=btrfs\ntarget=usb\n"), "{conf}");
+    assert!(
+        conf.contains("image=ghcr.io/eseiker/ps5-bazzite:latest\nfilesystem=btrfs\nbackend=ostree\ntarget=usb\n"),
+        "{conf}"
+    );
     assert!(initrd.ends_with(&read(&p("in/install.img"))));
     assert!(!job(&w, "reinstall", r#"{"filesystem":"zfs"}"#));
+    assert!(!job(&w, "reinstall", r#"{"backend":"zfs"}"#));
+    fs::remove_file(p("fs/mnt/usb0/initrd.img")).unwrap();
+
+    eprintln!("=== composefs: ext4 too goes through the installer ===");
+    usb(&btrfs);
+    assert!(job(&w, "reinstall", r#"{"image":"ghcr.io/eseiker/ps5-bazzite:latest","backend":"composefs"}"#));
+    assert_eq!(json("status")["usb"]["fs"], "pending");
+    let initrd = read(&p("fs/mnt/usb0/initrd.img"));
+    let conf = String::from_utf8_lossy(&initrd[..512]);
+    assert!(conf.contains("filesystem=ext4\nbackend=composefs\ntarget=usb\n"), "{conf}");
     fs::remove_file(p("fs/mnt/usb0/initrd.img")).unwrap();
 
     eprintln!("=== no label: the disk image's partition named ps5root ===");
@@ -335,7 +348,17 @@ fn payload() {
     let conf = settings("boot/install.img");
     assert!(has(&conf, "filesystem=btrfs") && has(&conf, "label=ps5games"), "{conf}");
     assert_eq!(data_cmdline().trim_end(), "mine ps5boot.root=LABEL=ps5games");
-    for bad in [r#"{"filesystem":"zfs"}"#, r#"{"label":"a b"}"#, r#"{"label":"much-too-long-a-label"}"#] {
+    post("settings", r#"{"backend":"composefs"}"#);
+    assert_eq!(json("status")["install"]["backend"], "composefs");
+    post("settings", r#"{"backend":""}"#);
+    assert!(json("status")["install"]["backend"].is_null());
+    let bad = [
+        r#"{"filesystem":"zfs"}"#,
+        r#"{"backend":"zfs"}"#,
+        r#"{"label":"a b"}"#,
+        r#"{"label":"much-too-long-a-label"}"#,
+    ];
+    for bad in bad {
         let r = ureq::post(format!("{API}settings")).header("Content-Type", "application/json").send(bad);
         assert!(matches!(r, Err(ureq::Error::StatusCode(400))), "{bad}");
     }

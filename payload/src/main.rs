@@ -182,6 +182,7 @@ fn handle(mut req: Request) {
             disk::reinstall(
                 &images::normalize(args["image"].as_str().unwrap_or("")),
                 args["filesystem"].as_str().unwrap_or(""),
+                args["backend"].as_str().unwrap_or(""),
             )
         }),
         (Method::Post, "/api/settings") => match settings::save(&args) {
@@ -279,6 +280,7 @@ fn status() -> Value {
             "wifi_ssid": conf::get(&conf, "wifi_ssid"),
             "wifi_psk": conf::get(&conf, "wifi_psk").is_some(),
             "filesystem": conf::get(&conf, "filesystem"),
+            "backend": conf::get(&conf, "backend"),
             "label": conf::get(&conf, "label"),
         },
         "usb_root": disk::fat_dir()
