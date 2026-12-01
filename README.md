@@ -57,6 +57,8 @@ stays. Without a USB drive there is no list, only the default and its
 rollback.
 - `ps5boot.menu=` sets the menu's countdown in seconds; `0`: no menu.
 - `ps5boot.shell` opens a shell in stage-1 (serial console only).
+- `ps5boot.ui=text`: the menu as text on the console instead of a picture;
+  `ps5boot.ui=kms` draws it through KMS rather than on `/dev/fb0` first.
 - `ps5boot.hop=0`: after the menu, kexec the entry directly instead of
   through its deployment's stage-1 (for finding why the console then has
   no picture).
@@ -235,6 +237,8 @@ ps5-bootc only packages other people's work:
   CentOS, [bootc](https://github.com/bootc-dev/bootc),
   [Open Gaming Collective](https://github.com/OpenGamingCollective),
   [Alpine Linux](https://alpinelinux.org/).
+- [Inter](https://rsms.me/inter/) by Rasmus Andersson, the boot menu's
+  font (`crates/kboot-ui/fonts`, OFL-1.1).
 
 ## License
 
@@ -244,7 +248,7 @@ the licenses of what is in it:
 | Artifact | Licenses |
 |---|---|
 | `ps5-kernel*` images, `kernel-ps5*` RPMs | GPL-2.0-only |
-| `ps5-platform` RPM (helpers, stage-1, installer) | helpers: none stated upstream; GPL-2.0, GPL-3.0, MIT, Apache-2.0, BSD and others; linux-firmware's |
+| `ps5-platform` RPM (helpers, stage-1, installer) | helpers: none stated upstream; GPL-2.0, GPL-3.0, MIT, Apache-2.0, BSD, OFL-1.1 (Inter) and others; linux-firmware's |
 | `ps5-*` bootc images | the base image's, plus the above |
 | `ps5-linux-loader.elf` | GPL-3.0 |
 | `ps5-bootc.elf` payload | GPL-3.0 (SDK, ps5-rust, the loader in it), and its crates' MIT, Apache-2.0, ISC and others |
