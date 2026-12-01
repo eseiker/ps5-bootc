@@ -263,12 +263,10 @@ fn payload() {
     fs::remove_dir_all(p("fs/mnt/usb0")).unwrap();
     let install = r#"{"install":true}"#;
     assert!(!job(&w, "data-boot", install));
-    eprintln!("=== the old ps5-install.txt moves to /data/ps5-bootc.conf ===");
-    fs::create_dir_all(p("fs/data/ps5-linux")).unwrap();
-    fs::write(p("fs/data/ps5-linux/ps5-install.txt"), "# ps5-install\nimage=ghcr.io/x/old\nmine=1\n").unwrap();
+    eprintln!("=== /data/ps5-bootc.conf: what the page does not set stays ===");
+    fs::create_dir_all(p("fs/data")).unwrap();
+    fs::write(p("fs/data/ps5-bootc.conf"), "# mine\nimage=ghcr.io/x/old\nmine=1\n").unwrap();
     assert_eq!(json("status")["install"]["image"], "ghcr.io/x/old");
-    assert!(!p("fs/data/ps5-linux/ps5-install.txt").exists());
-    assert!(get("file?name=ps5-bootc.conf").unwrap().contains("mine=1"));
     post("settings", r#"{"image":"ps5-aurora","wifi_ssid":"net","wifi_psk":"secret"}"#);
     assert_eq!(json("status")["install"]["image"], "ghcr.io/eseiker/ps5-aurora");
     post("settings", r#"{"image":" ghcr.io/x/y:t "}"#);

@@ -1,9 +1,12 @@
 #!/bin/bash
 # Runs what the installer calls inside the installer initramfs.
-# Usage: sudo tests/installer-test.sh <installer.img>   (needs network)
+# Usage: sudo tests/installer-test.sh <installer.img> [<image>]   (needs network)
 set -euo pipefail
 PODMAN="${PODMAN:-podman}"
 IMG="$(realpath "$1")"
+# The image to look up: by default the owner in Cargo.toml's bazzite.
+repo="$(sed -n 's|^repository = "https://github.com/\(.*\)"|\1|p' "$(dirname "$0")/../Cargo.toml")"
+LOOKUP="${2:-ghcr.io/$(echo "${repo%%/*}" | tr '[:upper:]' '[:lower:]')/ps5-bazzite:latest}"
 W="$(mktemp -d)"
 IMAGE="localhost/ps5-installer-test:$$"
 trap 'rm -rf "$W"; "$PODMAN" rmi -f "$IMAGE" > /dev/null 2>&1' EXIT
@@ -21,15 +24,15 @@ check='
     resize2fs 2>&1 | head -1 || true
     wpa_supplicant -v | head -1
     ps5-m2-install --help | head -1
-    ps5-m2-install install ghcr.io/eseiker/ps5-bazzite:latest --dry-run
+    ps5-m2-install install "$LOOKUP" --dry-run
     # The installer itself, as far as a container goes: its settings,
     # ghcr.io and its log on port 8085.
-    printf "image=ghcr.io/eseiker/ps5-bazzite:latest\\ndryrun=1\\n" > /ps5-bootc-install.conf
+    printf "image=%s\\ndryrun=1\\n" "$LOOKUP" > /ps5-bootc-install.conf
     PS5_M2_NET=eth0 ps5-m2-install auto LABEL=ps5root-m2
     for _ in 1 2 3 4 5; do wget -q -O /tmp/page http://127.0.0.1:8085/ && break; sleep 1; done
     grep "dryrun: ghcr.io work" /tmp/page
 '
 # As a container's root file system, for its /dev, /proc and DNS.
 tar -C "$W/r" -c . | "$PODMAN" import -q - "$IMAGE" > /dev/null
-"$PODMAN" run --rm "$IMAGE" /bin/busybox sh -euc "$check"
+"$PODMAN" run --rm -e LOOKUP="$LOOKUP" "$IMAGE" /bin/busybox sh -euc "$check"
 echo "=== installer initramfs ok ==="

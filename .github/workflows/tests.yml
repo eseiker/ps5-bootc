@@ -43,7 +43,7 @@ jobs:
       - name: Stage-1 with a stub kexec
         run: sudo bash tests/stage1-test.sh work/initrd.img
       - name: What the installer carries runs
-        run: sudo bash tests/installer-test.sh work/installer.img
+        run: sudo bash tests/installer-test.sh work/installer.img "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-bazzite:latest"
 
   disk:
     needs: changes

@@ -7,6 +7,7 @@ mod disk;
 mod ext4;
 mod images;
 
+use ps5_common::{cmdline, conf, entries};
 use ps5_registry::{self as registry, CANCEL};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
@@ -286,10 +287,7 @@ fn handle(mut req: Request) {
 fn file_path(name: &str) -> Option<PathBuf> {
     match name {
         "data/cmdline.txt" => Some(databoot::data_dir().join("cmdline.txt")),
-        "ps5-bootc.conf" => {
-            databoot::conf();
-            Some(databoot::conf_path())
-        }
+        "ps5-bootc.conf" => Some(databoot::conf_path()),
         "usb/cmdline.txt" => disk::fat_dir().map(|d| d.join("cmdline.txt")),
         _ => None,
     }
@@ -302,13 +300,11 @@ fn save_file(name: &str, text: &str) -> Resp {
     let text = match name {
         // Without a USB drive the root is on the M.2 SSD.
         "data/cmdline.txt" => databoot::with_root(text),
-        "usb/cmdline.txt" => format!("{}\n", databoot::one_line(text)),
+        "usb/cmdline.txt" => format!("{}\n", cmdline::one_line(text)),
         _ if text.ends_with('\n') || text.is_empty() => text.to_string(),
         _ => format!("{text}\n"),
     };
-    let tmp = path.with_extension("new");
-    let r = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&tmp, text)).and_then(|_| std::fs::rename(&tmp, &path));
-    match r {
+    match ps5_common::replace(&path, text.as_bytes()) {
         Ok(()) => {
             log(&format!("saved {}", path.display()));
             json_reply(200, json!({}))
@@ -340,17 +336,17 @@ fn status() -> Value {
         "entries": boot_entries(),
         "installer": databoot::has_installer(),
         "install": {
-            "image": databoot::conf_get(&conf, "image"),
-            "boot": databoot::conf_get(&conf, "boot"),
-            "dryrun": databoot::conf_get(&conf, "dryrun").is_some_and(|d| d != "0"),
-            "wifi_ssid": databoot::conf_get(&conf, "wifi_ssid"),
-            "wifi_psk": databoot::conf_get(&conf, "wifi_psk").is_some(),
-            "filesystem": databoot::conf_get(&conf, "filesystem"),
-            "label": databoot::conf_get(&conf, "label"),
+            "image": conf::get(&conf, "image"),
+            "boot": conf::get(&conf, "boot"),
+            "dryrun": conf::on(&conf, "dryrun"),
+            "wifi_ssid": conf::get(&conf, "wifi_ssid"),
+            "wifi_psk": conf::get(&conf, "wifi_psk").is_some(),
+            "filesystem": conf::get(&conf, "filesystem"),
+            "label": conf::get(&conf, "label"),
         },
         "usb_root": disk::fat_dir()
             .and_then(|d| std::fs::read_to_string(d.join("cmdline.txt")).ok())
-            .and_then(|c| c.split_whitespace().find_map(|a| a.strip_prefix("ps5boot.root=")).map(str::to_string)),
+            .and_then(|c| cmdline::get(&c, cmdline::ROOT).map(str::to_string)),
         "wifi": SSID.get().cloned().flatten(),
     })
 }
@@ -411,13 +407,8 @@ fn once_args(a: &Value) -> Result<String, String> {
 
 /// Stage-1's list of every root's boot entries, as of the last start of Linux.
 fn boot_entries() -> Vec<Value> {
-    let text = disk::fat_dir().and_then(|d| std::fs::read_to_string(d.join("ps5boot-entries.txt")).ok()).unwrap_or_default();
-    text.lines()
-        .filter_map(|l| match l.splitn(4, '\t').collect::<Vec<_>>()[..] {
-            [root, name, id, title] => Some(json!({ "root": root, "name": name, "id": id, "title": title })),
-            _ => None,
-        })
-        .collect()
+    let text = disk::fat_dir().and_then(|d| std::fs::read_to_string(d.join(entries::FILE)).ok()).unwrap_or_default();
+    entries::parse(&text).iter().map(|e| json!({ "root": e.root, "name": e.name, "id": e.id, "title": e.title })).collect()
 }
 
 fn start_linux(once: &str) -> Result<(), String> {

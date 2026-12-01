@@ -1,5 +1,6 @@
 ARG BASE_IMAGE=quay.io/fedora/fedora-bootc:45
-ARG KERNEL_IMAGE=ghcr.io/eseiker/ps5-kernel:latest
+# From kernel/build.sh; CI passes ghcr.io/<owner>/ps5-kernel(-ogc).
+ARG KERNEL_IMAGE=localhost/ps5-kernel:latest
 
 FROM ${KERNEL_IMAGE} AS kernel
 

@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-bootc"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "ps5",
  "ps5-common",
@@ -304,6 +304,7 @@ version = "0.1.0"
 name = "ps5-registry"
 version = "0.1.0"
 dependencies = [
+ "ps5-common",
  "ruzstd",
  "serde_json",
  "sha2",

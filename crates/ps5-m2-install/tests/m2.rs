@@ -102,8 +102,8 @@ fn m2() {
     assert!(b == tail);
     eprintln!("partition 1: {:?}", check_gpt(&p("ssd.img")));
     // Stage-1 reads it at LBA 65537: a root partition named ps5root-m2.
-    let t = ps5_common::root::table(&p("ssd.img"), 512);
-    assert_eq!((t.len(), t[0].n, t[0].kind.as_str(), t[0].name.as_str()), (1, 1, ps5_common::root::ROOT_X86_64, "ps5root-m2"));
+    let t = ps5_common::gpt::table(&p("ssd.img"), 512);
+    assert_eq!((t.len(), t[0].n, t[0].kind.as_str(), t[0].name.as_str()), (1, 1, ps5_common::gpt::ROOT_X86_64, "ps5root-m2"));
 
     eprintln!("=== install ===");
     // Like disk/make-disk.sh: p2 "ps5boot" 1..4 MiB, p1 "ps5root" from 4 MiB with a BLS entry.
