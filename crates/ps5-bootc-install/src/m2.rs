@@ -25,9 +25,9 @@ pub fn disk_path() -> String {
     env("PS5_BOOTC_INSTALL_DISK").unwrap_or_else(|| "/dev/nvme0n1".into())
 }
 
-fn open_disk() -> Res<(Dev, u64)> {
+fn open_disk(write: bool) -> Res<(Dev, u64)> {
     let path = disk_path();
-    let d = open(&path, "is the M.2 SSD in?")?;
+    let d = open(&path, "is the M.2 SSD in?", write)?;
     if d.block && sysfs(&path, "queue/logical_block_size").as_deref() != Some("512") {
         return Err(format!("{path} does not have 512-byte sectors"));
     }
@@ -60,7 +60,7 @@ fn guid() -> Res<[u8; 16]> {
 
 pub fn init(yes: bool) -> Res {
     let path = disk_path();
-    let (d, last_lba) = open_disk()?;
+    let (d, last_lba) = open_disk(true)?;
     // Never formatted by PS5 OS: it would ask to, erasing this.
     if zeros(&d.f, 0, MBR_LBA * 512)? && zeros(&d.f, (last_lba + 1) * 512, TAIL * 512)? {
         return Err(format!("{path} looks blank. Format it in PS5 OS first: Settings > Storage > M.2 SSD Storage."));
@@ -186,7 +186,7 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
     let (part, esp) = match env("PS5_BOOTC_INSTALL_PART") {
         Some(p) => (p, None),
         None => {
-            open_disk()?;
+            open_disk(false)?;
             (format!("{}p1", disk_path()), if root.composefs { Some(esp()?) } else { None })
         }
     };
@@ -197,7 +197,7 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
             "{part} is not the partition ps5-bootc-install init makes. Run: sudo ps5-bootc-install init"
         ));
     }
-    let p = open(&part, "run: sudo ps5-bootc-install init")?;
+    let p = open(&part, "run: sudo ps5-bootc-install init", true)?;
     let efi = env("PS5_BOOTC_INSTALL_EFI").unwrap_or_else(|| "/boot/efi".into());
     let efi = (efi != "none").then_some(efi);
     let kver = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_string();

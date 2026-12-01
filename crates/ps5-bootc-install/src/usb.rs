@@ -56,7 +56,7 @@ pub fn find() -> Res<Drive> {
 
 /// Grows the partition to the end of the drive, as ps5-grow-root does on first boot.
 pub fn grow(s: &Drive) -> Res {
-    let d = open(&s.disk, "")?;
+    let d = open(&s.disk, "", true)?;
     let ss = sysfs(&s.disk, "queue/logical_block_size").and_then(|v| v.parse().ok()).unwrap_or(512u64);
     let read = |at: u64, n: u64| {
         let mut b = vec![0; n as usize];
@@ -155,7 +155,7 @@ fn boot_files(dir: &Path, fat: &str, label: &str) -> Res {
 }
 
 pub fn install(s: &Drive, image: &str, r: &Root) -> Res {
-    let p = open(&s.part, "")?;
+    let p = open(&s.part, "", true)?;
     write_root(image, &s.part, p, r, None, true, |d| boot_files(d, &s.fat, &r.label))
 }
 

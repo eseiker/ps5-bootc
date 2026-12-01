@@ -54,6 +54,8 @@ printf 'PS5 OS' | dd of="$W/disk.img" conv=notrunc status=none
 LOOP="$(losetup -P --show -f "$W/disk.img")"
 parts="$(PS5_BOOTC_INSTALL_DISK="$LOOP" "$BIN" init --yes)"
 echo "$parts"
+# udev re-reads the partitions of a disk a writer closed: before addpart.
+udevadm settle 2>/dev/null || sleep 1
 for n in 1 2; do
     read -r first last < <(sed -nE "s/.*partition $n: LBA ([0-9]+)\.\.([0-9]+) .*/\1 \2/p" <<<"$parts")
     addpart "$LOOP" "$n" "$first" "$((last - first + 1))"
