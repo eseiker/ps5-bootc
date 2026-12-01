@@ -27,7 +27,7 @@ permissions:
 
 concurrency:
   group: loader-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UPSTREAM: ps5-linux/ps5-linux-loader
