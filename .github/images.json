@@ -13,7 +13,8 @@
     { "name": "bluefin-lts",        "base": "ghcr.io/ublue-os/bluefin:lts" },
     { "name": "bluefin-dx-lts",     "base": "ghcr.io/ublue-os/bluefin-dx:lts" },
     { "name": "arch",               "base": "ghcr.io/bootcrew/arch-bootc:latest" },
-    { "name": "debian",             "base": "ghcr.io/daemoncores/debian-bootc:latest" }
+    { "name": "debian",             "base": "ghcr.io/daemoncores/debian-bootc:latest" },
+    { "name": "alt-onyx",           "base": "altlinux.space/alt-atomic/onyx/stable:latest" }
   ],
   "per_release": [
     { "name": "fedora-base",       "base": "ghcr.io/blue-build/base-images/fedora-base" },

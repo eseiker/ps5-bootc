@@ -15,24 +15,6 @@ install_ps5_kernel() {
     keep_dracut_drivers_we_have
 }
 
-# debian-bootc's dracut config adds VM display drivers the PS5 kernel does
-# not build, and dracut fails on a missing add_drivers module.
-keep_dracut_drivers_we_have() {
-    local kver m keep=
-    kver="$(ps5_kver)"
-    for m in $(cat /usr/lib/dracut/dracut.conf.d/*.conf /etc/dracut.conf.d/*.conf 2>/dev/null |
-        sed -n 's/^[[:space:]]*add_drivers+=[[:space:]]*"\(.*\)"/\1/p'); do
-        m="${m//-/_}"
-        if find "/usr/lib/modules/$kver" -name "$m.ko*" -o -name "${m//_/-}.ko*" | grep -q . ||
-            grep -qE "/(${m}|${m//_/-})\.ko\$" "/usr/lib/modules/$kver/modules.builtin" 2>/dev/null; then
-            keep+=" $m"
-        else
-            echo "dracut: dropping add_drivers $m, not in $kver"
-        fi
-    done
-    echo "add_drivers=\"$keep \"" > /usr/lib/dracut/dracut.conf.d/99-ps5-drivers.conf
-}
-
 install_systemd_boot() {
     # debian-bootc wipes the apt lists, and its own repository can be down.
     apt-get update || echo "::warning::apt-get update failed; installing from what it fetched"

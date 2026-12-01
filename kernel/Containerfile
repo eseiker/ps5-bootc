@@ -1,4 +1,4 @@
-# /rpm from rpm.sh, /pacman from pacman.sh, /deb from deb.sh: the same files
-# for each family's package manager (build/family-*.sh).
+# /rpm and /alt from rpm.sh, /pacman from pacman.sh, /deb from deb.sh: the
+# same files for each family's package manager (build/family-*.sh).
 FROM scratch
 COPY . /
