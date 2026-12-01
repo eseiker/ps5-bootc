@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# Its own toolchain, target and Cargo.lock.
+exclude = ["payload"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/eseiker/ps5-bootc"
+publish = false
+
+[workspace.dependencies]
+ps5-bt = { path = "crates/ps5-bt" }
+ps5-common = { path = "crates/ps5-common" }
+ps5-registry = { path = "crates/ps5-registry" }
+standin = { path = "crates/standin" }
+libc = "0.2"
+serde_json = "1"
+sha2 = "0.10"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

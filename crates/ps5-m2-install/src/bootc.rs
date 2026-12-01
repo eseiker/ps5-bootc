@@ -1,0 +1,181 @@
+//! Roots other than ext4: mkfs and `bootc install to-filesystem`, run in a
+//! small Fedora runtime (stage1/installer/runtime) unpacked into RAM.
+use crate::{Res, Root, env, ioctl, log, out, run};
+use ps5_registry::{Image, find_layer};
+use std::ffi::{CString, c_char};
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read};
+use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const DIR: &str = "/run/ps5-install-runtime";
+const FS_IOC_SETFSLABEL: u64 = 0x4100_9432;
+
+unsafe extern "C" {
+    fn chroot(path: *const c_char) -> i32;
+    fn chdir(path: *const c_char) -> i32;
+}
+
+pub fn filesystem(name: &str) -> Res<&'static str> {
+    ["ext4", "btrfs", "xfs"].into_iter().find(|f| *f == name).ok_or_else(|| format!("filesystem {name}: ext4, btrfs or xfs"))
+}
+
+/// What fs holds and stage-1's LABEL= can name.
+pub fn check_label(fs: &str, label: &str) -> Res {
+    let max = match fs {
+        "xfs" => 12,
+        "ext4" => 16,
+        _ => 255,
+    };
+    let ok = label.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c));
+    match (label.len(), ok) {
+        (1.., true) if label.len() <= max => Ok(()),
+        _ => Err(format!("label {label}: 1 to {max} letters, digits, -, _ or . on {fs}")),
+    }
+}
+
+fn mounts_under(dir: &Path) -> Vec<PathBuf> {
+    let m = fs::read_to_string("/proc/mounts").unwrap_or_default();
+    m.lines().filter_map(|l| l.split(' ').nth(1)).map(PathBuf::from).filter(|p| p.starts_with(dir)).collect()
+}
+
+/// Unmounts what is mounted under dir, deepest first; removes dir only when nothing is left.
+fn clean(dir: &Path) -> Res {
+    let mut m = mounts_under(dir);
+    m.sort_by_key(|p| std::cmp::Reverse(p.as_os_str().len()));
+    for p in &m {
+        let _ = Command::new("umount").arg(p).status();
+    }
+    if let Some(p) = mounts_under(dir).first() {
+        return Err(format!("{} is still mounted", p.display()));
+    }
+    match fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(format!("{}: {e}", dir.display())),
+        _ => Ok(()),
+    }
+}
+
+fn unpack(r: impl Read, dir: &Path) -> io::Result<()> {
+    let mut a = tar::Archive::new(r);
+    a.set_preserve_permissions(true);
+    a.set_preserve_ownerships(true);
+    a.unpack(dir)
+}
+
+fn fetch(runtime: &str, dir: &Path) -> Res {
+    log(&format!("getting the installer runtime {runtime}"));
+    let blob = find_layer(runtime)?;
+    let mut img = Image::new(&blob);
+    img.src.show = None;
+    unpack(&mut img, dir).map_err(|e| format!("{runtime}: {e}"))?;
+    io::copy(&mut img, &mut io::sink()).map_err(|e| format!("{runtime}: {e}"))?;
+    img.src.verify().map_err(|e| format!("{runtime}: {e}"))
+}
+
+/// cmd in the runtime, its output in the log as it comes.
+fn inside(root: &Path, cmd: &str, args: &[&str]) -> Res {
+    let dir = CString::new(root.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let mut c = Command::new(cmd);
+    c.args(args).env_clear().env("PATH", "/usr/sbin:/usr/bin").env("HOME", "/root").env("TERM", "dumb").env("LANG", "C.UTF-8");
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    unsafe {
+        c.pre_exec(move || {
+            if chroot(dir.as_ptr()) != 0 || chdir(c"/".as_ptr()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        })
+    };
+    let mut child = c.spawn().map_err(|e| format!("{cmd}: {e}"))?;
+    let err = child.stderr.take().unwrap();
+    let t = std::thread::spawn(move || BufReader::new(err).lines().map_while(Result::ok).for_each(|l| out(&l)));
+    BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok).for_each(|l| out(&l));
+    let _ = t.join();
+    let s = child.wait().map_err(|e| format!("{cmd}: {e}"))?;
+    s.success().then_some(()).ok_or_else(|| format!("{cmd} {} failed ({s})", args.join(" ")))
+}
+
+fn set_label(dir: &Path, label: &str) -> Res {
+    let f = File::open(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut buf = [0u8; 256];
+    buf[..label.len()].copy_from_slice(label.as_bytes());
+    if unsafe { ioctl(f.as_raw_fd(), FS_IOC_SETFSLABEL, buf.as_ptr()) } != 0 {
+        return Err(format!("label {label}: {}", io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+/// root's file system on part with image on it, labelled once installed;
+/// then runs with it mounted.
+pub fn install(image: &str, part: &str, r: &Root, then: impl FnOnce(&Path) -> Res) -> Res {
+    let (fs, label, runtime) = (r.fs, r.label.as_str(), r.runtime.as_str());
+    let root = Path::new(DIR);
+    clean(root)?;
+    fs::create_dir_all(root).map_err(|e| format!("{DIR}: {e}"))?;
+    let r = (|| {
+        fetch(runtime, root)?;
+        // bootc's podman wants cgroup v2 and /dev/shm.
+        for (at, how) in [
+            ("dev", ["-o", "bind", "/dev"]),
+            ("dev/shm", ["-t", "tmpfs", "tmpfs"]),
+            ("proc", ["-t", "proc", "proc"]),
+            ("sys", ["-t", "sysfs", "sysfs"]),
+            ("sys/fs/cgroup", ["-t", "cgroup2", "cgroup2"]),
+        ] {
+            let at = root.join(at);
+            fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
+            run("mount", &[&how[..], &[&*at.to_string_lossy()]].concat(), 0)?;
+        }
+        let resolv = root.join("etc/resolv.conf");
+        let _ = fs::remove_file(&resolv);
+        let _ = fs::copy("/etc/resolv.conf", &resolv);
+
+        log(&format!("making a {fs} file system on {part}"));
+        inside(root, &format!("mkfs.{fs}"), &["-f", part])?;
+        let target = root.join("target");
+        fs::create_dir_all(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+        let t = target.to_string_lossy().into_owned();
+        let opts = if fs == "btrfs" { "compress=zstd:1" } else { "defaults" };
+        run("mount", &["-t", fs, "-o", opts, part, &t], 0)?;
+
+        log(&format!("bootc install to-filesystem from {image}; the download goes straight onto {part}"));
+        let (source, target_ref) = (format!("--source-imgref=registry:{image}"), format!("--target-imgref={image}"));
+        let spec = format!("--root-mount-spec=LABEL={label}");
+        let mut args = vec!["install", "to-filesystem", &source, &target_ref, &spec, "--bootloader=none", "--skip-fetch-check"];
+        if fs == "btrfs" {
+            args.extend(["--karg", "rootflags=compress=zstd:1"]);
+        }
+        let extra = env("PS5_M2_BOOTC_ARGS").unwrap_or_default();
+        args.extend(extra.split_whitespace());
+        args.push("/target");
+        inside(root, "bootc", &args)?;
+
+        // bootc leaves it read-only; boot-efi.mount's mount point, as make-disk.sh.
+        run("mount", &["-o", "remount,rw", &t], 0)?;
+        fs::create_dir_all(target.join("boot/efi")).map_err(|e| format!("boot/efi: {e}"))?;
+        set_label(&target, label)?;
+        then(&target)?;
+        unsafe { crate::sync() };
+        Ok(())
+    })();
+    let c = clean(root);
+    r.and(c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_label;
+
+    #[test]
+    fn labels() {
+        assert!(check_label("ext4", "ps5root-m2").is_ok());
+        assert!(check_label("xfs", "ps5root-m2").is_ok());
+        assert!(check_label("xfs", "ps5root-games").is_err());
+        assert!(check_label("btrfs", "ps5root-games").is_ok());
+        assert!(check_label("ext4", "").is_err());
+        assert!(check_label("ext4", "a b").is_err());
+    }
+}

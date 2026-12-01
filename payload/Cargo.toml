@@ -1,0 +1,32 @@
+[package]
+name = "ps5-bootc"
+version = "0.2.11"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/eseiker/ps5-bootc"
+publish = false
+
+# Without these (on a PC) it runs as is, for tests.
+[target.'cfg(target_vendor = "sie")'.dependencies]
+ps5 = { path = "deps/ps5-rust/crates/ps5", features = ["notify", "system"] }
+ps5-std-rt = { path = "deps/ps5-rust/crates/ps5-std-rt" }
+
+[dependencies]
+ps5-common = { path = "../crates/ps5-common" }
+ps5-registry = { path = "../crates/ps5-registry" }
+serde_json = "1"
+tiny_http = "0.12"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+sha2 = "0.10"
+standin = { path = "../crates/standin" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_vendor, values("sie"))'] }

@@ -8,8 +8,9 @@ on:
     branches: [main]
     paths: &paths
       - "stage1/**"
-      - "ps5boot/**"
-      - "install/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - "disk/cmdline.txt"
       - "disk/vram.txt"
       - ".github/workflows/boot.yml"
@@ -42,7 +43,7 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           kernel="ghcr.io/$owner/ps5-kernel@$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/$owner/ps5-kernel:latest")"
           # shellcheck disable=SC2046 # one path per word
-          key="$( (echo "$kernel"; cat $(find stage1 install disk/cmdline.txt disk/vram.txt -type f | sort)) | sha256sum | cut -c1-12)"
+          key="$( (echo "$kernel"; cat $(find stage1 crates Cargo.toml Cargo.lock disk/cmdline.txt disk/vram.txt -type f | sort)) | sha256sum | cut -c1-12)"
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             tags="pr-${{ github.event.number }}"
           else
@@ -68,7 +69,7 @@ jobs:
           sudo env PS5_BOOTC_REPO="$GITHUB_REPOSITORY" bash stage1/build.sh out/initrd.img out/install.img "work/root/usr/lib/modules/$kver"
           sudo cp "work/root/usr/lib/modules/$kver/vmlinuz" out/bzImage
           sudo cp disk/cmdline.txt disk/vram.txt out/
-          sudo podman build -q -t localhost/ps5-install-runtime install/runtime
+          sudo podman build -q -t localhost/ps5-install-runtime stage1/installer/runtime
           cid="$(sudo podman create localhost/ps5-install-runtime)"
           sudo podman export "$cid" | zstd -q -T0 -19 -o runtime.tar.zst
           sudo podman rm -f "$cid" >/dev/null

@@ -1,0 +1,13 @@
+[package]
+name = "ps5-registry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ruzstd = "0.9.1"
+serde_json.workspace = true
+sha2.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls"] }

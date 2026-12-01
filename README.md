@@ -66,7 +66,7 @@ Bluetooth pairings and Wi-Fi/GPU firmware on). The `ps5-bootc` payload
 has it built in and starts it from a web UI in the PS5 browser (also at
 `http://<PS5>:8085/`), which also reinstalls the USB drive, sets up booting
 without one and edits `cmdline.txt`; see
-[payload/ps5-bootc](payload/ps5-bootc/README.md). Both are on Pages, the
+[payload](payload/README.md). Both are on Pages, the
 payload as a [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager)
 repository: add `https://eseiker.github.io/ps5-bootc/payloads.json` under
 Settings → Manage Sources.
@@ -170,7 +170,7 @@ change `cmdline.txt` there, use the payload.
 
 `ghcr.io/eseiker/ps5-boot` holds the boot files alone (`bzImage`,
 `initrd.img`, `install.img`, `cmdline.txt`, `vram.txt`): `:latest` from
-main, `:pr-<n>` from a pull request that changes `stage1/` or `install/`,
+main, `:pr-<n>` from a pull request that changes `stage1/` or `crates/`,
 minutes after a push. The payload's Advanced → "Boot files" writes the first three to
 the USB drive and `/data/ps5-linux/`, keeping `cmdline.txt` and the
 installer's settings.
@@ -219,7 +219,7 @@ ps5-bootc only packages other people's work:
   logo.
 - [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) by
   john-tornblom, [ps5-rust](https://github.com/neokuze/ps5-rust) by
-  neokuze, and the Rust crates in `payload/ps5-bootc/Cargo.lock`.
+  neokuze, and the Rust crates in `payload/Cargo.lock`.
 - [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager) and
   [ps5-payloads-mirror](https://github.com/itsPLK/ps5-payloads-mirror) by
   itsPLK.
