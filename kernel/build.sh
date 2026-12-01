@@ -1,5 +1,5 @@
 #!/bin/bash
-# The PS5 kernel as RPMs, a pacman package and a .deb in an OCI image. OGC_TAG: on
+# The PS5 kernel as RPMs (Fedora and ALT), a pacman package and a .deb in an OCI image. OGC_TAG: on
 # Bazzite's OGC kernel.
 set -euo pipefail
 
@@ -83,12 +83,13 @@ rm "$W/rootfs/usr/lib/ps5-boot/ps5-bootc-install" "$W/rootfs/usr/lib/ps5-boot/ps
 
 echo "=== rpms ==="
 rm -rf "$W/image"
-mkdir -p "$W/image/rpm"
+mkdir -p "$W/image/rpm" "$W/image/alt"
 "$PODMAN" run --rm \
     -e RPM_RELEASE="${RPM_RELEASE:-0.local}" \
-    -v "$HERE:/src:ro" -v "$W/rootfs:/rootfs:ro" -v "$W/image/rpm:/out" \
+    -v "$HERE:/src:ro" -v "$W/rootfs:/rootfs:ro" -v "$W/image/rpm:/out" -v "$W/image/alt:/alt" \
     "${RPMBUILD_IMAGE:-quay.io/fedora/fedora:45}" \
-    bash -c 'dnf -y -q install rpm-build >/dev/null && bash /src/rpm.sh /rootfs /out'
+    bash -c 'dnf -y -q install rpm-build >/dev/null && bash /src/rpm.sh /rootfs /out &&
+        SPEC=kernel-image-ps5.spec bash /src/rpm.sh /rootfs /alt'
 
 echo "=== pacman package ==="
 # Arch has amd64 images only; the package holds no compiled code either.

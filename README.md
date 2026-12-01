@@ -106,6 +106,7 @@ Each is `ghcr.io/<owner>/ps5-<name>`, one line in
 | `fedora-base`, `fedora-silverblue`, `fedora-kinoite`, `fedora-cosmic` | [BlueBuild base images](https://github.com/blue-build/base-images) | `:<release>`, `:latest` |
 | `arch` | bootcrew's `ghcr.io/bootcrew/arch-bootc:latest` | `:latest` |
 | `debian` | DaemonCores' `ghcr.io/daemoncores/debian-bootc:latest` (Debian 13) | `:latest` |
+| `alt-onyx` | [ALT Atomic](https://alt-atomic.org/)'s `altlinux.space/alt-atomic/onyx/stable:latest` (GNOME) | `:latest` |
 
 BlueBuild variants are built for the two newest current Fedora releases;
 move on with `bootc switch ghcr.io/<owner>/ps5-<name>:<release>`.
@@ -119,6 +120,10 @@ stock kernel back in.
 `arch` and `debian` get the same files as one `linux-ps5` package (pacman,
 .deb) that conflicts with their stock kernels. Neither has a desktop:
 wired network and SSH, and first boot asks for a user on the console.
+`alt-onyx` gets them as `kernel-image-ps5`, an rpm that conflicts with
+ALT's kernels and is essential to apm. Onyx has GNOME but no
+gnome-initial-setup, so it too asks for the first user on the console,
+before GDM starts.
 
 ## Install
 
@@ -268,7 +273,8 @@ ps5-bootc only packages other people's work:
   itsPLK.
 - [Universal Blue](https://universal-blue.org/), [Fedora](https://fedoraproject.org/),
   CentOS, [bootcrew](https://github.com/bootcrew/mono),
-  [DaemonCores](https://github.com/DaemonCores), [bootc](https://github.com/bootc-dev/bootc),
+  [DaemonCores](https://github.com/DaemonCores), [ALT Atomic](https://alt-atomic.org/),
+  [bootc](https://github.com/bootc-dev/bootc),
   [Open Gaming Collective](https://github.com/OpenGamingCollective),
   [Alpine Linux](https://alpinelinux.org/).
 - [Inter](https://rsms.me/inter/) by Rasmus Andersson, the boot menu's

@@ -1,9 +1,10 @@
-# Runs ps5-first-user on tty1 before the login prompt there, so the
-# first login has a user to log in as. Like initial-setup's text mode.
+# Runs ps5-first-user on tty1 before the login prompt or display manager
+# there, so the first login has a user to log in as. Like initial-setup's
+# text mode.
 [Unit]
 Description=Create the first user on the console
 After=systemd-user-sessions.service
-Before=getty@tty1.service
+Before=getty@tty1.service display-manager.service
 
 [Service]
 Type=oneshot

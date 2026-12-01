@@ -3,7 +3,7 @@ name: tests
 on:
   push:
     branches: [main]
-    paths: ["kernel/**", "stage1/**", "crates/**", "Cargo.toml", "Cargo.lock", "disk/**", "build/rootfs/usr/libexec/ps5/ps5-grow-root", "payload/**", "tests/**", ".github/workflows/tests.yml"]
+    paths: ["kernel/**", "stage1/**", "crates/**", "Cargo.toml", "Cargo.lock", "disk/**", "build/rootfs/usr/libexec/ps5/ps5-grow-root", "build/family-alt.sh", "payload/**", "tests/**", ".github/workflows/tests.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -21,7 +21,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: kernel/*|stage1/*|crates/*|Cargo.toml|Cargo.lock|disk/*|build/rootfs/usr/libexec/ps5/ps5-grow-root|payload/*|tests/*|.github/workflows/tests.yml
+      paths: kernel/*|stage1/*|crates/*|Cargo.toml|Cargo.lock|disk/*|build/rootfs/usr/libexec/ps5/ps5-grow-root|build/family-alt.sh|payload/*|tests/*|.github/workflows/tests.yml
 
   kernel-pin:
     needs: changes
@@ -35,6 +35,8 @@ jobs:
         run: sudo bash tests/kernel-pin-pacman-test.sh
       - name: Kernel .deb and the stock-kernel pin
         run: sudo bash tests/kernel-pin-deb-test.sh
+      - name: Kernel ALT rpm and the stock-kernel pin
+        run: sudo bash tests/kernel-pin-alt-test.sh
 
   stage1:
     needs: changes

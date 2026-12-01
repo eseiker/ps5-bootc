@@ -7,9 +7,10 @@ case " ${ID:-} ${ID_LIKE:-} " in
     *" fedora "*|*" rhel "*|*" centos "*) FAMILY=rpm ;;
     *" arch "*) FAMILY=pacman ;;
     *" debian "*) FAMILY=deb ;;
+    *" altlinux "*) FAMILY=alt ;;
     *)
         echo "unsupported base image: ID=${ID:-} ID_LIKE=${ID_LIKE:-}" >&2
-        echo "only Fedora, EL, Arch and Debian bootc images are supported so far" >&2
+        echo "only Fedora, EL, Arch, Debian and ALT bootc images are supported so far" >&2
         exit 1
         ;;
 esac
@@ -22,6 +23,24 @@ install_first_user_prompt() {
     ln -sf ../ps5-first-user.service \
         /usr/lib/systemd/system/multi-user.target.wants/ps5-first-user.service
 }
+# Some bases' dracut config adds VM display drivers the PS5 kernel does not
+# build (debian-bootc), and dracut fails on a missing add_drivers module.
+keep_dracut_drivers_we_have() {
+    local kver m keep=
+    kver="$(ps5_kver)"
+    for m in $(cat /usr/lib/dracut/dracut.conf.d/*.conf /etc/dracut.conf.d/*.conf 2>/dev/null |
+        sed -n 's/^[[:space:]]*add_drivers+=[[:space:]]*"\(.*\)"/\1/p'); do
+        m="${m//-/_}"
+        if find "/usr/lib/modules/$kver" -name "$m.ko*" -o -name "${m//_/-}.ko*" | grep -q . ||
+            grep -qE "/(${m}|${m//_/-})\.ko\$" "/usr/lib/modules/$kver/modules.builtin" 2>/dev/null; then
+            keep+=" $m"
+        else
+            echo "dracut: dropping add_drivers $m, not in $kver"
+        fi
+    done
+    echo "add_drivers=\"$keep \"" > /usr/lib/dracut/dracut.conf.d/99-ps5-drivers.conf
+}
+
 # shellcheck source=build/family-rpm.sh
 . "/ctx/family-$FAMILY.sh"
 

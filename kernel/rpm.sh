@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: rpm.sh <rootfs> <out-dir>
+# Usage: rpm.sh <rootfs> <out-dir>   Env: SPEC (default: kernel-ps5.spec)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -67,7 +67,7 @@ rpmbuild -bb --target x86_64 \
     --define "core_list $T/core.list" \
     --define "modules_list $T/modules.list" \
     --define "platform_list $T/platform.list" \
-    "$HERE/kernel-ps5.spec"
+    "$HERE/${SPEC:-kernel-ps5.spec}"
 
 find "$T/rpmbuild/RPMS" -name '*.rpm' -exec cp {} "$OUT/" \;
 ls -l "$OUT"
