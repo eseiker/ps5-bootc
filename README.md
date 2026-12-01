@@ -15,6 +15,11 @@ partition and knows nothing about bootc. So the FAT holds a fixed stage-1
 Rust), which finds the root, picks a BLS entry and kexecs into it.
 `ps5boot` is kboot, a kexec boot loader that knows no platform
 (`crates/kboot*`), with the PS5's part on top (`crates/ps5boot`).
+It reads BLS entries in `/boot/loader/entries` or `loader/entries` (also
+ones naming a `uki`) and unified kernel images in `EFI/Linux`, in
+systemd-boot's order, so it also boots an ESP that bootc's composefs
+backend filled for systemd-boot; a UKI is split into kernel and initrd
+for the kexec.
 
 Stage-1 shows a boot menu on the TV: every root's entries, the default
 one highlighted, booting it after 8 s without input. Any input stops the
