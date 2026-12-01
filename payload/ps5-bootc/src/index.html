@@ -4,78 +4,127 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ps5-bootc</title>
 <style>
-  :root { color-scheme: dark; --bg: #111418; --fg: #e8eaed; --dim: #9aa0a6; --accent: #4c8dff; --card: #1b1f24; --danger: #c0392b; }
+  :root { color-scheme: dark; --bg: #111418; --fg: #e8eaed; --dim: #9aa0a6; --accent: #4c8dff; --card: #1b1f24; --danger: #c0392b; --on: #1f3352; }
   body { margin: 0 auto; max-width: 1100px; padding: 24px; background: var(--bg); color: var(--fg); font: 18px/1.45 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
   h1 { margin: 0; font-size: 28px; }
   h2 { margin: 0 0 8px; font-size: 21px; }
   .dim { color: var(--dim); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; margin: 16px 0; }
-  section { background: var(--card); border-radius: 12px; padding: 16px; }
-  button { font: inherit; padding: 12px 20px; margin: 10px 8px 0 0; border: 0; border-radius: 10px; background: var(--accent); color: #fff; transition: filter .15s, box-shadow .15s; }
+  section { background: var(--card); border-radius: 12px; padding: 16px; margin: 16px 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 0 16px; }
+  #next { font-size: 21px; margin: 4px 0 12px; }
+  ol { margin: 0; padding-left: 28px; }
+  ol li { padding: 6px 10px; border-radius: 8px; }
+  ol li.on { background: var(--on); }
+  ol li.on::after { content: "  ← starts"; color: var(--accent); font-weight: bold; }
+  button { font: inherit; padding: 12px 20px; margin: 12px 8px 0 0; border: 0; border-radius: 10px; background: var(--accent); color: #fff; transition: filter .15s, box-shadow .15s; }
   button:focus { outline: 4px solid #fff; }
   button:not(:disabled):hover { filter: brightness(1.25); box-shadow: 0 0 0 3px #ffffff80, 0 4px 14px #0008; cursor: pointer; }
   button.danger { background: var(--danger); }
   button:disabled { opacity: .4; }
+  #linux { font-size: 22px; padding: 16px 32px; }
   input, textarea, select { font: inherit; padding: 10px; border-radius: 8px; border: 1px solid #444; background: #0c0e11; color: var(--fg); width: 100%; box-sizing: border-box; }
-  textarea { font: 15px/1.4 ui-monospace, monospace; min-height: 96px; }
-  label { display: block; margin-top: 10px; }
+  input[type=radio], input[type=checkbox] { width: auto; margin: 0 10px 0 0; transform: scale(1.4); }
+  textarea { font: 15px/1.4 ui-monospace, monospace; min-height: 72px; }
+  label { display: block; margin-top: 12px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 4px; }
+  .tabs label { margin: 0; padding: 10px 18px; border-radius: 10px; background: #0c0e11; border: 1px solid #444; cursor: pointer; }
+  .tabs label.on { background: var(--on); border-color: var(--accent); }
+  .choice { padding: 10px 12px; border-radius: 10px; border: 1px solid #333; cursor: pointer; }
+  .choice.on { border-color: var(--accent); background: var(--on); }
+  .choice .dim { display: block; margin: 4px 0 0 34px; font-size: 16px; }
+  .note { font-size: 16px; margin-top: 8px; }
+  details { margin: 16px 0; }
+  summary { font-size: 21px; cursor: pointer; padding: 8px 0; }
   progress { width: 100%; height: 22px; accent-color: var(--accent); }
-  #job { margin-top: 12px; }
   pre { margin: 0; max-height: 40vh; overflow: auto; font-size: 15px; white-space: pre-wrap; }
 </style>
-<h1>ps5-bootc</h1>
-<div class="dim" id="status">…</div>
+<header><h1>ps5-bootc</h1><span class="dim" id="status">…</span></header>
+
 <section id="job" hidden>
   <div id="job-text"></div>
   <progress id="bar"></progress>
   <button class="danger" id="cancel" onclick="cancelJob()">Cancel</button>
 </section>
 
-<div class="grid">
-  <section>
-    <h2>Linux</h2>
-    <div id="boot" class="dim"></div>
-    <button id="linux" onclick="confirm('Start Linux now?') && run('linux')">Start Linux</button>
-  </section>
+<section>
+  <h2>Start Linux</h2>
+  <div id="next"></div>
+  <div class="dim">Boot order:</div>
+  <ol>
+    <li id="o-usb"><b>USB drive</b> <span class="dim"></span></li>
+    <li id="o-data"><b>/data/ps5-linux</b> <span class="dim"></span></li>
+  </ol>
+  <button id="linux" onclick="startLinux()">Start Linux</button>
+</section>
 
-  <section>
-    <h2>USB stick</h2>
-    <div id="stick" class="dim"></div>
-    <label>Image <input id="image" placeholder="ghcr.io/eseiker/ps5-bazzite:latest"></label>
-    <button class="danger" id="reinstall" onclick="reinstall()">Erase and reinstall</button>
-  </section>
+<section>
+  <h2>Install Linux</h2>
+  <div class="tabs">
+    <label id="tab-usb"><input type="radio" name="target" value="usb" onchange="pick(this.value)">USB drive</label>
+    <label id="tab-m2"><input type="radio" name="target" value="m2" onchange="pick(this.value)">M.2 SSD</label>
+  </div>
 
-  <section>
-    <h2>Without a stick</h2>
-    <div id="data" class="dim"></div>
-    <label id="conf-box">/data/ps5-linux/ps5-install.txt
-      <textarea id="conf"></textarea>
-    </label>
+  <div id="t-m2">
+    <label class="choice" id="c-install"><input type="radio" name="m2" value="install" onchange="m2mode(this.value)">Install an image
+      <span class="dim">When Linux starts and the M.2 SSD has no Linux yet, it ERASES the SSD (games too) after a 30 s countdown, installs the image and boots it.</span></label>
+    <label class="choice" id="c-keep"><input type="radio" name="m2" value="keep" onchange="m2mode(this.value)">Keep the Linux on the M.2 SSD
+      <span class="dim">Gets the kernel and stage-1 from ghcr.io, without the installer.</span></label>
+  </div>
+
+  <label id="image-box">Image
+    <select id="image" onchange="chosen[target] = imageValue(); otherBox()"></select>
+    <input id="image-other" placeholder="ghcr.io/owner/ps5-name:tag" oninput="chosen[target] = imageValue()">
+  </label>
+
+  <div id="t-usb">
+    <div class="dim note" id="usb-info"></div>
+    <button class="danger" id="reinstall" onclick="reinstall()">Erase the USB drive and install</button>
+  </div>
+  <div id="t-m2-go">
+    <div class="dim note" id="m2-info"></div>
     <button id="data-boot" onclick="dataBoot()"></button>
-  </section>
+  </div>
+</section>
 
-  <section>
-    <h2>Boot files</h2>
-    <div class="dim">Kernel, stage-1 and installer from ghcr.io/eseiker/ps5-boot (latest from main, pr-N from a pull request) onto the stick and into /data/ps5-linux. cmdline.txt and vram.txt stay.</div>
-    <label>Tag <input id="boot-ref" placeholder="latest"></label>
-    <button id="boot-files" onclick="run('boot-files', { ref: v('boot-ref') })">Update boot files</button>
-  </section>
+<details>
+  <summary>Advanced</summary>
+  <div class="grid">
+    <section>
+      <h2>Installer on the M.2 SSD</h2>
+      <label><input type="checkbox" id="dryrun">Dry run: only try the network and ghcr.io, write nothing</label>
+      <label>Wi-Fi name <input id="wifi-ssid" autocomplete="off"></label>
+      <label>Wi-Fi password <input id="wifi-psk" type="password" autocomplete="off"></label>
+      <div class="dim note" id="wifi-info"></div>
+      <button onclick="saveInstaller()">Save</button>
+    </section>
+    <section>
+      <h2>Boot files</h2>
+      <div class="dim note">Kernel, stage-1 and installer from <span id="boot-repo"></span>: latest is from main, pr-N from a pull request. Updating writes them to the USB drive and /data/ps5-linux; cmdline.txt and vram.txt stay.</div>
+      <label>Tag <input id="boot-ref" placeholder="latest"></label>
+      <button id="boot-files" onclick="bootFiles()">Update boot files</button>
+    </section>
+    <section>
+      <h2>Kernel command line</h2>
+      <select id="which" onchange="loadCmdline()">
+        <option value="data/cmdline.txt">/data/ps5-linux/cmdline.txt</option>
+        <option value="usb/cmdline.txt">cmdline.txt on the USB drive</option>
+      </select>
+      <textarea id="cmdline"></textarea>
+      <button onclick="save(v('which'), v('cmdline')).then(loadCmdline)">Save</button>
+    </section>
+  </div>
+</details>
 
-  <section>
-    <h2>Kernel command line</h2>
-    <select id="which" onchange="loadCmdline()">
-      <option value="data/cmdline.txt">/data/ps5-linux/cmdline.txt</option>
-      <option value="stick/cmdline.txt">cmdline.txt on the stick</option>
-    </select>
-    <textarea id="cmdline"></textarea>
-    <button onclick="save(v('which'), v('cmdline')).then(loadCmdline)">Save</button>
-  </section>
-</div>
-
-<section><pre id="log"></pre></section>
+<details open>
+  <summary>Log</summary>
+  <section><pre id="log"></pre></section>
+</details>
 
 <script>
-  var next = 0, s = {}, filled = false, lastDev, job = null;
+  var PREFIX, DEFAULT;
+  var next = 0, s = null, job = null, target = null, mode = null, images = null;
+  var chosen = { usb: '', m2: '' };
   function $(id) { return document.getElementById(id); }
   function v(id) { return $(id).value; }
   function post(url, body) {
@@ -83,19 +132,24 @@
       .then(function (r) { return r.json(); })
       .then(function (j) { if (j.error) alert(j.error); return j; });
   }
-  var names = { linux: 'Starting Linux', reinstall: 'Reinstalling the stick', 'data-boot': 'Getting the boot files', 'boot-files': 'Updating the boot files' };
+  function short(ref) {
+    if (!ref) return '?';
+    if (ref.indexOf(PREFIX) != 0) return ref;
+    var r = ref.slice(PREFIX.length);
+    return r.slice(-7) == ':latest' ? r.slice(0, -7) : r.replace(':', ' ');
+  }
+  function has(f) { return s.data.indexOf(f) >= 0; }
+
+  var names = { linux: 'Starting Linux', reinstall: 'Reinstalling the USB drive', 'data-boot': 'Getting the boot files', 'boot-files': 'Updating the boot files' };
   function run(name, args) {
     showJob(name, null);
-    return post('/api/' + name, args).then(function (j) { if (j.error) showJob(null, null); return j; });
+    return post('/api/' + name, args).then(function (j) { if (j.error) showJob(null, null); status(); return j; });
   }
   function cancelJob() {
-    var warn = job == 'reinstall' ? ' The stick will not boot until a reinstall finishes.' : '';
+    var warn = job == 'reinstall' ? ' The USB drive will not boot until a reinstall finishes.' : '';
     if (confirm('Cancel ' + (names[job] || job).toLowerCase() + '?' + warn)) post('/api/cancel');
   }
   function mib(b) { return Math.round(b / 1048576); }
-  function buttons() {
-    ['linux', 'reinstall', 'data-boot', 'boot-files'].forEach(function (id) { $(id).disabled = !!job || (id == 'reinstall' && !s.stick); });
-  }
   function showJob(name, p) {
     job = name;
     $('job').hidden = !name;
@@ -114,48 +168,133 @@
       $('bar').removeAttribute('value');
     }
   }
+  function buttons() {
+    if (!s) return;
+    $('linux').disabled = !!job || !plan().from;
+    $('reinstall').disabled = !!job || !s.usb;
+    $('data-boot').disabled = !!job;
+    $('boot-files').disabled = !!job;
+  }
+
+  function plan() {
+    var i = s.install;
+    if (s.fat) {
+      var root = s.usb_root ? 'the Linux on the M.2 SSD' : 'the Linux on the USB drive' + (s.usb && s.usb.image ? ' (' + short(s.usb.image) + ')' : '');
+      return { from: 'usb', text: 'Boots ' + root + '.' };
+    }
+    if (!has('bzImage')) return { from: null, text: 'Nothing to start yet: install Linux below.' };
+    if (!s.installer) return { from: 'data', text: 'Boots the Linux on the M.2 SSD.' };
+    if (i.dryrun) return { from: 'data', text: 'Dry run: tries the network and ghcr.io for ' + short(i.image) + ', writes nothing, then boots the Linux on the M.2 SSD if there is one.' };
+    return { from: 'data', text: 'Boots the Linux on the M.2 SSD. If it has none yet, ERASES the SSD and installs ' + short(i.image) + ' first.' };
+  }
+  function startLinux() {
+    var i = s.install, warn = '';
+    if (!s.fat && s.installer && !i.dryrun) warn = '\n\nIf the M.2 SSD has no Linux yet, it will be ERASED for ' + short(i.image) + '. Turn the PS5 off during the countdown to keep it.';
+    if (confirm('Start Linux now?' + warn)) run('linux');
+  }
+
+  function fillImages() {
+    var sel = $('image'), want = chosen[target], list = (images || []).slice();
+    [chosen.usb, chosen.m2].forEach(function (r) {
+      if (r && !list.some(function (i) { return i.ref == r; })) list.unshift({ ref: r });
+    });
+    sel.innerHTML = '';
+    list.forEach(function (i) { sel.add(new Option(short(i.ref), i.ref)); });
+    if (!images) sel.add(new Option(images === null ? 'Looking up the images on ghcr.io…' : 'Could not list the images on ghcr.io', '-'));
+    sel.add(new Option('Other…', ''));
+    sel.value = want;
+    if (sel.selectedIndex < 0 || !want) sel.value = '';
+    $('image-other').value = sel.value ? '' : want;
+    otherBox();
+  }
+  function otherBox() { $('image-other').hidden = v('image') !== ''; }
+  function imageValue() { var x = v('image'); return x === '' ? v('image-other').trim() : x == '-' ? '' : x; }
+
+  function pick(t) {
+    target = t;
+    document.getElementsByName('target').forEach(function (r) { r.checked = r.value == t; });
+    $('tab-usb').className = t == 'usb' ? 'on' : '';
+    $('tab-m2').className = t == 'm2' ? 'on' : '';
+    $('t-usb').hidden = t != 'usb';
+    $('t-m2').hidden = $('t-m2-go').hidden = t != 'm2';
+    fillImages();
+    m2mode(mode);
+  }
+  function m2mode(m) {
+    mode = m;
+    document.getElementsByName('m2').forEach(function (r) { r.checked = r.value == m; });
+    $('c-install').className = 'choice' + (m == 'install' ? ' on' : '');
+    $('c-keep').className = 'choice' + (m == 'keep' ? ' on' : '');
+    $('image-box').hidden = target == 'm2' && m == 'keep';
+    texts();
+  }
+  function texts() {
+    var i = s.install;
+    $('usb-info').textContent = s.usb
+      ? s.usb.dev + ', ' + s.usb.mib + ' MiB, now ' + (s.usb.image ? short(s.usb.image) : 'unknown (' + s.usb.image_error + ')') + '. Writes the image over the Linux on the USB drive; its boot files and cmdline.txt stay.'
+      : 'No USB drive with Linux on it (' + s.usb_error + '). Write a disk image to one on a computer first, or install to the M.2 SSD.';
+    var net = i.wifi_ssid ? 'the Wi-Fi ' + i.wifi_ssid : s.wifi ? 'the Wi-Fi ' + s.wifi + ' (from the PS5 settings)' : null;
+    $('m2-info').textContent = mode == 'keep' ? ''
+      : 'The installer needs ethernet' + (net ? ' or ' + net : '; or set a Wi-Fi under Advanced') + '.'
+        + (s.installer ? ' The installer is in /data/ps5-linux already: saving changes the image it installs.' : '')
+        + (i.dryrun ? ' Dry run is on (Advanced): it writes nothing.' : '');
+    $('data-boot').textContent = mode == 'keep' ? 'Get the boot files' : s.installer ? 'Save' : 'Get the installer';
+    $('wifi-info').textContent = 'No name: ' + (s.wifi ? 'the PS5\'s Wi-Fi ' + s.wifi : 'ethernet only') + '. Takes effect when Linux starts.' + (i.wifi_psk ? ' A password is saved; leave it empty to keep it.' : '');
+  }
+
+  function reinstall() {
+    var image = imageValue() || (s.usb && s.usb.image);
+    if (confirm('ERASE Linux on ' + s.usb.dev + ' and install ' + image + '?')) run('reinstall', { image: imageValue() });
+  }
+  function dataBoot() {
+    if (mode == 'keep') return run('data-boot', { install: false });
+    var image = imageValue();
+    if (!image) return alert('Pick an image.');
+    post('/api/settings', { image: image }).then(function (j) {
+      if (j.error) return;
+      if (s.installer) status(); else run('data-boot', { install: true });
+    });
+  }
+  function saveInstaller() {
+    var ssid = v('wifi-ssid'), psk = v('wifi-psk');
+    post('/api/settings', { dryrun: $('dryrun').checked, wifi_ssid: ssid, wifi_psk: psk || (ssid ? null : '') }).then(function () { $('wifi-psk').value = ''; status(); });
+  }
+  function bootFiles() {
+    post('/api/settings', { boot: v('boot-ref') }).then(function (j) { if (!j.error) run('boot-files', { ref: v('boot-ref') }); });
+  }
   function save(name, text) { return post('/api/file?name=' + name, { text: text }); }
   function load(name) {
     return fetch('/api/file?name=' + name).then(function (r) { return r.json(); }).then(function (j) { return j.text; });
   }
-  function reinstall() {
-    var image = v('image') || (s.stick && s.stick.image);
-    if (confirm('ERASE Linux on ' + s.stick.dev + ' and install ' + image + '?')) run('reinstall', { image: v('image') });
-  }
-  function dataBoot() {
-    if (s.fat) return run('data-boot');
-    save('data/ps5-install.txt', v('conf')).then(function (j) { if (!j.error) run('data-boot'); });
-  }
   function loadCmdline() { load(v('which')).then(function (t) { $('cmdline').value = t || ''; }); }
+  function log(line) { var el = $('log'); el.textContent += line + '\n'; el.scrollTop = el.scrollHeight; }
 
-  function show() {
-    var has = function (f) { return s.data.indexOf(f) >= 0; };
-    $('status').textContent = 'v' + s.version + ' · http://' + s.ip + ':8085 · up ' + s.uptime + ' s' + (s.job ? ' · running ' + s.job : '');
-    $('boot').textContent = s.fat ? 'Boots from the stick (' + s.fat + ').'
-      : has('bzImage') ? 'No stick: boots from /data/ps5-linux.'
-      : 'Nothing to boot yet: no stick with bzImage, nothing in /data/ps5-linux.';
-    $('stick').textContent = s.stick
-      ? s.stick.dev + ', ' + s.stick.mib + ' MiB · ' + (s.stick.image || s.stick.image_error)
-      : s.stick_error;
-    $('data').textContent = '/data/ps5-linux: ' + (s.data.join(', ') || 'empty') + '. ' + (s.fat
-      ? 'Copies the boot files from the stick, for Linux on the M.2 SSD (its cmdline.txt needs ps5boot.root=).'
-      : 'Takes the kernel and the installer from ghcr.io/eseiker/ps5-boot (boot= picks a tag); the next Linux start ERASES an M.2 SSD with no Linux and installs the image= below. '
-        + (s.wifi ? 'Wi-Fi: ' + s.wifi + ' (from the PS5 settings), or ethernet.' : 'Plug in ethernet, or set wifi_ssid= and wifi_psk=.'));
-    $('conf-box').style.display = s.fat ? 'none' : '';
-    $('data-boot').textContent = s.fat ? 'Copy from the stick' : 'Save and get the boot files';
+  function show(first) {
+    PREFIX = s.ghcr; DEFAULT = PREFIX + 'bazzite:latest';
+    var p = plan(), i = s.install;
+    $('status').textContent = 'v' + s.version + ' · http://' + s.ip + ':8085' + (s.job ? ' · running ' + s.job : '');
+    $('next').textContent = p.text;
+    $('o-usb').className = p.from == 'usb' ? 'on' : '';
+    $('o-data').className = p.from == 'data' ? 'on' : '';
+    $('o-usb').lastElementChild.textContent = !s.fat ? '· none'
+      : '· ' + (s.usb_root ? 'M.2 SSD' : s.usb && s.usb.image ? short(s.usb.image) : 'Linux');
+    $('o-data').lastElementChild.textContent = !has('bzImage') ? '· empty'
+      : '· ' + (s.installer ? 'installs ' + short(i.image) + (i.dryrun ? ' (dry run)' : '') : 'M.2 SSD');
     $('which').options[1].disabled = !s.fat;
-    var dev = s.stick && s.stick.dev;
-    if (dev != lastDev) {
-      lastDev = dev;
-      $('image').value = (s.stick && s.stick.image) || '';
-    }
-    buttons();
-    if (!filled) {
-      filled = true;
-      load('data/ps5-install.txt').then(function (t) { $('conf').value = t || 'image=ghcr.io/eseiker/ps5-bazzite:latest\n'; });
-      if (s.fat && !has('cmdline.txt')) $('which').value = 'stick/cmdline.txt';
+    if (first) {
+      $('boot-repo').textContent = PREFIX + 'boot';
+      chosen.usb = (s.usb && s.usb.image) || DEFAULT;
+      chosen.m2 = i.image || DEFAULT;
+      $('dryrun').checked = i.dryrun;
+      $('wifi-ssid').value = i.wifi_ssid || '';
+      $('boot-ref').value = i.boot || '';
+      if (s.fat && !has('cmdline.txt')) $('which').value = 'usb/cmdline.txt';
       loadCmdline();
+      mode = s.installer || !has('bzImage') ? 'install' : 'keep';
+      pick(s.usb ? 'usb' : 'm2');
     }
+    texts();
+    buttons();
   }
   var polling = false;
   function poll() {
@@ -163,16 +302,18 @@
     polling = true;
     fetch('/api/log?from=' + next).then(function (r) { return r.json(); }).then(function (j) {
       polling = false;
-      var el = $('log');
-      if (j.lines.length) { el.textContent += j.lines.join('\n') + '\n'; el.scrollTop = el.scrollHeight; }
+      if (j.lines.length) log(j.lines.join('\n'));
       next = j.next;
       if (j.job || job) showJob(j.job, j.progress);
     }).catch(function () { polling = false; });
   }
   function status() {
-    fetch('/api/status').then(function (r) { return r.json(); }).then(function (j) { s = j; show(); })
+    return fetch('/api/status').then(function (r) { return r.json(); }).then(function (j) { var first = !s; s = j; show(first); })
       .catch(function () { $('status').textContent = 'offline'; });
   }
-  poll(); status();
+  status().then(function () {
+    fetch('/api/images').then(function (r) { return r.json(); }).then(function (j) { images = j.images || false; if (s) fillImages(); });
+  });
+  poll();
   setInterval(poll, 1000); setInterval(status, 3000);
 </script>

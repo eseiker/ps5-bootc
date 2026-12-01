@@ -1,5 +1,5 @@
 #!/bin/bash
-# make-disk.sh with a stand-in podman, then ps5-grow-root on a bigger stick.
+# make-disk.sh with a stand-in podman, then ps5-grow-root on a bigger USB drive.
 # Usage: sudo tests/disk-test.sh
 set -euo pipefail
 
@@ -52,10 +52,10 @@ sfdisk --verify "$WORK/disk.img"
 sfdisk --dump "$WORK/disk.img" | grep -q "^label: gpt"
 sfdisk --dump "$WORK/disk.img"
 
-echo "=== write it to a 3000 MiB stick and boot ==="
-cp --sparse=always "$WORK/disk.img" "$WORK/stick.img"
-truncate -s 3000M "$WORK/stick.img"
-LOOP="$(losetup -P --show -f "$WORK/stick.img")"
+echo "=== write it to a 3000 MiB USB drive and boot ==="
+cp --sparse=always "$WORK/disk.img" "$WORK/usb.img"
+truncate -s 3000M "$WORK/usb.img"
+LOOP="$(losetup -P --show -f "$WORK/usb.img")"
 udevadm settle 2>/dev/null || sleep 1
 mkdir -p "$WORK/sysroot"
 mount "${LOOP}p1" "$WORK/sysroot"

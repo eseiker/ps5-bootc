@@ -15,6 +15,7 @@ on:
       - ".github/workflows/kernel.yml"
       - "Containerfile"
       - "build/**"
+      - ".github/images.json"
       - ".github/workflows/images.yml"
   workflow_dispatch:
     inputs:

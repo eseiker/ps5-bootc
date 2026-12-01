@@ -7,7 +7,7 @@ on:
     - cron: "0 0 * * *"
   push:
     branches: [main]
-    paths: [".github/workflows/loader.yml", "payload/**", "install/**"]
+    paths: [".github/workflows/loader.yml", ".github/images.json", "payload/**", "install/**"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -41,7 +41,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: payload/*|install/*|.github/workflows/loader.yml
+      paths: payload/*|install/*|.github/images.json|.github/workflows/loader.yml
 
   build:
     needs: changes
@@ -69,10 +69,10 @@ jobs:
           sha="$(git -C loader rev-parse HEAD)"
           # --long: v2.6-0-g<sha> on a tag, so the commit count always comes before the hash.
           version="$(git -C loader describe --tags --long --always)-ps5-bootc.$GITHUB_RUN_NUMBER"
-          rsha="$(git -C self log -1 --format=%H -- payload install .github/workflows/loader.yml)"
+          rsha="$(git -C self log -1 --format=%H -- payload install .github/images.json .github/workflows/loader.yml)"
           # Cargo.toml's version + this workflow's run: a new loader, built in, makes a new run.
           rversion="$(sed -n 's/^version = "\(.*\)"/\1/p' self/payload/ps5-bootc/Cargo.toml | head -1)+$GITHUB_RUN_NUMBER-g${rsha:0:7}"
-          rdate="$( { git -C self log -1 --format=%cs -- payload install; git -C loader log -1 --format=%cs; } | sort | tail -1)"
+          rdate="$( { git -C self log -1 --format=%cs -- payload install .github/images.json; git -C loader log -1 --format=%cs; } | sort | tail -1)"
           sdk="$SDK"
           [ -n "$sdk" ] || sdk="$(gh release view -R "$SDK_REPO" --json tagName -q .tagName)"
           [ -n "$sdk" ]
@@ -126,11 +126,12 @@ jobs:
               commit -q -a -m "ps5-bootc: $(basename "$p" .patch)"
           done
           make -C loader
-          PS5_BOOTC_VERSION="$RVERSION" PS5_BOOTC_LOADER="$PWD/loader/bin/ps5-linux-loader.elf" \
+          PS5_BOOTC_REPO="$GITHUB_REPOSITORY" PS5_BOOTC_VERSION="$RVERSION" PS5_BOOTC_LOADER="$PWD/loader/bin/ps5-linux-loader.elf" \
             self/payload/ps5-bootc/build.sh
           mkdir site
           # Versioned for the catalog (no stale CDN cache), fixed name for socat.
           cp loader/bin/ps5-linux-loader.elf site/ps5-linux-loader.elf
+          cp self/.github/images.json site/images.json
           rversioned="ps5-bootc_${RVERSION//+/_}.elf"
           cp self/payload/ps5-bootc/ps5-bootc.elf "site/$rversioned"
           cp self/payload/ps5-bootc/ps5-bootc.elf site/ps5-bootc.elf
@@ -172,7 +173,7 @@ jobs:
               filename: $rfile,
               url: $rurl,
               source: "https://github.com/\(env.GITHUB_REPOSITORY)",
-              description: ("Installs and starts ps5-bootc Linux, from a web UI in the PS5 browser and at http://<PS5>:8085/: reinstalls the USB stick from ghcr.io, puts the boot files into /data/ps5-linux/ for the M.2 SSD, edits cmdline.txt. Starts ps5-linux-loader " + $version + " (upstream main with the ps5-bootc patches, ps5-payload-sdk " + $sdk + "), built in."),
+              description: ("Installs and starts ps5-bootc Linux, from a web UI in the PS5 browser and at http://<PS5>:8085/: reinstalls the USB drive from ghcr.io, puts the boot files into /data/ps5-linux/ for the M.2 SSD, edits cmdline.txt. Starts ps5-linux-loader " + $version + " (upstream main with the ps5-bootc patches, ps5-payload-sdk " + $sdk + "), built in."),
               last_update: $rdate,
               version: $rversion,
               category: "Loaders",

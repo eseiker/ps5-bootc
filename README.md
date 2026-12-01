@@ -38,7 +38,7 @@ The loader (`ps5-linux-loader.elf`) is built daily from upstream main,
 with `payload/loader`'s patches (look in `/data/ps5-linux/`, pass the
 Bluetooth pairings and Wi-Fi/GPU firmware on). The `ps5-bootc` payload
 has it built in and starts it from a web UI in the PS5 browser (also at
-`http://<PS5>:8085/`), which also reinstalls the stick, sets up booting
+`http://<PS5>:8085/`), which also reinstalls the USB drive, sets up booting
 without one and edits `cmdline.txt`; see
 [payload/ps5-bootc](payload/ps5-bootc/README.md). Both are on Pages, the
 payload as a [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager)
@@ -48,7 +48,7 @@ Settings → Manage Sources.
 ## Variants
 
 Each is `ghcr.io/<owner>/ps5-<name>`, one line in
-`.github/workflows/images.yml`.
+`.github/images.json`.
 
 | Variants | Base | Tags |
 |---|---|---|
@@ -68,7 +68,7 @@ stock kernel back in.
 
 ## Install
 
-### Flash a stick
+### Flash a USB drive
 
 ```sh
 oras pull ghcr.io/eseiker/ps5-bazzite-disk:latest
@@ -76,15 +76,15 @@ zstd -d ps5-bazzite.img.zst
 ```
 
 Every build pushes `ps5-<variant>-disk` with the image's tags. The image
-is only as big as its content; the root grows to the stick on first boot.
+is only as big as its content; the root grows to the USB drive on first boot.
 There is no user yet: the desktop's own first-boot setup asks for one, or
 Anaconda's `initial-setup` where the desktop has none (all of Bazzite).
 
 ### Reinstall from the PS5
 
-In the `ps5-bootc` payload, "Erase and reinstall" writes the newest disk
-image of the image the stick follows, or another one, onto the stick.
-**It erases the Linux install on the stick.**
+In the `ps5-bootc` payload, Install Linux → USB drive writes the newest disk
+image of the image the USB drive follows, or another one, onto the USB drive.
+**It erases the Linux install on the USB drive.**
 
 ### M.2 SSD
 
@@ -92,30 +92,31 @@ The root can live on the M.2 SSD; stage-1 finds it by
 `ps5boot.root=LABEL=ps5root-m2`. **This erases the SSD for PS5 OS.**
 
 1. Format the SSD in PS5 OS (Settings → Storage → M.2 SSD Storage).
-2. Boot Linux from the stick: `sudo ps5-m2-install init`.
+2. Boot Linux from the USB drive: `sudo ps5-m2-install init`.
 3. Boot PS5 OS once. It must not ask to format the SSD; if it does, don't.
-4. Boot Linux from the stick: `sudo ps5-m2-install install [IMAGE]`.
-5. Reboot. Take `ps5boot.root=` out of `cmdline.txt` to boot the stick
+4. Boot Linux from the USB drive: `sudo ps5-m2-install install [IMAGE]`.
+5. Reboot. Take `ps5boot.root=` out of `cmdline.txt` to boot the USB drive
    again.
 
-Then the `ps5-bootc` payload's "Without a stick" copies the boot files to
-`/data/ps5-linux/`, where our loader looks when no stick has them, and the
-stick can come out.
+Then in the `ps5-bootc` payload, Install Linux → M.2 SSD → "Keep the Linux
+on the M.2 SSD" puts the kernel and stage-1 from `ghcr.io/eseiker/ps5-boot`
+into `/data/ps5-linux/`, where our loader looks when no USB drive has them, and
+the USB drive can come out.
 
 ### With nothing but the PS5
 
 1. Format the SSD in PS5 OS.
-2. In the `ps5-bootc` payload, under "Without a stick", set `image=` in
-   `ps5-install.txt` and get the boot files: the kernel and the installer
-   from `ghcr.io/eseiker/ps5-boot` (`boot=` picks a tag). `wifi_ssid=`
-   and `wifi_psk=` lines are optional; otherwise PS5 OS's Wi-Fi is used.
+2. In the `ps5-bootc` payload, under Install Linux → M.2 SSD, pick an
+   image and get the installer: the kernel and the installer from
+   `ghcr.io/eseiker/ps5-boot`. A Wi-Fi under Advanced is optional;
+   otherwise PS5 OS's Wi-Fi is used.
 3. Start Linux with ethernet or that Wi-Fi. After a 30 s
    countdown (turn the PS5 off to keep the SSD) it partitions the SSD,
    installs and boots the image. Progress is on screen and at
    `http://<the PS5's address>:8085/`, like the payload.
 
 It only writes an SSD with no finished install. Start Linux rewrites the
-installer's settings from `ps5-install.txt`, so taking out `dryrun=1` takes
+installer's settings, so a new image or turning the dry run off takes
 effect without getting the boot files again. Linux cannot read `/data`: to
 change `cmdline.txt` there, use the payload.
 
@@ -124,8 +125,8 @@ change `cmdline.txt` there, use the payload.
 `ghcr.io/eseiker/ps5-boot` holds the boot files alone (`bzImage`,
 `initrd.img`, `install.img`, `cmdline.txt`, `vram.txt`): `:latest` from
 main, `:pr-<n>` from a pull request that changes `stage1/` or `install/`,
-minutes after a push. The payload's "Boot files" writes the first three to
-the stick and `/data/ps5-linux/`, keeping `cmdline.txt` and the
+minutes after a push. The payload's Advanced → "Boot files" writes the first three to
+the USB drive and `/data/ps5-linux/`, keeping `cmdline.txt` and the
 installer's settings.
 
 ## PS5 Pro

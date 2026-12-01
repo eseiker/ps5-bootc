@@ -5,6 +5,7 @@ use ps5_std_rt as _;
 mod databoot;
 mod disk;
 mod ext4;
+mod images;
 
 use ps5_image::{CANCEL, registry};
 use serde_json::{Value, json};
@@ -22,7 +23,27 @@ const VERSION: &str = match option_env!("PS5_BOOTC_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 const LOADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps5-linux-loader.elf"));
-const LOADER_URL: &str = "https://eseiker.github.io/ps5-bootc/ps5-linux-loader.elf";
+
+/// owner/name on GitHub; CI sets PS5_BOOTC_REPO, so a fork uses its own.
+fn repo() -> (String, String) {
+    let r = option_env!("PS5_BOOTC_REPO").unwrap_or(env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://github.com/"));
+    let (owner, name) = r.split_once('/').unwrap_or((r, ""));
+    (owner.to_lowercase(), name.to_string())
+}
+
+/// ghcr.io/<owner>/ps5-<name>
+pub fn ghcr(name: &str) -> String {
+    format!("ghcr.io/{}/ps5-{name}", repo().0)
+}
+
+/// A file on the GitHub Pages site, or under PS5_BOOTC_SITE.
+pub fn site(file: &str) -> String {
+    let base = std::env::var("PS5_BOOTC_SITE").unwrap_or_else(|_| {
+        let (owner, name) = repo();
+        format!("https://{owner}.github.io/{name}")
+    });
+    format!("{}/{file}", base.trim_end_matches('/'))
+}
 
 struct State {
     log: Vec<String>,
@@ -224,6 +245,7 @@ fn handle(mut req: Request) {
     let res = match (req.method(), path) {
         (Method::Get, "/") => reply(200, "text/html; charset=utf-8", include_bytes!("index.html").to_vec()),
         (Method::Get, "/api/status") => json_reply(200, status()),
+        (Method::Get, "/api/images") => json_reply(200, images::list()),
         (Method::Get, "/api/log") => {
             let from = arg("from").parse().unwrap_or(0);
             let s = STATE.lock().unwrap();
@@ -235,8 +257,12 @@ fn handle(mut req: Request) {
             None => json_reply(404, json!({ "error": "no such file" })),
         },
         (Method::Post, "/api/file") => save_file(&arg("name"), args["text"].as_str().unwrap_or("")),
-        (Method::Post, "/api/reinstall") => start("reinstall", move || disk::reinstall(args["image"].as_str().unwrap_or("").trim())),
-        (Method::Post, "/api/data-boot") => start("data-boot", databoot::run),
+        (Method::Post, "/api/reinstall") => start("reinstall", move || disk::reinstall(&images::normalize(args["image"].as_str().unwrap_or("")))),
+        (Method::Post, "/api/settings") => match databoot::save_settings(&args) {
+            Ok(()) => json_reply(200, json!({})),
+            Err(e) => json_reply(400, json!({ "error": e })),
+        },
+        (Method::Post, "/api/data-boot") => start("data-boot", move || databoot::run(args["install"].as_bool().unwrap_or(false))),
         (Method::Post, "/api/boot-files") => start("boot-files", move || databoot::update(args["ref"].as_str().unwrap_or(""))),
         (Method::Post, "/api/linux") => start("linux", start_linux),
         (Method::Post, "/api/quit") => {
@@ -265,7 +291,7 @@ fn handle(mut req: Request) {
 fn file_path(name: &str) -> Option<PathBuf> {
     match name {
         "data/cmdline.txt" | "data/ps5-install.txt" => Some(databoot::data_dir().join(&name[5..])),
-        "stick/cmdline.txt" => disk::fat_dir().map(|d| d.join("cmdline.txt")),
+        "usb/cmdline.txt" => disk::fat_dir().map(|d| d.join("cmdline.txt")),
         _ => None,
     }
 }
@@ -274,12 +300,12 @@ fn save_file(name: &str, text: &str) -> Resp {
     let Some(path) = file_path(name) else {
         return json_reply(404, json!({ "error": "no such file" }));
     };
-    let mut text = if text.ends_with('\n') || text.is_empty() { text.to_string() } else { format!("{text}\n") };
-    // Without a stick the root is on the M.2 SSD.
-    if name == "data/cmdline.txt" && !text.contains("ps5boot.root=") {
-        text = format!("{} {}\n", text.lines().next().unwrap_or("").trim(), databoot::ROOT_ARG).trim_start().to_string();
-        log(&format!("added {} to cmdline.txt", databoot::ROOT_ARG));
-    }
+    let text = match name {
+        // Without a USB drive the root is on the M.2 SSD.
+        "data/cmdline.txt" => databoot::with_root(text),
+        _ if text.ends_with('\n') || text.is_empty() => text.to_string(),
+        _ => format!("{text}\n"),
+    };
     let tmp = path.with_extension("new");
     let r = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&tmp, text)).and_then(|_| std::fs::rename(&tmp, &path));
     match r {
@@ -292,22 +318,35 @@ fn save_file(name: &str, text: &str) -> Resp {
 }
 
 fn status() -> Value {
-    let stick = disk::find_root().map(|r| {
-        let image = disk::stick_image(&r);
+    let usb = disk::find_root().map(|r| {
+        let image = disk::usb_image(&r);
         json!({ "dev": r.dev, "mib": r.size >> 20, "image": image.as_ref().ok(), "image_error": image.err() })
     });
     let data: Vec<String> = std::fs::read_dir(databoot::data_dir())
         .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
+    let conf = databoot::conf();
     json!({
         "version": VERSION,
+        "ghcr": ghcr(""),
         "ip": local_ip(),
         "uptime": uptime(),
         "job": STATE.lock().unwrap().job,
-        "stick": stick.as_ref().ok(),
-        "stick_error": stick.err(),
+        "usb": usb.as_ref().ok(),
+        "usb_error": usb.err(),
         "fat": disk::fat_dir(),
         "data": data,
+        "installer": databoot::has_installer(),
+        "install": {
+            "image": databoot::conf_get(&conf, "image"),
+            "boot": databoot::conf_get(&conf, "boot"),
+            "dryrun": databoot::conf_get(&conf, "dryrun").is_some_and(|d| d != "0"),
+            "wifi_ssid": databoot::conf_get(&conf, "wifi_ssid"),
+            "wifi_psk": databoot::conf_get(&conf, "wifi_psk").is_some(),
+        },
+        "usb_root": disk::fat_dir()
+            .and_then(|d| std::fs::read_to_string(d.join("cmdline.txt")).ok())
+            .and_then(|c| c.split_whitespace().find_map(|a| a.strip_prefix("ps5boot.root=")).map(str::to_string)),
         "wifi": SSID.get().cloned().flatten(),
     })
 }
@@ -344,7 +383,7 @@ fn start_linux() -> Result<(), String> {
     if let Err(e) = databoot::refresh_settings() {
         log(&format!("installer settings left as they were: {e}"));
     }
-    let elf = if LOADER.is_empty() { registry::get_bytes(LOADER_URL)? } else { LOADER.to_vec() };
+    let elf = if LOADER.is_empty() { registry::get_bytes(&site("ps5-linux-loader.elf"))? } else { LOADER.to_vec() };
     if !elf.starts_with(b"\x7fELF") {
         return Err("ps5-linux-loader is not an ELF file".into());
     }

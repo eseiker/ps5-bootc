@@ -5,24 +5,28 @@ ps5-payload-manager: it opens its page in the PS5 browser, also at
 `http://<PS5>:8085/` on the LAN. Running it again opens the page, or takes over from an
 older one that has no job running.
 
-- **Start Linux**: sends ps5-linux-loader, built in, to the ELF loader on
-  port 9021, after rewriting the installer's settings in
-  `/data/ps5-linux/initrd.img` from `ps5-install.txt` if it has them.
-- **Erase and reinstall** the USB stick: writes the image's `ps5root`
-  partition over the stick's, straight from ghcr.io, its first MiB last
-  once the sha256 matches. The FAT (with `cmdline.txt`) stays.
-- **Without a stick**: puts the boot files into `/data/ps5-linux/`, where
-  our loader looks when no stick has them. With a stick in it copies them
-  (its `cmdline.txt` must have `ps5boot.root=`). Without one it gets the
-  kernel and the installer from `ghcr.io/eseiker/ps5-boot` (`boot=` in
-  `ps5-install.txt` picks a tag) and adds the installer's settings,
-  including the Wi-Fi PS5 OS uses; the next start of Linux installs the
-  `image=` to an M.2 SSD that has no Linux yet.
-- **Boot files**: writes `bzImage`, `initrd.img` and `install.img` of a
-  `ps5-boot` tag (`latest`, `pr-<n>` or a full ref) to the stick and
-  `/data/ps5-linux/`, to try stage-1 or the installer without new disk
-  images.
-- **cmdline.txt** on the stick or in `/data/ps5-linux/`.
+- **Start Linux** shows what boots: the USB drive when it has the boot files,
+  else `/data/ps5-linux/`. It sends ps5-linux-loader, built in, to the ELF
+  loader on port 9021, after writing the installer's settings into
+  `/data/ps5-linux/initrd.img` if it has the installer.
+- **Install Linux**, the image picked from those on ghcr.io
+  (names from `.github/images.json`, published on Pages; tags from the
+  registry) or typed in:
+  - **USB drive**: writes the image's `ps5root` partition over the drive's,
+    straight from ghcr.io, its first MiB last once the sha256 matches. The
+    FAT (with `cmdline.txt`) stays.
+  - **M.2 SSD**: puts the boot files into `/data/ps5-linux/`, where our
+    loader looks when no USB drive has them. "Install an image" gets the kernel
+    and the installer from `ghcr.io/eseiker/ps5-boot`; the next start of
+    Linux installs the image to an M.2 SSD that has no Linux yet. "Keep the
+    Linux on the M.2 SSD" gets the kernel and stage-1 alone.
+- **Advanced**: the installer's dry run and Wi-Fi (else the one PS5 OS
+  uses), the `ps5-boot` tag (`latest`, `pr-<n>` or a full ref) and updating
+  the boot files on the USB drive and in `/data/ps5-linux/` to it, and
+  `cmdline.txt` on the USB drive or in `/data/ps5-linux/`.
+
+The settings live in `/data/ps5-linux/ps5-install.txt` (`image=`, `boot=`,
+`dryrun=1`, `wifi_ssid=`, `wifi_psk=`).
 
 It only opens `/dev/daNpM` nodes with the ext4 label `ps5root`, never
 whole disks, the internal SSD or the flash.

@@ -99,6 +99,12 @@ fn layers(image: &str, disk: bool) -> Result<Vec<Blob>, String> {
     Ok(blobs)
 }
 
+/// `repo` without ghcr.io/, as eseiker/ps5-bazzite-disk.
+pub fn tags(repo: &str) -> Result<Vec<String>, String> {
+    let v = get_json(&format!("{}/v2/{repo}/tags/list", registry()), Some(&token(repo)?))?;
+    Ok(v["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_string)).collect())
+}
+
 pub fn find(image: &str) -> Result<Blob, String> {
     layers(image, true)?.into_iter().next().ok_or_else(|| format!("{image} is not a disk image"))
 }

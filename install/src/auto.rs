@@ -1,4 +1,4 @@
-//! The stick-less installer stage-1 runs (README). Exit 2: no network, stage-1 reboots.
+//! The USB-less installer stage-1 runs (README). Exit 2: no network, stage-1 reboots.
 use crate::{LABEL, Res, disk_path, env, init, install, log, sysfs};
 use ps5_image::registry::find;
 use std::fs::{self, File};
