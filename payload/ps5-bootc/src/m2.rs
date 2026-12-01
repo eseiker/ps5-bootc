@@ -22,10 +22,13 @@ fn sector_size(_: &File) -> Option<u64> {
     None
 }
 
-/// Names that may be the M.2 SSD; not the internal SSD, the flash or control nodes.
-fn candidate(name: &str) -> bool {
-    !name.starts_with("ssd0") && !name.starts_with("sflash") && !name.contains("ctl")
-        && ["nvme", "nvd", "nda", "m2", "ssd"].iter().any(|p| name.starts_with(p))
+/// Names that may be the M.2 SSD, PS5 OS's own disk first; not the internal
+/// SSD, the flash or control nodes.
+fn rank(name: &str) -> Option<u8> {
+    if name.starts_with("ssd0") || name.starts_with("sflash") || name.contains("ctl") {
+        return None;
+    }
+    ["ssd", "nvd", "nda", "m2", "nvme"].iter().position(|p| name.starts_with(p)).map(|i| i as u8)
 }
 
 pub fn probe() -> Result<(), String> {
@@ -37,12 +40,20 @@ pub fn probe() -> Result<(), String> {
         .collect();
     names.sort();
     log(&format!("/dev: {}", names.join(" ")));
-    let picked: Vec<&String> = names.iter().filter(|n| candidate(n)).collect();
+    let mut picked: Vec<(u8, &String)> = names.iter().filter_map(|n| Some((rank(n)?, n))).collect();
+    picked.sort();
     if picked.is_empty() {
         log("no node that may be the M.2 SSD");
     }
-    for name in picked {
-        log(&format!("{name}: {}", look(&dev.join(name))));
+    // A node may never answer (nvme1ns1 did): its thread is left behind.
+    for (_, name) in picked {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = dev.join(name);
+        std::thread::spawn(move || tx.send(look(&path)));
+        match rx.recv_timeout(std::time::Duration::from_secs(10)) {
+            Ok(r) => log(&format!("{name}: {r}")),
+            Err(_) => log(&format!("{name}: no answer in 10 s, skipped")),
+        }
     }
     Ok(())
 }
@@ -62,7 +73,13 @@ fn look(path: &Path) -> String {
     let mut out = format!("{size}, sector {sector}, starts {head}");
     let parts = table(path, sector);
     if parts.is_empty() {
-        out.push_str(", no GPT at LBA 1 or 65537");
+        // Plain or ciphered: what is where Linux's GPT header would be.
+        let mut h = vec![0u8; sector as usize];
+        let at = match f.read_exact_at(&mut h, 65537 * sector) {
+            Ok(()) => h[..16].iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            Err(e) => format!("unreadable ({e})"),
+        };
+        out.push_str(&format!(", no GPT at LBA 1 or 65537 (LBA 65537 starts {at})"));
     }
     for p in parts {
         let mut b = vec![0u8; PROBE];
