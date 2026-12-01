@@ -23,7 +23,27 @@ const VERSION: &str = match option_env!("PS5_BOOTC_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 const LOADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps5-linux-loader.elf"));
-const LOADER_URL: &str = "https://eseiker.github.io/ps5-bootc/ps5-linux-loader.elf";
+
+/// owner/name on GitHub; CI sets PS5_BOOTC_REPO, so a fork uses its own.
+fn repo() -> (String, String) {
+    let r = option_env!("PS5_BOOTC_REPO").unwrap_or(env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://github.com/"));
+    let (owner, name) = r.split_once('/').unwrap_or((r, ""));
+    (owner.to_lowercase(), name.to_string())
+}
+
+/// ghcr.io/<owner>/ps5-<name>
+pub fn ghcr(name: &str) -> String {
+    format!("ghcr.io/{}/ps5-{name}", repo().0)
+}
+
+/// A file on the GitHub Pages site, or under PS5_BOOTC_SITE.
+pub fn site(file: &str) -> String {
+    let base = std::env::var("PS5_BOOTC_SITE").unwrap_or_else(|_| {
+        let (owner, name) = repo();
+        format!("https://{owner}.github.io/{name}")
+    });
+    format!("{}/{file}", base.trim_end_matches('/'))
+}
 
 struct State {
     log: Vec<String>,
@@ -237,7 +257,7 @@ fn handle(mut req: Request) {
             None => json_reply(404, json!({ "error": "no such file" })),
         },
         (Method::Post, "/api/file") => save_file(&arg("name"), args["text"].as_str().unwrap_or("")),
-        (Method::Post, "/api/reinstall") => start("reinstall", move || disk::reinstall(args["image"].as_str().unwrap_or("").trim())),
+        (Method::Post, "/api/reinstall") => start("reinstall", move || disk::reinstall(&images::normalize(args["image"].as_str().unwrap_or("")))),
         (Method::Post, "/api/settings") => match databoot::save_settings(&args) {
             Ok(()) => json_reply(200, json!({})),
             Err(e) => json_reply(400, json!({ "error": e })),
@@ -308,6 +328,7 @@ fn status() -> Value {
     let conf = databoot::conf();
     json!({
         "version": VERSION,
+        "ghcr": ghcr(""),
         "ip": local_ip(),
         "uptime": uptime(),
         "job": STATE.lock().unwrap().job,
@@ -362,7 +383,7 @@ fn start_linux() -> Result<(), String> {
     if let Err(e) = databoot::refresh_settings() {
         log(&format!("installer settings left as they were: {e}"));
     }
-    let elf = if LOADER.is_empty() { registry::get_bytes(LOADER_URL)? } else { LOADER.to_vec() };
+    let elf = if LOADER.is_empty() { registry::get_bytes(&site("ps5-linux-loader.elf"))? } else { LOADER.to_vec() };
     if !elf.starts_with(b"\x7fELF") {
         return Err("ps5-linux-loader is not an ELF file".into());
     }

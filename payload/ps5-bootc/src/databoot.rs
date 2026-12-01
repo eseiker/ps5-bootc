@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub const ROOT_ARG: &str = "ps5boot.root=LABEL=ps5root-m2";
-pub const BOOT_FILES: &str = "ghcr.io/eseiker/ps5-boot";
 
 pub fn data_dir() -> PathBuf {
     sys("/data/ps5-linux/")
@@ -65,9 +64,9 @@ fn cpio(name: &str, data: &[u8]) -> Vec<u8> {
 
 fn boot_ref(r: &str) -> String {
     match r.trim() {
-        "" => format!("{BOOT_FILES}:latest"),
-        r if r.contains('/') => r.to_string(),
-        tag => format!("{BOOT_FILES}:{tag}"),
+        "" => format!("{}:latest", crate::ghcr("boot")),
+        r if r.contains('/') => crate::images::normalize(r),
+        tag => format!("{}:{tag}", crate::ghcr("boot")),
     }
 }
 
@@ -206,6 +205,7 @@ pub fn save_settings(args: &serde_json::Value) -> Result<(), String> {
     for key in ["image", "boot", "dryrun", "wifi_ssid", "wifi_psk"] {
         let v = match &args[key] {
             serde_json::Value::String(s) if key.starts_with("wifi") => s.clone(),
+            serde_json::Value::String(s) if key == "image" => crate::images::normalize(s),
             serde_json::Value::String(s) => s.trim().to_string(),
             serde_json::Value::Bool(b) => if *b { "1" } else { "" }.to_string(),
             _ => continue,

@@ -23,6 +23,8 @@ pub struct State {
     pub cut: bool,
     pub slow: bool,
     pub manifests: Vec<String>,
+    /// Served as /images.json, as on the Pages site.
+    pub images: String,
 }
 
 pub struct Registry {
@@ -39,7 +41,7 @@ impl Registry {
     pub fn start(blob: Vec<u8>, boot: Option<PathBuf>) -> Registry {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
-        let state = State { digest: sha256(&blob), blob, boot, cut: true, slow: false, manifests: vec![] };
+        let state = State { digest: sha256(&blob), blob, boot, cut: true, slow: false, manifests: vec![], images: String::new() };
         let state = Arc::new(Mutex::new(state));
         let s = state.clone();
         std::thread::spawn(move || {
@@ -82,7 +84,9 @@ fn serve(mut c: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
         write!(c, "HTTP/1.1 {status}\r\nContent-Length: {len}\r\nConnection: close\r\n{extra}\r\n").map(|_| c)
     }
     let mut s = state.lock().unwrap();
-    let body = if path.starts_with("/token") {
+    let body = if path == "/images.json" && !s.images.is_empty() {
+        s.images.clone().into_bytes()
+    } else if path.starts_with("/token") {
         json!({"token": "t"}).to_string().into_bytes()
     } else if !auth && !path.starts_with("/storage") {
         return head(&mut c, "401 Unauthorized", 0, "").map(drop);

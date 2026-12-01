@@ -10,7 +10,8 @@ older one that has no job running.
   loader on port 9021, after writing the installer's settings into
   `/data/ps5-linux/initrd.img` if it has the installer.
 - **Install Linux**, the image picked from those on ghcr.io
-  (`.github/images.json`, tags from the registry) or typed in:
+  (names from `.github/images.json`, published on Pages; tags from the
+  registry) or typed in:
   - **USB stick**: writes the image's `ps5root` partition over the stick's,
     straight from ghcr.io, its first MiB last once the sha256 matches. The
     FAT (with `cmdline.txt`) stays.

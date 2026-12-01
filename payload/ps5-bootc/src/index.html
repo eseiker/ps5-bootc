@@ -50,7 +50,7 @@
 <section>
   <h2>Start Linux</h2>
   <div id="next"></div>
-  <div class="dim">Where Linux starts from, in this order:</div>
+  <div class="dim">Boot order:</div>
   <ol>
     <li id="o-stick"><b>USB stick</b> <span class="dim"></span></li>
     <li id="o-data"><b>/data/ps5-linux</b> <span class="dim"></span></li>
@@ -62,7 +62,7 @@
   <h2>Install Linux</h2>
   <div class="tabs">
     <label id="tab-stick"><input type="radio" name="target" value="stick" onchange="pick(this.value)">USB stick</label>
-    <label id="tab-m2"><input type="radio" name="target" value="m2" onchange="pick(this.value)">M.2 SSD, no stick needed</label>
+    <label id="tab-m2"><input type="radio" name="target" value="m2" onchange="pick(this.value)">M.2 SSD</label>
   </div>
 
   <div id="t-m2">
@@ -100,7 +100,7 @@
     </section>
     <section>
       <h2>Boot files</h2>
-      <div class="dim note">Kernel, stage-1 and installer from ghcr.io/eseiker/ps5-boot: latest is from main, pr-N from a pull request. Updating writes them to the stick and /data/ps5-linux; cmdline.txt and vram.txt stay.</div>
+      <div class="dim note">Kernel, stage-1 and installer from <span id="boot-repo"></span>: latest is from main, pr-N from a pull request. Updating writes them to the stick and /data/ps5-linux; cmdline.txt and vram.txt stay.</div>
       <label>Tag <input id="boot-ref" placeholder="latest"></label>
       <button id="boot-files" onclick="bootFiles()">Update boot files</button>
     </section>
@@ -122,7 +122,7 @@
 </details>
 
 <script>
-  var PREFIX = 'ghcr.io/eseiker/ps5-', DEFAULT = PREFIX + 'bazzite:latest';
+  var PREFIX, DEFAULT;
   var next = 0, s = null, job = null, target = null, mode = null, images = null;
   var chosen = { stick: '', m2: '' };
   function $(id) { return document.getElementById(id); }
@@ -180,7 +180,7 @@
     var i = s.install;
     if (s.fat) {
       var root = s.stick_root ? 'the Linux on the M.2 SSD' : 'the Linux on the stick' + (s.stick && s.stick.image ? ' (' + short(s.stick.image) + ')' : '');
-      return { from: 'stick', text: 'Boots ' + root + ' with the kernel on the stick.' };
+      return { from: 'stick', text: 'Boots ' + root + '.' };
     }
     if (!has('bzImage')) return { from: null, text: 'Nothing to start yet: install Linux below.' };
     if (!s.installer) return { from: 'data', text: 'Boots the Linux on the M.2 SSD.' };
@@ -270,18 +270,19 @@
   function log(line) { var el = $('log'); el.textContent += line + '\n'; el.scrollTop = el.scrollHeight; }
 
   function show(first) {
+    PREFIX = s.ghcr; DEFAULT = PREFIX + 'bazzite:latest';
     var p = plan(), i = s.install;
     $('status').textContent = 'v' + s.version + ' · http://' + s.ip + ':8085' + (s.job ? ' · running ' + s.job : '');
     $('next').textContent = p.text;
     $('o-stick').className = p.from == 'stick' ? 'on' : '';
     $('o-data').className = p.from == 'data' ? 'on' : '';
-    $('o-stick').lastElementChild.textContent = s.fat
-      ? '· kernel in ' + s.fat + ', Linux ' + (s.stick_root ? 'on the M.2 SSD (' + s.stick_root + ')' : s.stick ? 'on ' + s.stick.dev + (s.stick.image ? ', ' + short(s.stick.image) : '') : 'not found')
-      : '· none';
+    $('o-stick').lastElementChild.textContent = !s.fat ? '· none'
+      : '· ' + (s.stick_root ? 'M.2 SSD' : s.stick && s.stick.image ? short(s.stick.image) : 'stick');
     $('o-data').lastElementChild.textContent = !has('bzImage') ? '· empty'
-      : '· ' + (s.installer ? 'installer for ' + short(i.image) + (i.dryrun ? ', dry run' : '') : 'boots the Linux on the M.2 SSD') + (s.fat ? '; not used while the stick is in' : '');
+      : '· ' + (s.installer ? 'installs ' + short(i.image) + (i.dryrun ? ' (dry run)' : '') : 'M.2 SSD');
     $('which').options[1].disabled = !s.fat;
     if (first) {
+      $('boot-repo').textContent = PREFIX + 'boot';
       chosen.stick = (s.stick && s.stick.image) || DEFAULT;
       chosen.m2 = i.image || DEFAULT;
       $('dryrun').checked = i.dryrun;

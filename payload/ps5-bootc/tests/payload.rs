@@ -29,7 +29,7 @@ fn serve(w: &Work, registry: Option<&str>) -> Payload {
     let mut c = Command::new(env!("CARGO_BIN_EXE_ps5-bootc"));
     c.env("PS5_BOOTC_FS", w.p("fs")).stdout(log.try_clone().unwrap()).stderr(log);
     match registry {
-        Some(r) => c.env("PS5_BOOTC_REGISTRY", r),
+        Some(r) => c.env("PS5_BOOTC_REGISTRY", r).env("PS5_BOOTC_SITE", r),
         None => c.env_remove("PS5_BOOTC_REGISTRY"),
     };
     let p = Payload(c.spawn().unwrap());
@@ -169,6 +169,7 @@ fn payload() {
         fs::copy(p(&format!("in/{f}")), p(&format!("boot/{f}"))).unwrap();
     }
     let reg = Registry::start(blob, Some(p("boot")));
+    reg.with(|s| s.images = r#"{"images":[{"name":"bazzite"}],"per_release":[{"name":"fedora-kinoite"}]}"#.into());
     let manifest = |tag: &str| reg.with(|s| s.manifests.iter().any(|m| m.ends_with(&format!("/ps5-boot/manifests/{tag}"))));
     let payload = serve(&w, Some(&reg.url));
     let same_head = || read(&dev)[..MIB] == orig[..MIB];
@@ -200,7 +201,8 @@ fn payload() {
     eprintln!("=== a wrong digest writes everything but the first MiB ===");
     stick(&orig);
     let digest = reg.with(|s| std::mem::replace(&mut s.digest, format!("sha256:{}", "0".repeat(64))));
-    assert!(!job(&w, "reinstall", r#"{"image":"ghcr.io/x/y:t"}"#));
+    assert!(!job(&w, "reinstall", r#"{"image":"x/y:t"}"#));
+    assert!(log(&w).contains("looking up ghcr.io/x/y:t"));
     assert!(log(&w).contains("FAILED: digest"));
     assert!(same_head());
     reg.with(|s| s.digest = digest);
@@ -237,7 +239,9 @@ fn payload() {
     let install = r#"{"install":true}"#;
     assert!(!job(&w, "data-boot", install));
     post("file?name=data/ps5-install.txt", &text("# ps5-install\nimage=ghcr.io/x/old\nmine=1"));
-    post("settings", r#"{"image":" ghcr.io/x/y:t ","wifi_ssid":"net","wifi_psk":"secret"}"#);
+    post("settings", r#"{"image":"ps5-aurora","wifi_ssid":"net","wifi_psk":"secret"}"#);
+    assert_eq!(json("status")["install"]["image"], "ghcr.io/eseiker/ps5-aurora");
+    post("settings", r#"{"image":" ghcr.io/x/y:t "}"#);
     let st = json("status");
     assert_eq!(st["install"]["image"], "ghcr.io/x/y:t");
     assert_eq!(st["install"]["wifi_ssid"], "net");
