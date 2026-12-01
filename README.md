@@ -32,8 +32,10 @@ passphrases go on to the entry's initrd as
 `/etc/cryptsetup-keys.d/luks-<UUID>.key`, where systemd-cryptsetup looks
 before it asks. Under Secure Boot the kernel is locked down and kexec
 loads only kernels signed by a key it trusts: built in, in the firmware's
-db, or in shim's MOK list (a distribution's kernels, when shim started
-kboot). kboot says so when it refuses one.
+db, or in shim's MOK list. Started by a distribution's shim (kboot's UKI
+as `grubx64.efi` next to it, signed with a key enrolled with `mokutil`),
+it boots that distribution's signed kernels, as QEMU shows with Ubuntu's.
+kboot says when it refuses one.
 
 Stage-1 shows a boot menu on the TV: every root's entries, the default
 one highlighted, booting it after 8 s without input. Any input stops the
