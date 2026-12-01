@@ -1,12 +1,11 @@
 //! Reinstalling the USB drive from its own stage-1, for roots PS5 OS cannot make.
-use crate::{BLKRRPART, Res, Root, crc32, ioctl, log, open, put, replace_files, set_root_arg, sysfs, with_mounted, write_root};
+use crate::{BLKRRPART, Res, Root, log, open, replace_files, set_root_arg, sysfs, with_mounted, write_root};
+use ps5_common::gpt::{self, crc32, le, put};
+use ps5_common::root::USB_ROOT;
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
-
-/// The disk image's root partition, and the root's label by default.
-pub const LABEL: &str = "ps5root";
 
 pub struct Drive {
     disk: String,
@@ -33,7 +32,7 @@ fn named(name: &str) -> Vec<(String, String)> {
 pub fn find() -> Res<Drive> {
     let mut roots = vec![];
     for _ in 0..15 {
-        roots = named(LABEL);
+        roots = named(USB_ROOT);
         if !roots.is_empty() {
             break;
         }
@@ -41,8 +40,8 @@ pub fn find() -> Res<Drive> {
     }
     let (part, disk) = match &roots[..] {
         [one] => one.clone(),
-        [] => return Err(format!("no USB drive with a partition named {LABEL}")),
-        _ => return Err(format!("more than one partition named {LABEL}; unplug all USB drives but one")),
+        [] => return Err(format!("no USB drive with a partition named {USB_ROOT}")),
+        _ => return Err(format!("more than one partition named {USB_ROOT}; unplug all USB drives but one")),
     };
     let fat = named("ps5boot").into_iter().find(|(_, d)| *d == disk).map(|(p, _)| p);
     let fat = fat.ok_or_else(|| format!("{disk} has no partition named ps5boot"))?;
@@ -57,9 +56,8 @@ pub fn grow(s: &Drive) -> Res {
         let mut b = vec![0; n as usize];
         d.f.read_exact_at(&mut b, at).map(|_| b).map_err(|e| format!("{}: {e}", s.disk))
     };
-    let le = |b: &[u8], at: usize, n: usize| b[at..at + n].iter().rev().fold(0u64, |v, &x| v << 8 | x as u64);
     let mut h = read(ss, ss)?;
-    if &h[..8] != b"EFI PART" {
+    if &h[..8] != gpt::SIGNATURE {
         return Err(format!("{} has no GPT", s.disk));
     }
     let (hsize, elba, num, esize) = (le(&h, 12, 4) as usize, le(&h, 72, 8), le(&h, 80, 4), le(&h, 84, 4));
@@ -67,10 +65,10 @@ pub fn grow(s: &Drive) -> Res {
         return Err(format!("{}: unexpected GPT", s.disk));
     }
     let mut e = read(elba * ss, num * esize)?;
-    let name: Vec<u8> = LABEL.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let name: Vec<u8> = USB_ROOT.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let entry = |i: u64| (i * esize) as usize;
     let i = (0..num).find(|&i| e[entry(i) + 56..entry(i) + 128].starts_with(&name) && e[entry(i) + 56 + name.len()..][..2] == [0, 0]);
-    let i = i.ok_or_else(|| format!("{}: no {LABEL} entry", s.disk))?;
+    let i = i.ok_or_else(|| format!("{}: no {USB_ROOT} entry", s.disk))?;
     let (first, last) = (le(&e, entry(i) + 32, 8), le(&e, entry(i) + 40, 8));
     let alt = d.size / ss - 1;
     let esec = (num * esize).div_ceil(ss);
@@ -81,7 +79,7 @@ pub fn grow(s: &Drive) -> Res {
     if behind || end <= last {
         return Ok(());
     }
-    log(&format!("{}: {LABEL} grows to the end of the drive ({} MiB)", s.disk, ((end - first + 1) * ss) >> 20));
+    log(&format!("{}: {USB_ROOT} grows to the end of the drive ({} MiB)", s.disk, ((end - first + 1) * ss) >> 20));
     put(&mut e, entry(i) + 40, end, 8);
     let sign = |h: &mut Vec<u8>| {
         h[16..20].fill(0);
@@ -111,7 +109,7 @@ pub fn grow(s: &Drive) -> Res {
     if !d.block {
         return Ok(());
     }
-    if unsafe { ioctl(d.f.as_raw_fd(), BLKRRPART) } != 0 {
+    if unsafe { libc::ioctl(d.f.as_raw_fd(), BLKRRPART) } != 0 {
         return Err(format!("{}: the kernel did not re-read the partition table", s.disk));
     }
     drop(d);
@@ -147,7 +145,7 @@ fn boot_files(root: &Path, fat: &str, label: &str) -> Res {
     log("FAT partition: the image's kernel and stage-1");
     with_mounted(fat, |m| {
         replace_files(m, &[(kernel, "bzImage"), (stage1, "initrd.img")])?;
-        if label != LABEL {
+        if label != USB_ROOT {
             log(&format!("cmdline.txt: {}", set_root_arg(m, label)?));
         }
         Ok(())

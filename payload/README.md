@@ -33,9 +33,8 @@ older one that has no job running.
   itself, and `cmdline.txt` on the USB drive or in `data_dir=`.
 
 The settings live in `/data/ps5-bootc.conf` (`image=`, `boot=`, `dryrun=1`,
-`wifi_ssid=`, `wifi_psk=`, `filesystem=`, `label=`, `data_dir=`); an old
-`/data/ps5-linux/ps5-install.txt` moves there once. `data_dir=` defaults to
-`/data/ps5-linux/` and must be under `/data/`. The installer gets them as
+`wifi_ssid=`, `wifi_psk=`, `filesystem=`, `label=`, `data_dir=`).
+`data_dir=` defaults to `/data/ps5-linux/` and must be under `/data/`. The installer gets them as
 `/ps5-bootc-install.conf` at the front of `initrd.img`. The M.2 SSD's root
 gets `label=`, and `cmdline.txt` in `data_dir=` boots it.
 

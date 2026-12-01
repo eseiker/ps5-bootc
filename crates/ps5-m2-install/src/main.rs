@@ -3,6 +3,9 @@ mod auto;
 mod bootc;
 mod usb;
 
+use ps5_common::gpt::{self, crc32, put};
+use ps5_common::root::{M2_ROOT, USB_ROOT};
+use ps5_common::{cmdline, replace};
 use ps5_registry::{Image, find, find_layer, ghcr, partition, runtime, write_partition};
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
@@ -28,9 +31,6 @@ the USB drive.
                          go through bootc install in a runtime from ghcr.io
   --label NAME           install: the root's label (default ps5root-m2)";
 
-/// The partition init makes, and the root's label by default.
-const LABEL: &str = "ps5root-m2";
-
 /// The root to make: its file system and label, and the runtime bootc runs in.
 pub struct Root {
     pub fs: &'static str,
@@ -54,15 +54,7 @@ const MBR_LBA: u64 = 65536;
 const TAIL: u64 = 34224;
 const ENTRIES: u64 = 32;
 const ENTRY_SECTORS: u64 = ENTRIES * 128 / 512;
-const O_EXCL: i32 = 0o200;
-const EBUSY: i32 = 16;
-const BLKRRPART: u64 = 0x125f;
-
-unsafe extern "C" {
-    fn ioctl(fd: i32, req: u64, ...) -> i32;
-    fn geteuid() -> u32;
-    fn sync();
-}
+const BLKRRPART: libc::Ioctl = 0x125f;
 
 type Res<T = ()> = Result<T, String>;
 
@@ -85,7 +77,7 @@ fn env(name: &str) -> Option<String> {
 
 fn main() {
     ps5_registry::set_hooks(ps5_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
-    let (mut yes, mut dry, mut fs, mut label, mut args) = (false, false, "ext4".to_string(), LABEL.to_string(), Vec::new());
+    let (mut yes, mut dry, mut fs, mut label, mut args) = (false, false, "ext4".to_string(), M2_ROOT.to_string(), Vec::new());
     let mut argv = std::env::args().skip(1);
     while let Some(a) = argv.next() {
         match a.as_str() {
@@ -103,7 +95,7 @@ fn main() {
         }
     }
     let r = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        _ if unsafe { geteuid() } != 0 => Err("run as root".into()),
+        _ if unsafe { libc::geteuid() } != 0 => Err("run as root".into()),
         ["init"] => init(yes),
         ["install", ref image @ ..] if image.len() < 2 => Root::new(&fs, &label, None).and_then(|r| install(image.first().copied(), yes, dry, &r)),
         ["auto", root] => auto::run(root),
@@ -148,10 +140,10 @@ fn open(path: &str, missing: &str) -> Res<Dev> {
     let mut o = OpenOptions::new();
     o.read(true).write(true);
     if block {
-        o.custom_flags(O_EXCL);
+        o.custom_flags(libc::O_EXCL);
     }
     let mut f = o.open(path).map_err(|e| match e.raw_os_error() {
-        Some(EBUSY) => format!("{path} is in use: something on it is mounted"),
+        Some(libc::EBUSY) => format!("{path} is in use: something on it is mounted"),
         _ => format!("{path}: {e}"),
     })?;
     let size = f.seek(SeekFrom::End(0)).map_err(|e| format!("{path}: {e}"))?;
@@ -187,20 +179,12 @@ fn zeros(f: &File, off: u64, len: u64) -> Res<bool> {
     Ok(true)
 }
 
-fn crc32(b: &[u8]) -> u32 {
-    !b.iter().fold(!0u32, |c, &x| (0..8).fold(c ^ x as u32, |c, _| if c & 1 != 0 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 }))
-}
-
 fn guid() -> Res<[u8; 16]> {
     let mut g = [0; 16];
     File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut g)).map_err(|e| format!("/dev/urandom: {e}"))?;
     g[7] = g[7] & 0x0f | 0x40;
     g[8] = g[8] & 0x3f | 0x80;
     Ok(g)
-}
-
-fn put(buf: &mut [u8], at: usize, v: u64, n: usize) {
-    buf[at..at + n].copy_from_slice(&v.to_le_bytes()[..n]);
 }
 
 fn init(yes: bool) -> Res {
@@ -216,21 +200,21 @@ fn init(yes: bool) -> Res {
     let end = (last + 1) / 2048 * 2048 - 1;
     let model = sysfs(&path, "device/model").map(|m| format!(" ({m})")).unwrap_or_default();
     log(&format!("{path}{model} {} GiB", d.size >> 30));
-    log(&format!("partition 1: LBA {start}..{end} ({} GiB), named {LABEL}", (end - start + 1) >> 21));
+    log(&format!("partition 1: LBA {start}..{end} ({} GiB), named {M2_ROOT}", (end - start + 1) >> 21));
     confirm(yes, &format!("This erases what PS5 OS stored on {path} (games, apps) and Linux on it, if any."))?;
 
     let mut entries = vec![0; (ENTRIES * 128) as usize];
-    entries[..16].copy_from_slice(&ps5_common::root::guid_bytes(ps5_common::root::ROOT_X86_64));
+    entries[..16].copy_from_slice(&gpt::guid_bytes(gpt::ROOT_X86_64));
     entries[16..32].copy_from_slice(&guid()?);
     put(&mut entries, 32, start, 8);
     put(&mut entries, 40, end, 8);
-    for (i, c) in LABEL.encode_utf16().enumerate() {
+    for (i, c) in M2_ROOT.encode_utf16().enumerate() {
         put(&mut entries, 56 + 2 * i, c as u64, 2);
     }
     let disk_guid = guid()?;
     let header = |my: u64, alt: u64, at: u64| {
         let mut h = vec![0; 512];
-        h[..8].copy_from_slice(b"EFI PART");
+        h[..8].copy_from_slice(gpt::SIGNATURE);
         put(&mut h, 8, 0x10000, 4);
         put(&mut h, 12, 92, 4);
         put(&mut h, 24, my, 8);
@@ -263,7 +247,7 @@ fn init(yes: bool) -> Res {
     d.f.sync_all().map_err(|e| format!("{path}: fsync: {e}"))?;
     if d.block {
         drop(d);
-        let rr = File::open(&path).map(|f| unsafe { ioctl(f.as_raw_fd(), BLKRRPART) });
+        let rr = File::open(&path).map(|f| unsafe { libc::ioctl(f.as_raw_fd(), BLKRRPART) });
         if !matches!(rr, Ok(0)) {
             log("the kernel did not re-read the partition table; reboot before installing");
         }
@@ -322,7 +306,7 @@ fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
         }
     };
     if fs::metadata(&part).is_ok_and(|m| m.file_type().is_block_device())
-        && sysfs(&part, "uevent").is_none_or(|u| !u.lines().any(|l| l == format!("PARTNAME={LABEL}")))
+        && sysfs(&part, "uevent").is_none_or(|u| !u.lines().any(|l| l == format!("PARTNAME={M2_ROOT}")))
     {
         return Err(format!("{part} is not the partition ps5-m2-install init makes. Run: sudo ps5-m2-install init"));
     }
@@ -350,16 +334,15 @@ fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
         return Ok(());
     };
 
-    log(&format!("FAT partition: kernel and stage-1 of {kver}, ps5boot.root=LABEL={}", root.label));
+    log(&format!("FAT partition: kernel and stage-1 of {kver}, {}=LABEL={}", cmdline::ROOT, root.label));
     let efi = Path::new(&efi);
     let stage1 = env("PS5_M2_STAGE1").unwrap_or_else(|| "/usr/lib/ps5-boot/stage1.img".into());
     replace_files(efi, &[(kdir.join("vmlinuz"), "bzImage"), (PathBuf::from(stage1), "initrd.img")])?;
     let line = set_root_arg(efi, &root.label)?;
-    unsafe { sync() };
+    unsafe { libc::sync() };
     println!("{line}");
-    let root = format!("ps5boot.root=LABEL={}", root.label);
     log("done. Reboot to start from the M.2 SSD. To start from the USB drive again, remove");
-    log(&format!("{root} from cmdline.txt on the FAT partition."));
+    log(&format!("{}=LABEL={} from cmdline.txt on the FAT partition.", cmdline::ROOT, root.label));
     log("To start without the USB drive: boot from the SSD once with the USB drive in, then run");
     log("the ps5-bootc payload's \"Keep the Linux on the M.2 SSD\" in PS5 OS and take the USB drive out.");
     Ok(())
@@ -377,15 +360,13 @@ fn replace_files(dir: &Path, files: &[(PathBuf, &str)]) -> Res {
 
 /// cmdline.txt in the FAT dir boots the root labelled label; returns the line.
 fn set_root_arg(dir: &Path, label: &str) -> Res<String> {
-    let cmdline = dir.join("cmdline.txt");
-    let old = match fs::read_to_string(&cmdline) {
+    let file = dir.join("cmdline.txt");
+    let old = match fs::read_to_string(&file) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        r => r.map_err(|e| format!("{}: {e}", cmdline.display()))?,
+        r => r.map_err(|e| format!("{}: {e}", file.display()))?,
     };
-    let root = format!("ps5boot.root=LABEL={label}");
-    let line: Vec<&str> = old.split_whitespace().filter(|a| !a.starts_with("ps5boot.root=")).chain([root.as_str()]).collect();
-    let line = line.join(" ");
-    fs::write(&cmdline, format!("{line}\n")).map_err(|e| format!("{}: {e}", cmdline.display()))?;
+    let line = cmdline::set(&old, cmdline::ROOT, &format!("LABEL={label}"));
+    replace(&file, format!("{line}\n").as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
     Ok(line)
 }
 
@@ -403,9 +384,9 @@ fn write_root(image: &str, part: &str, p: Dev, root: &Root, yes: bool, then: imp
     log(&format!("installs {image} ({} MiB download) to {part} ({} MiB)", blob.size >> 20, p.size >> 20));
     confirm(yes, &format!("This erases {part}."))?;
     let mut img = Image::new(&blob);
-    let mut gpt = vec![0; 1 << 20];
-    img.read_exact(&mut gpt).map_err(|e| format!("download: {e}"))?;
-    let (start, size) = partition(&gpt, "ps5root")?;
+    let mut first = vec![0; 1 << 20];
+    img.read_exact(&mut first).map_err(|e| format!("download: {e}"))?;
+    let (start, size) = partition(&first, USB_ROOT)?;
     if size > p.size {
         return Err(format!("the image's root ({} MiB) does not fit into {part}", size >> 20));
     }
@@ -420,9 +401,9 @@ fn write_root(image: &str, part: &str, p: Dev, root: &Root, yes: bool, then: imp
     // The USB drive's root is a copy of the same image: same UUID, same label.
     run("tune2fs", &["-U", "random", "-L", label, part], 0)?;
     run("resize2fs", &[part], 0)?;
-    // ostree copies the current entry's arguments into new deployments, so the label sticks.
+    // ostree copies the current entry's arguments into new deployments, so the label stays.
     with_mounted(part, |m| fix_entries(&m.join("boot/loader/entries"), label).and_then(|_| then(m)))?;
-    unsafe { sync() };
+    unsafe { libc::sync() };
     Ok(())
 }
 
@@ -465,8 +446,7 @@ fn fix_entries(dir: &Path, label: &str) -> Res {
                 None => format!("{l}\n"),
             })
             .collect();
-        let tmp = p.with_extension("conf.new");
-        fs::write(&tmp, fixed).and_then(|_| fs::rename(&tmp, &p)).map_err(err)?;
+        replace(&p, fixed.as_bytes()).map_err(err)?;
         n += 1;
     }
     if n == 0 {

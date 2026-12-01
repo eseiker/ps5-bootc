@@ -1,6 +1,8 @@
 //! The installer stage-1 runs (README): the M.2 SSD, or with target=usb
 //! the USB drive. Exit 2: no network, stage-1 reboots.
-use crate::{LABEL, Res, Root, disk_path, env, init, install, log, sysfs, usb};
+use crate::{Res, Root, disk_path, env, init, install, log, sysfs, usb};
+use ps5_common::conf::{self, get, on};
+use ps5_common::root::{M2_ROOT, USB_ROOT};
 use ps5_registry::{find, find_layer};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
@@ -10,8 +12,6 @@ use std::process::{Command, Stdio, exit};
 use std::thread::sleep;
 use std::time::Duration;
 
-/// The payload's settings; the second from payloads before 0.2.8.
-const CONF: [&str; 2] = ["/ps5-bootc-install.conf", "/ps5-install.conf"];
 pub const LOG: &str = "/tmp/ps5-install.log";
 const WPA_LOG: &str = "/tmp/wpa.log";
 const PORT: u16 = 8085;
@@ -20,11 +20,6 @@ const ADDR: &str = "/tmp/ps5-install.addr";
 fn offline(msg: &str) -> ! {
     log(msg);
     exit(2)
-}
-
-fn get(conf: &str, key: &str) -> Option<String> {
-    let v = conf.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('='))?;
-    Some(v.trim_end_matches('\r').to_string()).filter(|v| !v.is_empty())
 }
 
 fn ok(cmd: &str, args: &[&str]) -> bool {
@@ -39,39 +34,40 @@ pub fn run(root: &str) -> Res {
     if let Ok(f) = File::create(LOG) {
         let _ = crate::LOG_FILE.set(f);
     }
-    let path = env("PS5_M2_CONF").unwrap_or_else(|| CONF.into_iter().find(|c| Path::new(c).exists()).unwrap_or(CONF[0]).into());
+    let path = env("PS5_M2_CONF").unwrap_or_else(|| format!("/{}", conf::INSTALL));
     let conf = fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
-    let dry = get(&conf, "dryrun").is_some_and(|d| d != "0");
-    let usb = get(&conf, "target").as_deref() == Some("usb");
-    let label = get(&conf, "label").unwrap_or_else(|| if usb { usb::LABEL } else { LABEL }.into());
-    let r = Root::new(get(&conf, "filesystem").as_deref().unwrap_or("ext4"), &label, get(&conf, "runtime"))?;
+    let conf = conf.as_str();
+    let dry = on(conf, "dryrun");
+    let usb = get(conf, "target") == Some("usb");
+    let label = get(conf, "label").unwrap_or(if usb { USB_ROOT } else { M2_ROOT });
+    let r = Root::new(get(conf, "filesystem").unwrap_or("ext4"), label, get(conf, "runtime").map(String::from))?;
     let (fs, runtime) = (r.fs, &r.runtime);
     if dry {
         log("dryrun: the network and ghcr.io only; nothing is written");
-    } else if root != format!("LABEL={label}") && root != format!("PARTLABEL={}", if usb { usb::LABEL } else { LABEL }) {
+    } else if root != format!("LABEL={label}") && root != format!("PARTLABEL={}", if usb { USB_ROOT } else { M2_ROOT }) {
         return Err(format!("ps5boot.root is {root}, not LABEL={label}; not installing"));
     }
     if !usb {
         // Booted from /data: no FAT to put a kernel on.
         unsafe { std::env::set_var("PS5_M2_EFI", "none") };
     }
-    let image = get(&conf, "image").ok_or("no image= in the installer settings")?;
+    let image = get(conf, "image").ok_or("no image= in the installer settings")?;
     load_modules();
     let target = match (dry, usb) {
         (true, _) => None,
         (false, true) => Some(prepare_usb()?),
         (false, false) => {
-            prepare_disk(&image)?;
+            prepare_disk(image)?;
             None
         }
     };
-    if let Some(t) = get(&conf, "time").filter(|t| t.parse().is_ok_and(|t: u64| now() < t)) {
+    if let Some(t) = get(conf, "time").filter(|t| t.parse().is_ok_and(|t: u64| now() < t)) {
         if let Ok(o) = Command::new("date").args(["-u", "-s", &format!("@{t}")]).output() {
             log(&format!("clock set to {}", String::from_utf8_lossy(&o.stdout).trim()));
         }
     }
-    let ssid = get(&conf, "wifi_ssid");
-    let (up, wifi) = network(ssid.as_deref(), get(&conf, "wifi_psk").as_deref());
+    let ssid = get(conf, "wifi_ssid");
+    let (up, wifi) = network(ssid, get(conf, "wifi_psk"));
     let addr = fs::read_to_string(ADDR).ok();
     log(&format!("network on {up}: {}", addr.as_deref().unwrap_or("?")));
     // Its own process: the log stays there when the install fails.
@@ -79,7 +75,7 @@ pub fn run(root: &str) -> Res {
         log(&format!("progress: http://{}:{PORT}/", addr.as_deref().unwrap_or("?")));
     }
     if dry {
-        let found = find(&image).and_then(|_| if fs == "ext4" { Ok(()) } else { find_layer(runtime).map(|_| ()) });
+        let found = find(image).and_then(|_| if fs == "ext4" { Ok(()) } else { find_layer(runtime).map(|_| ()) });
         if let Err(e) = found {
             offline(&format!("dryrun: could not look {image} up on ghcr.io: {e}"));
         }
@@ -88,8 +84,8 @@ pub fn run(root: &str) -> Res {
         return Ok(());
     }
     let r = match &target {
-        Some(s) => usb::install(s, &image, &r),
-        None => install(Some(&image), true, false, &r),
+        Some(s) => usb::install(s, image, &r),
+        None => install(Some(image), true, false, &r),
     };
     r.map_err(|e| format!("{e}; install failed, start the loader again to retry"))
 }
@@ -130,7 +126,7 @@ fn prepare_disk(image: &str) -> Res {
     if !wait_for(10, || Path::new(&disk).exists()) {
         return Err(format!("no M.2 SSD ({disk})"));
     }
-    if !sysfs(&part, "uevent").is_some_and(|u| u.lines().any(|l| l == format!("PARTNAME={LABEL}"))) {
+    if !sysfs(&part, "uevent").is_some_and(|u| u.lines().any(|l| l == format!("PARTNAME={M2_ROOT}"))) {
         log("the M.2 SSD has no Linux partition yet.");
         log(&format!("It will be ERASED for {image}: games and apps PS5 OS keeps on it too."));
         for s in (5..=30).rev().step_by(5) {
@@ -142,7 +138,7 @@ fn prepare_disk(image: &str) -> Res {
         return Ok(());
     }
     match blkid(&part)? {
-        (t, l) if unfinished(&t, &l) || (t == "ext4" && l == usb::LABEL) => log(&format!("{part} holds an install that did not finish; installing again")),
+        (t, l) if unfinished(&t, &l) || (t == "ext4" && l == USB_ROOT) => log(&format!("{part} holds an install that did not finish; installing again")),
         (t, l) => return Err(format!("{part} has a {t} file system labelled '{l}'; not touching it")),
     }
     Ok(())
@@ -303,15 +299,6 @@ pub fn serve_log() -> Res {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn conf() {
-        let c = "# x\nimage=ghcr.io/a/b:c\r\nwifi_psk=a=b \nimage=other\ndryrun=\n";
-        assert_eq!(get(c, "image").as_deref(), Some("ghcr.io/a/b:c"));
-        assert_eq!(get(c, "wifi_psk").as_deref(), Some("a=b "));
-        assert_eq!(get(c, "dryrun"), None);
-        assert_eq!(get(c, "wifi"), None);
-    }
 
     #[test]
     fn wpa() {

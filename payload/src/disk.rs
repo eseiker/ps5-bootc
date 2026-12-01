@@ -2,7 +2,9 @@
 //! their GPT. Never the SSD or the flash.
 use crate::registry::{Blob, Image, partition, write_partition};
 use crate::{log, sys};
-use ps5_common::root::{Disks, PROBE, fs_in, probe};
+use ps5_common::cmdline;
+use ps5_common::probe::{PROBE, fs_in, probe};
+use ps5_common::root::{Disks, USB_ROOT};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::FileExt;
@@ -64,10 +66,10 @@ fn what(dev: &Path) -> Option<&'static str> {
 /// A file system labelled ps5root or one reinstall() emptied; else the
 /// disk image's partition named ps5root, whatever is on it.
 pub fn find_root() -> Result<Root, String> {
-    let labelled = |dev: &Path| what(dev).is_some_and(|w| w == "pending" || w != "none" && probe(dev).is_some_and(|f| f.label == "ps5root"));
+    let labelled = |dev: &Path| what(dev).is_some_and(|w| w == "pending" || w != "none" && probe(dev).is_some_and(|f| f.label == USB_ROOT));
     let mut found: Vec<PathBuf> = Usb.devices().into_iter().filter(|d| labelled(d)).collect();
     if found.is_empty() {
-        found = Usb.partitions().into_iter().filter(|p| p.entry.name == "ps5root").map(|p| p.dev).collect();
+        found = Usb.partitions().into_iter().filter(|p| p.entry.name == USB_ROOT).map(|p| p.dev).collect();
     }
     let dev = match &found[..] {
         [] => return Err("no USB drive with a ps5root partition".into()),
@@ -122,7 +124,7 @@ pub fn reinstall(image: &str, fs: &str) -> Result<(), String> {
     let mut img = Image::new(&blob);
     let mut gpt = vec![0; 1 << 20];
     img.read_exact(&mut gpt).map_err(|e| format!("download: {e}"))?;
-    let (start, size) = partition(&gpt, "ps5root")?;
+    let (start, size) = partition(&gpt, USB_ROOT)?;
     if size > root.size {
         return Err(format!("the image's root ({} MiB) does not fit {dev} ({} MiB)", size >> 20, root.size >> 20));
     }
@@ -147,12 +149,11 @@ fn in_linux(root: &Root, image: &str, fs: &str) -> Result<(), String> {
     crate::registry::find_layer(&crate::registry::runtime())?;
     let files = crate::databoot::boot_files("")?;
     let cmdline = std::fs::read_to_string(dir.join("cmdline.txt")).unwrap_or_default();
-    if let Some(r) = cmdline.split_whitespace().find(|a| a.starts_with("ps5boot.root=") && *a != "ps5boot.root=LABEL=ps5root") {
-        log(&format!("cmdline.txt has {r}: after the install, Linux starts from there, not from the USB drive"));
+    if let Some(r) = cmdline::get(&cmdline, cmdline::ROOT).filter(|r| *r != format!("LABEL={USB_ROOT}")) {
+        log(&format!("cmdline.txt has {}={r}: after the install, Linux starts from there, not from the USB drive", cmdline::ROOT));
     }
-    let conf = vec![format!("image={image}"), format!("filesystem={fs}"), "target=usb".into()];
-    let (settings, ssid) = crate::databoot::settings(conf);
-    let conf = crate::databoot::cpio(crate::databoot::INITRD_CONF, settings.as_bytes());
+    let (settings, ssid) = crate::databoot::settings(&format!("image={image}\nfilesystem={fs}\ntarget=usb\n"));
+    let conf = crate::databoot::cpio(ps5_common::conf::INSTALL, settings.as_bytes());
     crate::databoot::write_in(&dir, "bzImage", &[&files["bzImage"]])?;
     crate::databoot::write_in(&dir, "initrd.img", &[&conf, &files["install.img"]])?;
     let f = OpenOptions::new().read(true).write(true).open(&root.dev).map_err(|e| format!("{}: {e}", root.dev.display()))?;

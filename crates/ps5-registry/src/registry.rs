@@ -1,5 +1,6 @@
 //! ghcr.io: disk images (<name>-disk, one zstd layer) and boot files (a layer per file).
 use crate::log;
+use ps5_common::gpt;
 use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -99,7 +100,7 @@ fn layers(image: &str, disk: bool) -> Result<Vec<Blob>, String> {
     Ok(blobs)
 }
 
-/// `repo` without ghcr.io/, as eseiker/ps5-bazzite-disk.
+/// `repo` without ghcr.io/, as owner/ps5-bazzite-disk.
 pub fn tags(repo: &str) -> Result<Vec<String>, String> {
     let v = get_json(&format!("{}/v2/{repo}/tags/list", registry()), Some(&token(repo)?))?;
     Ok(v["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_string)).collect())
@@ -332,28 +333,13 @@ impl Read for Image<'_> {
 }
 
 /// (start, size) in bytes, from the GPT in the image's first MiB.
-pub fn partition(gpt: &[u8], name: &str) -> Result<(u64, u64), String> {
-    let le = |p: &[u8]| p.iter().rev().fold(0u64, |v, &b| v << 8 | b as u64);
-    let h = &gpt[512..];
-    if &h[..8] != b"EFI PART" {
-        return Err("the image has no GPT".into());
+pub fn partition(start: &[u8], name: &str) -> Result<(u64, u64), String> {
+    let table = gpt::in_image(start).ok_or("the image has no GPT")?;
+    let e = table.iter().find(|e| e.name == name).ok_or_else(|| format!("the image has no {name} partition"))?;
+    if e.first_lba < start.len() as u64 / 512 || e.last_lba < e.first_lba || e.last_lba >= u64::MAX >> 9 {
+        return Err(format!("bad {name} entry in the image"));
     }
-    let (lba, num, size) = (le(&h[72..80]), le(&h[80..84]), le(&h[84..88]));
-    let table = lba.checked_mul(512).filter(|t| size >= 128 && t.saturating_add(num * size) <= gpt.len() as u64);
-    let table = table.ok_or("unexpected GPT layout")?;
-    for i in 0..num {
-        let e = &gpt[(table + i * size) as usize..][..size as usize];
-        let label: Vec<u16> = e[56..128].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
-        if String::from_utf16_lossy(&label) != name {
-            continue;
-        }
-        let (first, last) = (le(&e[32..40]), le(&e[40..48]));
-        if first < gpt.len() as u64 / 512 || last < first || last >= u64::MAX >> 9 {
-            return Err(format!("bad {name} entry in the image"));
-        }
-        return Ok((first * 512, (last - first + 1) * 512));
-    }
-    Err(format!("the image has no {name} partition"))
+    Ok((e.first_lba * 512, (e.last_lba - e.first_lba + 1) * 512))
 }
 
 /// Writes all but the partition's first MiB, which it returns once the blob is checked.

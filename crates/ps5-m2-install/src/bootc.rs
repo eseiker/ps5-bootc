@@ -1,8 +1,8 @@
 //! Roots other than ext4: mkfs and `bootc install to-filesystem`, run in a
 //! small Fedora runtime (stage1/installer/runtime) unpacked into RAM.
-use crate::{Res, Root, env, ioctl, log, out, run};
+use crate::{Res, Root, env, log, out, run};
 use ps5_registry::{Image, find_layer};
-use std::ffi::{CString, c_char};
+use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read};
 use std::os::fd::AsRawFd;
@@ -12,12 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const DIR: &str = "/run/ps5-install-runtime";
-const FS_IOC_SETFSLABEL: u64 = 0x4100_9432;
-
-unsafe extern "C" {
-    fn chroot(path: *const c_char) -> i32;
-    fn chdir(path: *const c_char) -> i32;
-}
+const FS_IOC_SETFSLABEL: libc::Ioctl = 0x4100_9432;
 
 pub fn filesystem(name: &str) -> Res<&'static str> {
     ["ext4", "btrfs", "xfs"].into_iter().find(|f| *f == name).ok_or_else(|| format!("filesystem {name}: ext4, btrfs or xfs"))
@@ -83,7 +78,7 @@ fn inside(root: &Path, cmd: &str, args: &[&str]) -> Res {
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     unsafe {
         c.pre_exec(move || {
-            if chroot(dir.as_ptr()) != 0 || chdir(c"/".as_ptr()) != 0 {
+            if libc::chroot(dir.as_ptr()) != 0 || libc::chdir(c"/".as_ptr()) != 0 {
                 return Err(io::Error::last_os_error());
             }
             Ok(())
@@ -102,7 +97,7 @@ fn set_label(dir: &Path, label: &str) -> Res {
     let f = File::open(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut buf = [0u8; 256];
     buf[..label.len()].copy_from_slice(label.as_bytes());
-    if unsafe { ioctl(f.as_raw_fd(), FS_IOC_SETFSLABEL, buf.as_ptr()) } != 0 {
+    if unsafe { libc::ioctl(f.as_raw_fd(), FS_IOC_SETFSLABEL, buf.as_ptr()) } != 0 {
         return Err(format!("label {label}: {}", io::Error::last_os_error()));
     }
     Ok(())
@@ -158,7 +153,7 @@ pub fn install(image: &str, part: &str, r: &Root, then: impl FnOnce(&Path) -> Re
         fs::create_dir_all(target.join("boot/efi")).map_err(|e| format!("boot/efi: {e}"))?;
         set_label(&target, label)?;
         then(&target)?;
-        unsafe { crate::sync() };
+        unsafe { libc::sync() };
         Ok(())
     })();
     let c = clean(root);
