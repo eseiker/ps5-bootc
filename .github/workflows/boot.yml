@@ -13,9 +13,10 @@ on:
       - "Cargo.lock"
       - "disk/cmdline.txt"
       - "disk/vram.txt"
+      - "tests/bootc-test.sh"
       - ".github/workflows/boot.yml"
+  # Every pull request, so boot-ok can be a required check; changes skips the rest.
   pull_request:
-    paths: *paths
   workflow_run:
     workflows: [kernel]
     types: [completed]
@@ -31,8 +32,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+    permissions:
+      pull-requests: read
+    with:
+      paths: stage1/*|crates/*|Cargo.toml|Cargo.lock|disk/cmdline.txt|disk/vram.txt|tests/bootc-test.sh|.github/workflows/boot.yml
+
   boot:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    needs: changes
+    if: >-
+      needs.changes.outputs.run == 'true' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
@@ -125,3 +136,12 @@ jobs:
           package-type: container
           delete-only-untagged-versions: "true"
           min-versions-to-keep: 0
+
+  boot-ok:
+    if: always()
+    needs: [changes, boot]
+    runs-on: ubuntu-26.04
+    steps:
+      - run: |
+          echo "${{ join(needs.*.result, ' ') }}"
+          ! grep -qE 'failure|cancelled' <<<"${{ join(needs.*.result, ' ') }}"
