@@ -173,7 +173,7 @@ jobs:
               filename: $rfile,
               url: $rurl,
               source: "https://github.com/\(env.GITHUB_REPOSITORY)",
-              description: ("Installs and starts ps5-bootc Linux, from a web UI in the PS5 browser and at http://<PS5>:8085/: reinstalls the USB stick from ghcr.io, puts the boot files into /data/ps5-linux/ for the M.2 SSD, edits cmdline.txt. Starts ps5-linux-loader " + $version + " (upstream main with the ps5-bootc patches, ps5-payload-sdk " + $sdk + "), built in."),
+              description: ("Installs and starts ps5-bootc Linux, from a web UI in the PS5 browser and at http://<PS5>:8085/: reinstalls the USB drive from ghcr.io, puts the boot files into /data/ps5-linux/ for the M.2 SSD, edits cmdline.txt. Starts ps5-linux-loader " + $version + " (upstream main with the ps5-bootc patches, ps5-payload-sdk " + $sdk + "), built in."),
               last_update: $rdate,
               version: $rversion,
               category: "Loaders",

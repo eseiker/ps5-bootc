@@ -6,7 +6,7 @@ index 4f5d799..82b69ee 100644
      "/mnt/usb0/",           "/mnt/usb1/",           "/mnt/usb2/",
      "/mnt/usb3/",           "/mnt/usb0/PS5/Linux/", "/mnt/usb1/PS5/Linux/",
      "/mnt/usb2/PS5/Linux/", "/mnt/usb3/PS5/Linux/",
-+    // ps5-bootc: without a stick, boot from the console's own storage.
++    // ps5-bootc: without a USB drive, boot from the console's own storage.
 +    // Stage-1 there finds the root on the M.2 SSD.
 +    "/data/ps5-linux/",
  };

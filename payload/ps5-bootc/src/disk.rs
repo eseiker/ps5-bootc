@@ -47,9 +47,9 @@ pub fn find_root() -> Result<Root, String> {
         }
     }
     match found.len() {
-        0 => Err("no USB stick with a ps5root partition".into()),
+        0 => Err("no USB drive with a ps5root partition".into()),
         1 => Ok(found.pop().unwrap()),
-        _ => Err("more than one ps5root partition; unplug all sticks but one".into()),
+        _ => Err("more than one ps5root partition; unplug all USB drives but one".into()),
     }
 }
 
@@ -63,7 +63,7 @@ pub fn fat_dir() -> Option<PathBuf> {
 /// After a failed run the root no longer says which image it had.
 const LAST: &str = "ps5-reinstall.last";
 
-pub fn stick_image(root: &Root) -> Result<String, String> {
+pub fn usb_image(root: &Root) -> Result<String, String> {
     let ext4 = File::open(&root.dev).map_err(|e| e.to_string()).and_then(crate::ext4::image_ref);
     ext4.or_else(|e| {
         fat_dir()
@@ -77,7 +77,7 @@ pub fn reinstall(image: &str) -> Result<(), String> {
     let root = find_root()?;
     let dev = root.dev.display().to_string();
     let image = match image {
-        "" => stick_image(&root).map_err(|e| format!("cannot tell which image {dev} has ({e}); name one"))?,
+        "" => usb_image(&root).map_err(|e| format!("cannot tell which image {dev} has ({e}); name one"))?,
         i => i.to_string(),
     };
     log(&format!("looking up {image}"));

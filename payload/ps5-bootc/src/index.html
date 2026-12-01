@@ -52,7 +52,7 @@
   <div id="next"></div>
   <div class="dim">Boot order:</div>
   <ol>
-    <li id="o-stick"><b>USB drive</b> <span class="dim"></span></li>
+    <li id="o-usb"><b>USB drive</b> <span class="dim"></span></li>
     <li id="o-data"><b>/data/ps5-linux</b> <span class="dim"></span></li>
   </ol>
   <button id="linux" onclick="startLinux()">Start Linux</button>
@@ -61,7 +61,7 @@
 <section>
   <h2>Install Linux</h2>
   <div class="tabs">
-    <label id="tab-stick"><input type="radio" name="target" value="stick" onchange="pick(this.value)">USB drive</label>
+    <label id="tab-usb"><input type="radio" name="target" value="usb" onchange="pick(this.value)">USB drive</label>
     <label id="tab-m2"><input type="radio" name="target" value="m2" onchange="pick(this.value)">M.2 SSD</label>
   </div>
 
@@ -77,8 +77,8 @@
     <input id="image-other" placeholder="ghcr.io/owner/ps5-name:tag" oninput="chosen[target] = imageValue()">
   </label>
 
-  <div id="t-stick">
-    <div class="dim note" id="stick-info"></div>
+  <div id="t-usb">
+    <div class="dim note" id="usb-info"></div>
     <button class="danger" id="reinstall" onclick="reinstall()">Erase the USB drive and install</button>
   </div>
   <div id="t-m2-go">
@@ -108,7 +108,7 @@
       <h2>Kernel command line</h2>
       <select id="which" onchange="loadCmdline()">
         <option value="data/cmdline.txt">/data/ps5-linux/cmdline.txt</option>
-        <option value="stick/cmdline.txt">cmdline.txt on the USB drive</option>
+        <option value="usb/cmdline.txt">cmdline.txt on the USB drive</option>
       </select>
       <textarea id="cmdline"></textarea>
       <button onclick="save(v('which'), v('cmdline')).then(loadCmdline)">Save</button>
@@ -124,7 +124,7 @@
 <script>
   var PREFIX, DEFAULT;
   var next = 0, s = null, job = null, target = null, mode = null, images = null;
-  var chosen = { stick: '', m2: '' };
+  var chosen = { usb: '', m2: '' };
   function $(id) { return document.getElementById(id); }
   function v(id) { return $(id).value; }
   function post(url, body) {
@@ -171,7 +171,7 @@
   function buttons() {
     if (!s) return;
     $('linux').disabled = !!job || !plan().from;
-    $('reinstall').disabled = !!job || !s.stick;
+    $('reinstall').disabled = !!job || !s.usb;
     $('data-boot').disabled = !!job;
     $('boot-files').disabled = !!job;
   }
@@ -179,8 +179,8 @@
   function plan() {
     var i = s.install;
     if (s.fat) {
-      var root = s.stick_root ? 'the Linux on the M.2 SSD' : 'the Linux on the USB drive' + (s.stick && s.stick.image ? ' (' + short(s.stick.image) + ')' : '');
-      return { from: 'stick', text: 'Boots ' + root + '.' };
+      var root = s.usb_root ? 'the Linux on the M.2 SSD' : 'the Linux on the USB drive' + (s.usb && s.usb.image ? ' (' + short(s.usb.image) + ')' : '');
+      return { from: 'usb', text: 'Boots ' + root + '.' };
     }
     if (!has('bzImage')) return { from: null, text: 'Nothing to start yet: install Linux below.' };
     if (!s.installer) return { from: 'data', text: 'Boots the Linux on the M.2 SSD.' };
@@ -195,7 +195,7 @@
 
   function fillImages() {
     var sel = $('image'), want = chosen[target], list = (images || []).slice();
-    [chosen.stick, chosen.m2].forEach(function (r) {
+    [chosen.usb, chosen.m2].forEach(function (r) {
       if (r && !list.some(function (i) { return i.ref == r; })) list.unshift({ ref: r });
     });
     sel.innerHTML = '';
@@ -213,9 +213,9 @@
   function pick(t) {
     target = t;
     document.getElementsByName('target').forEach(function (r) { r.checked = r.value == t; });
-    $('tab-stick').className = t == 'stick' ? 'on' : '';
+    $('tab-usb').className = t == 'usb' ? 'on' : '';
     $('tab-m2').className = t == 'm2' ? 'on' : '';
-    $('t-stick').hidden = t != 'stick';
+    $('t-usb').hidden = t != 'usb';
     $('t-m2').hidden = $('t-m2-go').hidden = t != 'm2';
     fillImages();
     m2mode(mode);
@@ -230,9 +230,9 @@
   }
   function texts() {
     var i = s.install;
-    $('stick-info').textContent = s.stick
-      ? s.stick.dev + ', ' + s.stick.mib + ' MiB, now ' + (s.stick.image ? short(s.stick.image) : 'unknown (' + s.stick.image_error + ')') + '. Writes the image over the Linux on the USB drive; its boot files and cmdline.txt stay.'
-      : 'No USB drive with Linux on it (' + s.stick_error + '). Write a disk image to one on a computer first, or install to the M.2 SSD.';
+    $('usb-info').textContent = s.usb
+      ? s.usb.dev + ', ' + s.usb.mib + ' MiB, now ' + (s.usb.image ? short(s.usb.image) : 'unknown (' + s.usb.image_error + ')') + '. Writes the image over the Linux on the USB drive; its boot files and cmdline.txt stay.'
+      : 'No USB drive with Linux on it (' + s.usb_error + '). Write a disk image to one on a computer first, or install to the M.2 SSD.';
     var net = i.wifi_ssid ? 'the Wi-Fi ' + i.wifi_ssid : s.wifi ? 'the Wi-Fi ' + s.wifi + ' (from the PS5 settings)' : null;
     $('m2-info').textContent = mode == 'keep' ? ''
       : 'The installer needs ethernet' + (net ? ' or ' + net : '; or set a Wi-Fi under Advanced') + '.'
@@ -243,8 +243,8 @@
   }
 
   function reinstall() {
-    var image = imageValue() || (s.stick && s.stick.image);
-    if (confirm('ERASE Linux on ' + s.stick.dev + ' and install ' + image + '?')) run('reinstall', { image: imageValue() });
+    var image = imageValue() || (s.usb && s.usb.image);
+    if (confirm('ERASE Linux on ' + s.usb.dev + ' and install ' + image + '?')) run('reinstall', { image: imageValue() });
   }
   function dataBoot() {
     if (mode == 'keep') return run('data-boot', { install: false });
@@ -274,24 +274,24 @@
     var p = plan(), i = s.install;
     $('status').textContent = 'v' + s.version + ' · http://' + s.ip + ':8085' + (s.job ? ' · running ' + s.job : '');
     $('next').textContent = p.text;
-    $('o-stick').className = p.from == 'stick' ? 'on' : '';
+    $('o-usb').className = p.from == 'usb' ? 'on' : '';
     $('o-data').className = p.from == 'data' ? 'on' : '';
-    $('o-stick').lastElementChild.textContent = !s.fat ? '· none'
-      : '· ' + (s.stick_root ? 'M.2 SSD' : s.stick && s.stick.image ? short(s.stick.image) : 'Linux');
+    $('o-usb').lastElementChild.textContent = !s.fat ? '· none'
+      : '· ' + (s.usb_root ? 'M.2 SSD' : s.usb && s.usb.image ? short(s.usb.image) : 'Linux');
     $('o-data').lastElementChild.textContent = !has('bzImage') ? '· empty'
       : '· ' + (s.installer ? 'installs ' + short(i.image) + (i.dryrun ? ' (dry run)' : '') : 'M.2 SSD');
     $('which').options[1].disabled = !s.fat;
     if (first) {
       $('boot-repo').textContent = PREFIX + 'boot';
-      chosen.stick = (s.stick && s.stick.image) || DEFAULT;
+      chosen.usb = (s.usb && s.usb.image) || DEFAULT;
       chosen.m2 = i.image || DEFAULT;
       $('dryrun').checked = i.dryrun;
       $('wifi-ssid').value = i.wifi_ssid || '';
       $('boot-ref').value = i.boot || '';
-      if (s.fat && !has('cmdline.txt')) $('which').value = 'stick/cmdline.txt';
+      if (s.fat && !has('cmdline.txt')) $('which').value = 'usb/cmdline.txt';
       loadCmdline();
       mode = s.installer || !has('bzImage') ? 'install' : 'keep';
-      pick(s.stick ? 'stick' : 'm2');
+      pick(s.usb ? 'usb' : 'm2');
     }
     texts();
     buttons();

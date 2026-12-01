@@ -38,7 +38,7 @@ The loader (`ps5-linux-loader.elf`) is built daily from upstream main,
 with `payload/loader`'s patches (look in `/data/ps5-linux/`, pass the
 Bluetooth pairings and Wi-Fi/GPU firmware on). The `ps5-bootc` payload
 has it built in and starts it from a web UI in the PS5 browser (also at
-`http://<PS5>:8085/`), which also reinstalls the stick, sets up booting
+`http://<PS5>:8085/`), which also reinstalls the USB drive, sets up booting
 without one and edits `cmdline.txt`; see
 [payload/ps5-bootc](payload/ps5-bootc/README.md). Both are on Pages, the
 payload as a [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager)
@@ -68,7 +68,7 @@ stock kernel back in.
 
 ## Install
 
-### Flash a stick
+### Flash a USB drive
 
 ```sh
 oras pull ghcr.io/eseiker/ps5-bazzite-disk:latest
@@ -76,15 +76,15 @@ zstd -d ps5-bazzite.img.zst
 ```
 
 Every build pushes `ps5-<variant>-disk` with the image's tags. The image
-is only as big as its content; the root grows to the stick on first boot.
+is only as big as its content; the root grows to the USB drive on first boot.
 There is no user yet: the desktop's own first-boot setup asks for one, or
 Anaconda's `initial-setup` where the desktop has none (all of Bazzite).
 
 ### Reinstall from the PS5
 
-In the `ps5-bootc` payload, Install Linux → USB stick writes the newest disk
-image of the image the stick follows, or another one, onto the stick.
-**It erases the Linux install on the stick.**
+In the `ps5-bootc` payload, Install Linux → USB drive writes the newest disk
+image of the image the USB drive follows, or another one, onto the USB drive.
+**It erases the Linux install on the USB drive.**
 
 ### M.2 SSD
 
@@ -92,16 +92,16 @@ The root can live on the M.2 SSD; stage-1 finds it by
 `ps5boot.root=LABEL=ps5root-m2`. **This erases the SSD for PS5 OS.**
 
 1. Format the SSD in PS5 OS (Settings → Storage → M.2 SSD Storage).
-2. Boot Linux from the stick: `sudo ps5-m2-install init`.
+2. Boot Linux from the USB drive: `sudo ps5-m2-install init`.
 3. Boot PS5 OS once. It must not ask to format the SSD; if it does, don't.
-4. Boot Linux from the stick: `sudo ps5-m2-install install [IMAGE]`.
-5. Reboot. Take `ps5boot.root=` out of `cmdline.txt` to boot the stick
+4. Boot Linux from the USB drive: `sudo ps5-m2-install install [IMAGE]`.
+5. Reboot. Take `ps5boot.root=` out of `cmdline.txt` to boot the USB drive
    again.
 
 Then in the `ps5-bootc` payload, Install Linux → M.2 SSD → "Keep the Linux
 on the M.2 SSD" puts the kernel and stage-1 from `ghcr.io/eseiker/ps5-boot`
-into `/data/ps5-linux/`, where our loader looks when no stick has them, and
-the stick can come out.
+into `/data/ps5-linux/`, where our loader looks when no USB drive has them, and
+the USB drive can come out.
 
 ### With nothing but the PS5
 
@@ -126,7 +126,7 @@ change `cmdline.txt` there, use the payload.
 `initrd.img`, `install.img`, `cmdline.txt`, `vram.txt`): `:latest` from
 main, `:pr-<n>` from a pull request that changes `stage1/` or `install/`,
 minutes after a push. The payload's Advanced → "Boot files" writes the first three to
-the stick and `/data/ps5-linux/`, keeping `cmdline.txt` and the
+the USB drive and `/data/ps5-linux/`, keeping `cmdline.txt` and the
 installer's settings.
 
 ## PS5 Pro

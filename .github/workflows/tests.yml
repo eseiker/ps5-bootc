@@ -51,7 +51,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
-      - name: Fit a disk image to its content, then grow it on a bigger stick
+      - name: Fit a disk image to its content, then grow it on a bigger USB drive
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq dosfstools e2fsprogs fdisk >/dev/null
           sudo bash tests/disk-test.sh

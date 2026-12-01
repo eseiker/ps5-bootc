@@ -1,2 +1,2 @@
-# Mounts a stick that shows up late (root on the M.2 SSD).
+# Mounts a USB drive that shows up late (root on the M.2 SSD).
 ACTION=="add", SUBSYSTEM=="block", ENV{ID_PART_ENTRY_NAME}=="ps5boot", ENV{SYSTEMD_WANTS}+="boot-efi.mount"

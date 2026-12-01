@@ -1,5 +1,5 @@
 //! The payload on the host, with the stand-in registry and a stand-in PS5
-//! file system: the stick's image, a reinstall and what must not write,
+//! file system: the USB drive's image, a reinstall and what must not write,
 //! the boot files into /data from ps5-boot, updating
 //! them, and the installer settings when Linux starts. With GHCR_BOOT, also
 //! the boot files of that ps5-boot from ghcr.io.
@@ -147,7 +147,7 @@ fn payload() {
     let mut blob = pipe(&w.0, "zstd", &["-q", "-T0", "-c"], &disk[..150 * MIB]);
     blob.extend(pipe(&w.0, "zstd", &["-q", "-T0", "-c"], &disk[150 * MIB..]));
 
-    // The stick's root after a `bootc switch`, its deploy directory over several blocks.
+    // The USB drive's root after a `bootc switch`, its deploy directory over several blocks.
     let d = p("tree/ostree/deploy/default/deploy");
     for i in 1..=300 {
         fs::create_dir_all(d.join(format!("{i:064}.0"))).unwrap();
@@ -159,8 +159,8 @@ fn payload() {
     fs::create_dir_all(p("fs/dev")).unwrap();
     fs::create_dir_all(p("fs/mnt/usb0")).unwrap();
     let dev = p("fs/dev/da0p1");
-    let stick = |img: &[u8]| fs::write(&dev, img).unwrap();
-    stick(&orig);
+    let usb = |img: &[u8]| fs::write(&dev, img).unwrap();
+    usb(&orig);
     fs::copy(p("in/bzImage"), p("fs/mnt/usb0/bzImage")).unwrap();
 
     // ps5-boot, one layer per file.
@@ -174,8 +174,8 @@ fn payload() {
     let payload = serve(&w, Some(&reg.url));
     let same_head = || read(&dev)[..MIB] == orig[..MIB];
 
-    eprintln!("=== the image the stick follows ===");
-    assert_eq!(json("status")["stick"]["image"], "ghcr.io/eseiker/ps5-bazzite:latest");
+    eprintln!("=== the image the USB drive follows ===");
+    assert_eq!(json("status")["usb"]["image"], "ghcr.io/eseiker/ps5-bazzite:latest");
 
     eprintln!("=== only the UI's own requests ===");
     let host = "Host: localhost:8085\r\n";
@@ -196,10 +196,10 @@ fn payload() {
     let l = log(&w);
     let words: Vec<&str> = l.split_whitespace().collect();
     assert!(words.windows(2).any(|v| v[1].starts_with("resumes") && v[0].parse::<u32>().is_ok_and(|n| n > 0)), "no resume");
-    assert_eq!(json("status")["stick"]["image"], "ghcr.io/eseiker/ps5-aurora:latest");
+    assert_eq!(json("status")["usb"]["image"], "ghcr.io/eseiker/ps5-aurora:latest");
 
     eprintln!("=== a wrong digest writes everything but the first MiB ===");
-    stick(&orig);
+    usb(&orig);
     let digest = reg.with(|s| std::mem::replace(&mut s.digest, format!("sha256:{}", "0".repeat(64))));
     assert!(!job(&w, "reinstall", r#"{"image":"x/y:t"}"#));
     assert!(log(&w).contains("looking up ghcr.io/x/y:t"));
@@ -208,7 +208,7 @@ fn payload() {
     reg.with(|s| s.digest = digest);
 
     eprintln!("=== cancelled ===");
-    stick(&orig);
+    usb(&orig);
     reg.with(|s| s.slow = true);
     let n = ends(&w, "reinstall").len();
     post("reinstall", "{}");
@@ -222,16 +222,16 @@ fn payload() {
     eprintln!("=== an image that does not fit writes nothing ===");
     mkfs(None, "small.img", "64M");
     let small = read(&p("small.img"));
-    stick(&small);
+    usb(&small);
     assert!(!job(&w, "reinstall", "{}"));
     assert!(log(&w).contains("does not fit"));
     assert!(read(&dev) == small);
 
-    eprintln!("=== the stick's root ===");
+    eprintln!("=== the USB drive's root ===");
     fs::write(p("fs/mnt/usb0/cmdline.txt"), "root=x\n").unwrap();
-    assert!(json("status")["stick_root"].is_null());
-    post("file?name=stick/cmdline.txt", &text("ps5boot.root=LABEL=other quiet"));
-    assert_eq!(json("status")["stick_root"], "LABEL=other");
+    assert!(json("status")["usb_root"].is_null());
+    post("file?name=usb/cmdline.txt", &text("ps5boot.root=LABEL=other quiet"));
+    assert_eq!(json("status")["usb_root"], "LABEL=other");
     let data_cmdline = || fs::read_to_string(p("fs/data/ps5-linux/cmdline.txt")).unwrap();
 
     eprintln!("=== boot files and the installer from ps5-boot ===");
@@ -284,7 +284,7 @@ fn payload() {
     let bad = ureq::post(format!("{API}settings")).header("Content-Type", "application/json").send(r#"{"wifi_ssid":"a\nb"}"#);
     assert!(matches!(bad, Err(ureq::Error::StatusCode(400))));
 
-    eprintln!("=== updating the boot files: the stick and /data ===");
+    eprintln!("=== updating the boot files: the USB drive and /data ===");
     let mut bz2 = read(&p("in/bzImage"));
     bz2.extend(random(MIB));
     fs::write(p("boot/bzImage"), bz2).unwrap();
@@ -302,7 +302,7 @@ fn payload() {
     assert!(read(&p("in/cmdline.txt")) == read(&p("fs/mnt/usb0/cmdline.txt")));
     assert!(read(&p("boot/bzImage")) == read(&p("fs/data/ps5-linux/bzImage")));
     assert!(has(&settings("boot/install.img"), "dryrun=1"));
-    // /data copied from the stick: stage-1 alone.
+    // /data copied from the USB drive: stage-1 alone.
     fs::copy(p("in/initrd.img"), p("fs/data/ps5-linux/initrd.img")).unwrap();
     assert!(job(&w, "boot-files", r#"{"ref":"ghcr.io/eseiker/ps5-boot:pr-8"}"#));
     assert!(manifest("pr-8"));

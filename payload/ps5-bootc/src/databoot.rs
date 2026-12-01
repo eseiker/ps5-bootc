@@ -1,4 +1,4 @@
-//! /data/ps5-linux/: where our loader looks when no stick has the boot files.
+//! /data/ps5-linux/: where our loader looks when no USB drive has the boot files.
 use crate::{disk, log, registry, sys};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

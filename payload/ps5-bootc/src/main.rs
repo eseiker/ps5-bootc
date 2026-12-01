@@ -291,7 +291,7 @@ fn handle(mut req: Request) {
 fn file_path(name: &str) -> Option<PathBuf> {
     match name {
         "data/cmdline.txt" | "data/ps5-install.txt" => Some(databoot::data_dir().join(&name[5..])),
-        "stick/cmdline.txt" => disk::fat_dir().map(|d| d.join("cmdline.txt")),
+        "usb/cmdline.txt" => disk::fat_dir().map(|d| d.join("cmdline.txt")),
         _ => None,
     }
 }
@@ -301,7 +301,7 @@ fn save_file(name: &str, text: &str) -> Resp {
         return json_reply(404, json!({ "error": "no such file" }));
     };
     let text = match name {
-        // Without a stick the root is on the M.2 SSD.
+        // Without a USB drive the root is on the M.2 SSD.
         "data/cmdline.txt" => databoot::with_root(text),
         _ if text.ends_with('\n') || text.is_empty() => text.to_string(),
         _ => format!("{text}\n"),
@@ -318,8 +318,8 @@ fn save_file(name: &str, text: &str) -> Resp {
 }
 
 fn status() -> Value {
-    let stick = disk::find_root().map(|r| {
-        let image = disk::stick_image(&r);
+    let usb = disk::find_root().map(|r| {
+        let image = disk::usb_image(&r);
         json!({ "dev": r.dev, "mib": r.size >> 20, "image": image.as_ref().ok(), "image_error": image.err() })
     });
     let data: Vec<String> = std::fs::read_dir(databoot::data_dir())
@@ -332,8 +332,8 @@ fn status() -> Value {
         "ip": local_ip(),
         "uptime": uptime(),
         "job": STATE.lock().unwrap().job,
-        "stick": stick.as_ref().ok(),
-        "stick_error": stick.err(),
+        "usb": usb.as_ref().ok(),
+        "usb_error": usb.err(),
         "fat": disk::fat_dir(),
         "data": data,
         "installer": databoot::has_installer(),
@@ -344,7 +344,7 @@ fn status() -> Value {
             "wifi_ssid": databoot::conf_get(&conf, "wifi_ssid"),
             "wifi_psk": databoot::conf_get(&conf, "wifi_psk").is_some(),
         },
-        "stick_root": disk::fat_dir()
+        "usb_root": disk::fat_dir()
             .and_then(|d| std::fs::read_to_string(d.join("cmdline.txt")).ok())
             .and_then(|c| c.split_whitespace().find_map(|a| a.strip_prefix("ps5boot.root=")).map(str::to_string)),
         "wifi": SSID.get().cloned().flatten(),

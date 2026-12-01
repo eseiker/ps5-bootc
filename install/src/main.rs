@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 
 const USAGE: &str = "\
 Puts a ps5-bootc install on the PS5's M.2 SSD. Run it on a PS5 booted from
-the USB stick.
+the USB drive.
 
   ps5-m2-install init              partition the SSD
   ps5-m2-install install [IMAGE]   install IMAGE (default: the image this
@@ -241,7 +241,7 @@ fn init(yes: bool) -> Res {
     }
     log("done. Now boot PS5 OS once and check that it does not ask to format the M.2 SSD");
     log("(if it does, do not format: the SSD is not usable this way). Then boot Linux");
-    log("from the stick again and run: sudo ps5-m2-install install");
+    log("from the USB drive again and run: sudo ps5-m2-install install");
     Ok(())
 }
 
@@ -327,7 +327,7 @@ fn install(image: Option<&str>, yes: bool, dry: bool) -> Res {
 
     log(&format!("root written; new UUID, label {LABEL}, grow to the partition"));
     run("e2fsck", &["-f", "-y", &part], 1)?;
-    // The stick's root is a copy of the same image: same UUID, same label.
+    // The USB drive's root is a copy of the same image: same UUID, same label.
     run("tune2fs", &["-U", "random", "-L", LABEL, &part], 0)?;
     run("resize2fs", &[&part], 0)?;
     set_root_label(&part)?;
@@ -354,10 +354,10 @@ fn install(image: Option<&str>, yes: bool, dry: bool) -> Res {
     fs::write(&cmdline, format!("{}\n", line.join(" "))).map_err(|e| format!("{}: {e}", cmdline.display()))?;
     unsafe { sync() };
     println!("{}", line.join(" "));
-    log("done. Reboot to start from the M.2 SSD. To start from the stick again, remove");
+    log("done. Reboot to start from the M.2 SSD. To start from the USB drive again, remove");
     log(&format!("{root} from cmdline.txt on the FAT partition."));
-    log("To start without the stick: boot from the SSD once with the stick in, then run");
-    log("the ps5-bootc payload's \"Without a stick\" in PS5 OS and take the stick out.");
+    log("To start without the USB drive: boot from the SSD once with the USB drive in, then run");
+    log("the ps5-bootc payload's \"Keep the Linux on the M.2 SSD\" in PS5 OS and take the USB drive out.");
     Ok(())
 }
 
