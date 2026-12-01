@@ -133,11 +133,13 @@ struct Dev {
     block: bool,
 }
 
-/// O_EXCL on a block device: busy while anything on it is mounted.
-fn open(path: &str, missing: &str) -> Res<Dev> {
+/// O_EXCL on a block device: busy while anything on it is mounted. Read-only
+/// where nothing is written: udev re-reads a disk's partitions when a writer
+/// closes it, and only the PS5 kernel finds the M.2 SSD's.
+fn open(path: &str, missing: &str, write: bool) -> Res<Dev> {
     let block = fs::metadata(path).map_err(|_| format!("no {path}: {missing}"))?.file_type().is_block_device();
     let mut o = OpenOptions::new();
-    o.read(true).write(true);
+    o.read(true).write(write);
     if block {
         o.custom_flags(libc::O_EXCL);
     }
