@@ -74,6 +74,8 @@ jobs:
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
+      # Pull requests leave runners for each other; main builds all at once.
+      max-parallel: ${{ github.event_name == 'pull_request' && 5 || 256 }}
       matrix:
         include: ${{ fromJSON(needs.variants.outputs.matrix) }}
     steps:
