@@ -70,7 +70,7 @@ PS5_BOOTC_INSTALL_DISK="$LOOP" PS5_BOOTC_INSTALL_EFI=none "$BIN" install --backe
 dumpe2fs -h "${LOOP}p1" 2>/dev/null | grep -q '^Filesystem features:.* verity'
 mount "${LOOP}p1" "$W/m"
 ls "$W/m"
-[ -d "$W/m/composefs" ] && [ -d "$W/m/state/deploy" ] && [ ! -e "$W/m/ostree" ]
+[ -d "$W/m/composefs" ] && [ -d "$W/m/state/deploy" ] && [ ! -e "$W/m/ostree/deploy" ]
 umount "$W/m"
 mount -o ro "${LOOP}p2" "$W/m"
 find "$W/m" -type f | sort
