@@ -286,8 +286,8 @@ name = "ps5-bootc"
 version = "0.2.12"
 dependencies = [
  "ps5",
- "ps5-common",
- "ps5-registry",
+ "ps5-bootc-common",
+ "ps5-bootc-registry",
  "ps5-std-rt",
  "serde_json",
  "sha2",
@@ -297,14 +297,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "ps5-common"
+name = "ps5-bootc-common"
 version = "0.1.0"
 
 [[package]]
-name = "ps5-registry"
+name = "ps5-bootc-registry"
 version = "0.1.0"
 dependencies = [
- "ps5-common",
+ "ps5-bootc-common",
  "ruzstd",
  "serde_json",
  "sha2",

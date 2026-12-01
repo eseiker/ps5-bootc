@@ -8,11 +8,11 @@ IMG="$(realpath "$1")"
 repo="$(sed -n 's|^repository = "https://github.com/\(.*\)"|\1|p' "$(dirname "$0")/../Cargo.toml")"
 LOOKUP="${2:-ghcr.io/$(echo "${repo%%/*}" | tr '[:upper:]' '[:lower:]')/ps5-bazzite:latest}"
 W="$(mktemp -d)"
-IMAGE="localhost/ps5-installer-test:$$"
+IMAGE="localhost/ps5-bootc-installer-test:$$"
 trap 'rm -rf "$W"; "$PODMAN" rmi -f "$IMAGE" > /dev/null 2>&1' EXIT
 mkdir "$W/r"
 (cd "$W/r" && zstd -dc "$IMG" | cpio -id --quiet)
-for f in init modules/installer.list usr/bin/ps5-m2-install; do
+for f in init modules/installer.list usr/bin/ps5-bootc-install; do
     [ -e "$W/r/$f" ] || { echo "missing /$f" >&2; exit 1; }
 done
 check='
@@ -23,12 +23,12 @@ check='
     tune2fs 2>&1 | head -1 || true
     resize2fs 2>&1 | head -1 || true
     wpa_supplicant -v | head -1
-    ps5-m2-install --help | head -1
-    ps5-m2-install install "$LOOKUP" --dry-run
+    ps5-bootc-install --help | head -1
+    ps5-bootc-install install "$LOOKUP" --dry-run
     # The installer itself, as far as a container goes: its settings,
     # ghcr.io and its log on port 8085.
     printf "image=%s\\ndryrun=1\\n" "$LOOKUP" > /ps5-bootc-install.conf
-    PS5_M2_NET=eth0 ps5-m2-install auto LABEL=ps5root-m2
+    PS5_BOOTC_INSTALL_NET=eth0 ps5-bootc-install auto LABEL=ps5root-m2
     for _ in 1 2 3 4 5; do wget -q -O /tmp/page http://127.0.0.1:8085/ && break; sleep 1; done
     grep "dryrun: ghcr.io work" /tmp/page
 '

@@ -10,7 +10,7 @@ DISK="/dev/$(lsblk -ndo PKNAME "$ROOT_DEV")"
 PART_NUM="$(cat "/sys/class/block/${ROOT_DEV#/dev/}/partition")"
 
 # A disk image's root; not the M.2 SSD (its layout is PS5 OS's) and not
-# what ps5-m2-install made, which fills its partition.
+# what ps5-bootc-install made, which fills its partition.
 if [[ "$DISK" != /dev/nvme* ]] && [ "$(blkid -o value -s LABEL "$ROOT_DEV")" = ps5root ] &&
     [ "$(blkid -o value -s TYPE "$ROOT_DEV")" = ext4 ]; then
     # The backup GPT is where the image ended; move it to the real end.

@@ -1,4 +1,4 @@
-# Where ps5-m2-install runs mkfs and bootc install for btrfs and xfs roots.
+# Where ps5-bootc-install runs mkfs and bootc install for btrfs and xfs roots.
 FROM quay.io/fedora/fedora-minimal:45
 RUN dnf -y install --setopt=install_weak_deps=False bootc selinux-policy-targeted \
         btrfs-progs xfsprogs util-linux && \

@@ -1,7 +1,7 @@
 name: boot
 
 # ghcr.io/<owner>/ps5-boot (:latest, :pr-<n>): boot files only, for the payload's "Update boot files".
-# ghcr.io/<owner>/ps5-install-runtime, same tags: what ps5-m2-install runs bootc install in.
+# ghcr.io/<owner>/ps5-install-runtime, same tags: what ps5-bootc-install runs bootc install in.
 
 on:
   push:
@@ -97,7 +97,7 @@ jobs:
           TAGS: ${{ steps.tags.outputs.tags }}
         run: |
           sudo apt-get install -y -qq btrfs-progs attr >/dev/null
-          sudo env PS5_M2_RUNTIME="$RUNTIME:${TAGS%% *}" bash tests/bootc-test.sh out/ps5-m2-install \
+          sudo env PS5_BOOTC_INSTALL_RUNTIME="$RUNTIME:${TAGS%% *}" bash tests/bootc-test.sh out/ps5-bootc-install \
             "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-fedora-base:latest"
 
       - name: Prune untagged versions

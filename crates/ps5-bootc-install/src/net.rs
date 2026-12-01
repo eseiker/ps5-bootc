@@ -8,7 +8,7 @@ use std::thread::sleep;
 use std::time::Duration;
 
 pub const WPA_LOG: &str = "/tmp/wpa.log";
-pub const ADDR: &str = "/tmp/ps5-install.addr";
+pub const ADDR: &str = "/tmp/ps5-bootc-install.addr";
 
 /// SSID in hex: any bytes. 64 hex digits: the key itself.
 fn wpa_conf(ssid: &str, psk: Option<&str>) -> String {
@@ -33,7 +33,7 @@ fn interfaces() -> Vec<String> {
 }
 
 pub fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>) {
-    if let Some(up) = env("PS5_M2_NET") {
+    if let Some(up) = env("PS5_BOOTC_INSTALL_NET") {
         return (up, None);
     }
     // Up early: a cable has its link by the first DHCP round.

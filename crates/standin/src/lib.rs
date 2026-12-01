@@ -1,4 +1,4 @@
-//! For the ps5-m2-install and ps5-bootc tests: a stand-in ghcr.io
+//! For the ps5-bootc-install and ps5-bootc tests: a stand-in ghcr.io
 //! and helpers. The registry's first blob download stops a third of the
 //! way, as ghcr.io's blob host does.
 

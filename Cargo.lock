@@ -287,7 +287,7 @@ version = "0.1.0"
 dependencies = [
  "boot-loader-spec",
  "libc",
- "ps5-common",
+ "ps5-bootc-common",
 ]
 
 [[package]]
@@ -358,26 +358,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "ps5-common"
+name = "ps5-bootc-common"
 version = "0.1.0"
 
 [[package]]
-name = "ps5-m2-install"
+name = "ps5-bootc-install"
 version = "0.1.0"
 dependencies = [
  "libc",
- "ps5-common",
- "ps5-registry",
+ "ps5-bootc-common",
+ "ps5-bootc-registry",
  "serde_json",
  "standin",
  "tar",
 ]
 
 [[package]]
-name = "ps5-registry"
+name = "ps5-bootc-registry"
 version = "0.1.0"
 dependencies = [
- "ps5-common",
+ "ps5-bootc-common",
  "ruzstd",
  "serde_json",
  "sha2",
@@ -391,7 +391,7 @@ dependencies = [
  "cpio",
  "kboot",
  "libc",
- "ps5-common",
+ "ps5-bootc-common",
 ]
 
 [[package]]

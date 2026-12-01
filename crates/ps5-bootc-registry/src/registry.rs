@@ -113,7 +113,7 @@ pub fn ghcr(name: &str) -> String {
     format!("ghcr.io/{}/ps5-{name}", repo().0)
 }
 
-/// What ps5-m2-install runs bootc install in (stage1/installer/runtime).
+/// What ps5-bootc-install runs bootc install in (stage1/installer/runtime).
 pub fn runtime() -> String {
     ghcr("install-runtime:latest")
 }

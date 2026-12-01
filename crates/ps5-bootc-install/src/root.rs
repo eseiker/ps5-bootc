@@ -1,8 +1,8 @@
 //! The root file system: ext4 from the disk image, the others through bootc.
 use crate::{Dev, Res, bootc, confirm, env, log, out, run, with_mounted};
-use ps5_common::replace;
-use ps5_common::root::USB_ROOT;
-use ps5_registry::{Image, find, partition, runtime, write_partition};
+use ps5_bootc_common::replace;
+use ps5_bootc_common::root::USB_ROOT;
+use ps5_bootc_registry::{Image, find, partition, runtime, write_partition};
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::FileExt;
@@ -24,7 +24,7 @@ impl Root {
 }
 
 fn runtime_ref() -> String {
-    env("PS5_M2_RUNTIME").unwrap_or_else(runtime)
+    env("PS5_BOOTC_INSTALL_RUNTIME").unwrap_or_else(runtime)
 }
 
 /// image's root on part as root says: ext4 from the disk image, the others

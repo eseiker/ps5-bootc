@@ -4,9 +4,9 @@ use crate::m2::{disk_path, init, install};
 use crate::net::{ADDR, WPA_LOG, network};
 use crate::root::Root;
 use crate::{Res, env, log, me, sysfs, usb, wait_for};
-use ps5_common::conf::{self, get, on};
-use ps5_common::root::{M2_ROOT, USB_ROOT};
-use ps5_registry::{find, find_layer};
+use ps5_bootc_common::conf::{self, get, on};
+use ps5_bootc_common::root::{M2_ROOT, USB_ROOT};
+use ps5_bootc_registry::{find, find_layer};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -15,7 +15,7 @@ use std::process::{Command, Stdio, exit};
 use std::thread::sleep;
 use std::time::Duration;
 
-pub const LOG: &str = "/tmp/ps5-install.log";
+pub const LOG: &str = "/tmp/ps5-bootc-install.log";
 const PORT: u16 = 8085;
 
 pub fn offline(msg: &str) -> ! {
@@ -27,7 +27,7 @@ pub fn run(root: &str) -> Res {
     if let Ok(f) = File::create(LOG) {
         let _ = crate::LOG_FILE.set(f);
     }
-    let path = env("PS5_M2_CONF").unwrap_or_else(|| format!("/{}", conf::INSTALL));
+    let path = env("PS5_BOOTC_INSTALL_CONF").unwrap_or_else(|| format!("/{}", conf::INSTALL));
     let conf = fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
     let conf = conf.as_str();
     let dry = on(conf, "dryrun");
@@ -43,7 +43,7 @@ pub fn run(root: &str) -> Res {
     }
     if !usb {
         // Booted from /data: no FAT to put a kernel on.
-        unsafe { std::env::set_var("PS5_M2_EFI", "none") };
+        unsafe { std::env::set_var("PS5_BOOTC_INSTALL_EFI", "none") };
     }
     let image = get(conf, "image").ok_or("no image= in the installer settings")?;
     load_modules();
@@ -108,7 +108,7 @@ fn now() -> u64 {
 }
 
 fn load_modules() {
-    for m in ps5_common::kmod::load("installer.list") {
+    for m in ps5_bootc_common::kmod::load("installer.list") {
         log(&format!("could not load {m}"));
     }
 }

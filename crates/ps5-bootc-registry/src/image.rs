@@ -2,7 +2,7 @@
 use crate::blob::BlobReader;
 use crate::log;
 use crate::registry::Blob;
-use ps5_common::gpt;
+use ps5_bootc_common::gpt;
 use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
 use std::fs::File;
 use std::io::{self, Read};

@@ -1,4 +1,4 @@
-//! ps5-m2-install on files: init's GPT against the PS5 kernel's checks, a
+//! ps5-bootc-install on files: init's GPT against the PS5 kernel's checks, a
 //! blank drive refused; install from the stand-in registry, with and without
 //! a FAT. Mounts, so: sudo, `cargo test -- --include-ignored`.
 
@@ -8,7 +8,7 @@ use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::process::Command;
 
-const BIN: &str = env!("CARGO_BIN_EXE_ps5-m2-install");
+const BIN: &str = env!("CARGO_BIN_EXE_ps5-bootc-install");
 const PS5_TAIL: u64 = 34224;
 
 fn run(w: &Work, env: &[(&str, &str)], args: &[&str]) -> bool {
@@ -89,14 +89,14 @@ fn m2() {
 
     eprintln!("=== init refuses a drive PS5 OS never formatted ===");
     sized(&p("blank.img"), 8 << 30);
-    assert!(!run(&w, &[("PS5_M2_DISK", "blank.img")], &["init", "--yes"]));
+    assert!(!run(&w, &[("PS5_BOOTC_INSTALL_DISK", "blank.img")], &["init", "--yes"]));
 
     eprintln!("=== init ===");
     sized(&p("ssd.img"), 8 << 30);
     let (head, tail) = (random(32 * MIB), random(PS5_TAIL as usize * 512));
     write_at(&p("ssd.img"), 0, &head);
     write_at(&p("ssd.img"), (8 << 30) - tail.len() as u64, &tail);
-    assert!(run(&w, &[("PS5_M2_DISK", "ssd.img")], &["init", "--yes"]));
+    assert!(run(&w, &[("PS5_BOOTC_INSTALL_DISK", "ssd.img")], &["init", "--yes"]));
     let ssd = fs::File::open(p("ssd.img")).unwrap();
     let mut b = vec![0; head.len()];
     ssd.read_exact_at(&mut b, 0).unwrap();
@@ -106,10 +106,10 @@ fn m2() {
     assert!(b == tail);
     eprintln!("partition 1: {:?}", check_gpt(&p("ssd.img")));
     // Stage-1 reads it at LBA 65537: a root partition named ps5root-m2.
-    let t = ps5_common::gpt::table(&p("ssd.img"), 512);
+    let t = ps5_bootc_common::gpt::table(&p("ssd.img"), 512);
     assert_eq!(
         (t.len(), t[0].n, t[0].kind.as_str(), t[0].name.as_str()),
-        (1, 1, ps5_common::gpt::ROOT_X86_64, "ps5root-m2")
+        (1, 1, ps5_bootc_common::gpt::ROOT_X86_64, "ps5root-m2")
     );
 
     eprintln!("=== install ===");
@@ -142,10 +142,10 @@ fn m2() {
     let env = |part, efi, modules| {
         vec![
             ("PS5_BOOTC_REGISTRY", r),
-            ("PS5_M2_PART", part),
-            ("PS5_M2_EFI", efi),
-            ("PS5_M2_MODULES", modules),
-            ("PS5_M2_STAGE1", "stage1.img"),
+            ("PS5_BOOTC_INSTALL_PART", part),
+            ("PS5_BOOTC_INSTALL_EFI", efi),
+            ("PS5_BOOTC_INSTALL_MODULES", modules),
+            ("PS5_BOOTC_INSTALL_STAGE1", "stage1.img"),
         ]
     };
     let full = env("part.img", "efi", "modules");
@@ -198,7 +198,11 @@ fn m2() {
     reg.with(|s| s.digest = digest);
 
     eprintln!("=== dry run ===");
-    assert!(run(&w, &[("PS5_BOOTC_REGISTRY", r), ("PS5_M2_PART", "/nonexistent")], &["install", image, "--dry-run"]));
+    assert!(run(
+        &w,
+        &[("PS5_BOOTC_REGISTRY", r), ("PS5_BOOTC_INSTALL_PART", "/nonexistent")],
+        &["install", image, "--dry-run"]
+    ));
 }
 
 struct Loop(String);
@@ -240,9 +244,13 @@ fn usb() {
     assert!(until(10, || Path::new(&root).exists()));
 
     fs::write(p("install.conf"), "image=ghcr.io/test/ps5-test:latest\ntarget=usb\nlabel=ps5usb\n").unwrap();
-    let env = [("PS5_BOOTC_REGISTRY", reg.url.as_str()), ("PS5_M2_CONF", "install.conf"), ("PS5_M2_NET", "lo")];
+    let env = [
+        ("PS5_BOOTC_REGISTRY", reg.url.as_str()),
+        ("PS5_BOOTC_INSTALL_CONF", "install.conf"),
+        ("PS5_BOOTC_INSTALL_NET", "lo"),
+    ];
     let installed = run(&w, &env, &["auto", "LABEL=ps5usb"]);
-    let _ = Command::new("pkill").args(["-f", "ps5-m2-install serve-log"]).status();
+    let _ = Command::new("pkill").args(["-f", "ps5-bootc-install serve-log"]).status();
     assert!(installed);
     assert_eq!((blkid(&w, "TYPE", &root), blkid(&w, "LABEL", &root)), ("ext4".into(), "ps5usb".into()));
     cmd(&w.0, "sfdisk", &["--verify", &dev.0]);

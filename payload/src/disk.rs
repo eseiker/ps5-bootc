@@ -2,9 +2,9 @@
 //! their GPT. Never the SSD or the flash.
 use crate::registry::{Blob, Image, partition, write_partition};
 use crate::{log, sys};
-use ps5_common::cmdline;
-use ps5_common::probe::{PROBE, fs_in, probe};
-use ps5_common::root::{Disks, USB_ROOT};
+use ps5_bootc_common::cmdline;
+use ps5_bootc_common::probe::{PROBE, fs_in, probe};
+use ps5_bootc_common::root::{Disks, USB_ROOT};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::FileExt;
@@ -158,7 +158,7 @@ fn in_linux(root: &Root, image: &str, fs: &str) -> Result<(), String> {
         ));
     }
     let (settings, ssid) = crate::settings::installer(&format!("image={image}\nfilesystem={fs}\ntarget=usb\n"));
-    let conf = crate::databoot::cpio(ps5_common::conf::INSTALL, settings.as_bytes());
+    let conf = crate::databoot::cpio(ps5_bootc_common::conf::INSTALL, settings.as_bytes());
     crate::databoot::write_in(&dir, "bzImage", &[&files["bzImage"]])?;
     crate::databoot::write_in(&dir, "initrd.img", &[&conf, &files["install.img"]])?;
     let f = OpenOptions::new()

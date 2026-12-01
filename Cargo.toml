@@ -16,8 +16,8 @@ kboot = { path = "crates/kboot" }
 kboot-bt = { path = "crates/kboot-bt" }
 kboot-core = { path = "crates/kboot-core" }
 kboot-ui = { path = "crates/kboot-ui" }
-ps5-common = { path = "crates/ps5-common" }
-ps5-registry = { path = "crates/ps5-registry" }
+ps5-bootc-common = { path = "crates/ps5-bootc-common" }
+ps5-bootc-registry = { path = "crates/ps5-bootc-registry" }
 standin = { path = "crates/standin" }
 libc = "0.2"
 serde_json = "1"
