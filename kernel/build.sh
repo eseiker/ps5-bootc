@@ -1,5 +1,5 @@
 #!/bin/bash
-# The PS5 kernel as RPMs and a pacman package in an OCI image. OGC_TAG: on
+# The PS5 kernel as RPMs, a pacman package and a .deb in an OCI image. OGC_TAG: on
 # Bazzite's OGC kernel.
 set -euo pipefail
 
@@ -98,6 +98,14 @@ mkdir -p "$W/image/pacman"
     -v "$HERE:/src:ro" -v "$W/rootfs:/rootfs:ro" -v "$W/image/pacman:/out" \
     "${PACMAN_IMAGE:-docker.io/library/archlinux:base}" \
     bash /src/pacman.sh /rootfs /out
+
+echo "=== deb ==="
+mkdir -p "$W/image/deb"
+"$PODMAN" run --rm --platform linux/amd64 \
+    -e RELEASE="${RPM_RELEASE:-0.local}" \
+    -v "$HERE:/src:ro" -v "$W/rootfs:/rootfs:ro" -v "$W/image/deb:/out" \
+    "${DEB_IMAGE:-docker.io/library/debian:trixie}" \
+    bash /src/deb.sh /rootfs /out
 
 echo "=== image $KERNEL_IMAGE:$KVER ==="
 "$PODMAN" build --platform linux/amd64 \

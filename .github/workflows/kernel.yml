@@ -15,6 +15,7 @@ on:
       - "Cargo.lock"
       - "tests/kernel-pin-test.sh"
       - "tests/kernel-pin-pacman-test.sh"
+      - "tests/kernel-pin-deb-test.sh"
       - "tests/fake-kernel.sh"
       - ".github/workflows/kernel.yml"
       - "Containerfile"
@@ -55,6 +56,7 @@ jobs:
         run: |
           sudo bash tests/kernel-pin-test.sh
           sudo bash tests/kernel-pin-pacman-test.sh
+          sudo bash tests/kernel-pin-deb-test.sh
 
       - name: Resolve refs
         id: ref
