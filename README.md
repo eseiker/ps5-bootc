@@ -13,6 +13,8 @@ The PS5 loader starts `bzImage`, `initrd.img` and `cmdline.txt` from a FAT
 partition and knows nothing about bootc. So the FAT holds a fixed stage-1
 (the PS5 kernel and a small initramfs: busybox and `ps5boot` in
 Rust), which finds the root, picks a BLS entry and kexecs into it.
+`ps5boot` is kboot, a kexec boot loader that knows no platform
+(`crates/kboot*`), with the PS5's part on top (`crates/ps5boot`).
 
 Stage-1 shows a boot menu on the TV: every root's entries, the default
 one highlighted, booting it after 8 s without input. Any input stops the
