@@ -86,28 +86,31 @@ pub struct Entry {
     pub kind: String,
     pub uuid: String,
     pub name: String,
+    pub first_lba: u64,
 }
 
 /// The used entries of a disk's GPT, the PS5 M.2 SSD's (LBA 65537) too.
 pub fn table(disk: &Path, sector: u64) -> Vec<Entry> {
     let Ok(f) = File::open(disk) else { return vec![] };
+    // Whole sectors: PS5 OS's disk devices read nothing less.
     for lba in [1, 65537] {
-        let mut h = vec![0; 92];
+        let mut h = vec![0; sector as usize];
         if f.read_exact_at(&mut h, lba * sector).is_err() || &h[..8] != b"EFI PART" {
             continue;
         }
         let (at, n, size) = (le(&h, 72, 8), le(&h, 80, 4).min(256), le(&h, 84, 4) as usize);
-        let mut e = vec![0; n as usize * size];
+        let mut e = vec![0; (n as usize * size).next_multiple_of(sector as usize)];
         if size < 128 || f.read_exact_at(&mut e, at * sector).is_err() {
             continue;
         }
+        e.truncate(n as usize * size);
         return e
             .chunks(size)
             .enumerate()
             .filter(|(_, e)| e[..16].iter().any(|&b| b != 0))
             .map(|(i, e)| {
                 let name: Vec<u16> = e[56..128].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
-                Entry { n: i as u32 + 1, kind: guid(&e[..16]), uuid: guid(&e[16..32]), name: String::from_utf16_lossy(&name) }
+                Entry { n: i as u32 + 1, kind: guid(&e[..16]), uuid: guid(&e[16..32]), name: String::from_utf16_lossy(&name), first_lba: le(e, 32, 8) }
             })
             .collect();
     }
@@ -230,6 +233,7 @@ mod tests {
         assert_eq!(t.len(), 2);
         assert_eq!((t[0].n, t[0].kind.as_str(), t[0].uuid.as_str(), t[0].name.as_str()), (1, ROOT_X86_64, "01234567-89ab-cdef-0123-456789abcdef", "ps5root"));
         assert_eq!((t[1].n, t[1].kind.as_str(), t[1].name.as_str()), (2, ESP, "ps5boot"));
+        assert_eq!((t[0].first_lba, t[1].first_lba), (2048, 6144));
 
         for (kind, mkfs) in [("ext4", vec!["mke2fs", "-q", "-F", "-t", "ext4", "-L", "r1", "-U", "11111111-2222-3333-4444-555555555555"]), ("vfat", vec!["mkfs.vfat", "-n", "BOOT", "-i", "1234ABCD", "-C"])] {
             let f = dir.join(kind);
