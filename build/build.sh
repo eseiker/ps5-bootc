@@ -53,6 +53,9 @@ keep_dracut_drivers_we_have() {
     echo "add_drivers=\"$keep \"" > /usr/lib/dracut/dracut.conf.d/99-ps5-drivers.conf
 }
 
+# Families whose bases can lack podman override this.
+install_podman() { :; }
+
 # shellcheck source=build/family-rpm.sh
 . "/ctx/family-$FAMILY.sh"
 
@@ -60,6 +63,9 @@ keep_dracut_drivers_we_have() {
 install_ps5_kernel
 install_systemd_boot
 ensure_first_user_setup
+# Disk images come from this image's own `bootc install`, which runs podman.
+command -v podman >/dev/null || install_podman
+command -v podman >/dev/null || { echo "no podman: bootc install would fail" >&2; exit 1; }
 KVER="$(ps5_kver)"
 [ -n "$KVER" ] && [ -f "/usr/lib/modules/$KVER/vmlinuz" ]
 for d in /usr/lib/modules/*; do

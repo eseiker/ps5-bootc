@@ -36,11 +36,21 @@ install_ps5_kernel() {
 }
 
 alt_install() {
-    if command -v apt-get >/dev/null; then
-        apt-get install -y "$@"
-    else
-        apm system install -f json "$@"
-    fi
+    # ftp.altlinux.org, which serves the dated repository, times out at times.
+    local try
+    for try in 1 2 3; do
+        if command -v apt-get >/dev/null; then
+            apt-get install -y "$@" && return
+        else
+            apm system install -f json "$@" && return
+        fi
+        [ "$try" = 3 ] || { echo "::warning::installing $* failed, retrying"; sleep $((try * 60)); }
+    done
+    return 1
+}
+
+install_podman() {
+    alt_install podman
 }
 
 install_systemd_boot() {

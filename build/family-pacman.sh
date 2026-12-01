@@ -24,9 +24,16 @@ install_systemd_boot() {
 upgrade_base() {
     # arch-bootc's sync databases are as old as the image, and Arch has no
     # partial upgrades, so new packages come with a full upgrade, keyring first.
+    [ -z "${BASE_UPGRADED:-}" ] || return 0
     pacman -Sy --noconfirm --needed archlinux-keyring
     pacman -Su --noconfirm
     relink_bootc
+    BASE_UPGRADED=1
+}
+
+install_podman() {
+    upgrade_base
+    pacman -S --noconfirm --needed podman
 }
 
 relink_bootc() {
