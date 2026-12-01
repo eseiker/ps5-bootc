@@ -97,7 +97,7 @@ jobs:
       - name: Ubuntu's kernel, QEMU, busybox
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 busybox-static e2fsprogs zstd kmod \
-            systemd-ukify systemd-boot-efi dosfstools mtools >/dev/null
+            systemd-ukify systemd-boot-efi dosfstools mtools ovmf syslinux syslinux-common >/dev/null
           image="$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-[0-9]/ {print $2}')"
           mkdir -p work/debs work/kernel && cd work/debs
           apt-get download -qq "$image" "${image/image/modules}"
@@ -108,10 +108,11 @@ jobs:
         run: |
           sudo bash tests/bootc-composefs.sh work/bootc.img
           sudo chmod a+r work/bootc.img
-      - name: kboot boots entries through its menu (fb0, KMS), UKIs from an ESP, the bootc install
+      - name: kboot boots entries through its menu (fb0, KMS), UKIs from an ESP, the bootc install; started by UEFI and BIOS
         run: |
           RUSTFLAGS="-C target-feature=+crt-static" cargo build --locked --release -p kboot --target x86_64-unknown-linux-gnu
-          KVM=1 BOOTC_DISK=work/bootc.img bash tests/kboot-qemu.sh target/x86_64-unknown-linux-gnu/release/kboot work/kernel work/shots
+          KVM=1 BOOTC_DISK=work/bootc.img OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd SYSLINUX=/usr/lib/syslinux \
+            bash tests/kboot-qemu.sh target/x86_64-unknown-linux-gnu/release/kboot work/kernel work/shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
