@@ -1,4 +1,4 @@
-//! The root file system: ext4 from the disk image, the others through bootc.
+//! The root file system: ext4 on ostree from the disk image, the others through bootc.
 use crate::{Dev, Res, bootc, confirm, env, log, out, run, with_mounted};
 use ps5_bootc_common::replace;
 use ps5_bootc_common::root::USB_ROOT;
@@ -6,20 +6,31 @@ use ps5_bootc_registry::{Image, find, partition, runtime, write_partition};
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::FileExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// The root to make: its file system and label, and the runtime bootc runs in.
+/// The root to make: its file system, label and bootc backend, and the runtime bootc runs in.
 pub struct Root {
     pub fs: &'static str,
     pub label: String,
+    pub composefs: bool,
     pub runtime: String,
 }
 
 impl Root {
-    pub fn new(fs: &str, label: &str, runtime: Option<String>) -> Res<Root> {
+    pub fn new(fs: &str, label: &str, backend: &str, runtime: Option<String>) -> Res<Root> {
         let fs = bootc::filesystem(fs)?;
         bootc::check_label(fs, label)?;
-        Ok(Root { fs, label: label.into(), runtime: runtime.unwrap_or_else(runtime_ref) })
+        let composefs = match backend {
+            "" | "ostree" => false,
+            "composefs" => true,
+            b => return Err(format!("backend {b}: ostree or composefs")),
+        };
+        Ok(Root { fs, label: label.into(), composefs, runtime: runtime.unwrap_or_else(runtime_ref) })
+    }
+
+    /// Only ext4 on ostree has a disk image to copy.
+    pub fn via_bootc(&self) -> bool {
+        self.fs != "ext4" || self.composefs
     }
 }
 
@@ -27,12 +38,14 @@ fn runtime_ref() -> String {
     env("PS5_BOOTC_INSTALL_RUNTIME").unwrap_or_else(runtime)
 }
 
-/// image's root on part as root says: ext4 from the disk image, the others
-/// through bootc. then runs with it mounted.
+/// image's root on part as root says: ext4 on ostree from the disk image, the
+/// others through bootc. then runs with the new root mounted, or for
+/// composefs its deployment (see [`image_root`]).
 pub fn write_root(image: &str, part: &str, p: Dev, root: &Root, yes: bool, then: impl FnOnce(&Path) -> Res) -> Res {
     let (fs, label) = (root.fs, root.label.as_str());
-    if fs != "ext4" {
-        log(&format!("installs {image} as {fs} to {part} ({} MiB)", p.size >> 20));
+    if root.via_bootc() {
+        let backend = if root.composefs { "composefs" } else { "ostree" };
+        log(&format!("installs {image} as {fs} on {backend} to {part} ({} MiB)", p.size >> 20));
         confirm(yes, &format!("This erases {part}."))?;
         drop(p);
         return bootc::install(image, part, root, then);
@@ -62,6 +75,21 @@ pub fn write_root(image: &str, part: &str, p: Dev, root: &Root, yes: bool, then:
     with_mounted(part, |m| fix_entries(&m.join("boot/loader/entries"), label).and_then(|_| then(m)))?;
     unsafe { libc::sync() };
     Ok(())
+}
+
+/// Where the image's /usr is: an ostree root's one deployment, else dir itself.
+pub fn image_root(dir: &Path) -> Res<PathBuf> {
+    if !dir.join("ostree").is_dir() {
+        return Ok(dir.to_path_buf());
+    }
+    fs::read_dir(dir.join("ostree/deploy"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|os| fs::read_dir(os.path().join("deploy")).into_iter().flatten().flatten())
+        .map(|d| d.path())
+        .find(|p| p.is_dir())
+        .ok_or_else(|| "no deployment in the new root".into())
 }
 
 fn fix_entries(dir: &Path, label: &str) -> Res {

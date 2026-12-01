@@ -133,15 +133,8 @@ pub fn grow(s: &Drive) -> Res {
 
 /// The new deployment's kernel and stage-1 replace the installer on the FAT.
 /// Stage-1 finds a root labelled ps5root itself; cmdline.txt names any other.
-fn boot_files(root: &Path, fat: &str, label: &str) -> Res {
-    let deploy = fs::read_dir(root.join("ostree/deploy"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .flat_map(|os| fs::read_dir(os.path().join("deploy")).into_iter().flatten().flatten())
-        .map(|d| d.path())
-        .find(|p| p.is_dir())
-        .ok_or("no deployment in the new root")?;
+fn boot_files(dir: &Path, fat: &str, label: &str) -> Res {
+    let deploy = crate::root::image_root(dir)?;
     let modules = deploy.join("usr/lib/modules");
     let kernel = fs::read_dir(&modules)
         .into_iter()
@@ -163,7 +156,7 @@ fn boot_files(root: &Path, fat: &str, label: &str) -> Res {
 
 pub fn install(s: &Drive, image: &str, r: &Root) -> Res {
     let p = open(&s.part, "")?;
-    write_root(image, &s.part, p, r, true, |m| boot_files(m, &s.fat, &r.label))
+    write_root(image, &s.part, p, r, true, |d| boot_files(d, &s.fat, &r.label))
 }
 
 #[cfg(test)]

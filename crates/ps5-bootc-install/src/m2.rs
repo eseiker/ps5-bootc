@@ -140,6 +140,9 @@ fn followed_image() -> Res<String> {
         })
 }
 
+/// bootc finds the ESP by its partition type, which it cannot read from the SSD's table.
+pub const NO_ESP: &str = "the composefs backend installs to a USB drive only so far: the M.2 SSD has no ESP";
+
 pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
     let (fs, runtime) = (root.fs, &root.runtime);
     let image = match image {
@@ -149,7 +152,7 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
     if dry {
         let blob = find(&image)?;
         log(&format!("{image}: {} MiB disk image; dry run, nothing written", blob.size >> 20));
-        if fs != "ext4" {
+        if root.via_bootc() {
             find_layer(runtime)?;
             log(&format!("{runtime}: there"));
         }
@@ -157,6 +160,7 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
     }
     let part = match env("PS5_BOOTC_INSTALL_PART") {
         Some(p) => p,
+        None if root.composefs => return Err(NO_ESP.into()),
         None => {
             open_disk()?;
             format!("{}p1", disk_path())

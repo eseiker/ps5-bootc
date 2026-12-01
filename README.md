@@ -47,7 +47,8 @@ The FAT is mounted at `/boot/efi`; updates never touch it. In
 - `ps5boot.root=` names the root: `LABEL=`, `UUID=`, `PARTLABEL=`,
   `PARTUUID=` or `/dev/...` (default `LABEL=ps5root`, after 10 s
   `LABEL=ps5root-m2`). `LABEL=` and `PARTLABEL=` stand in for each other
-  when that finds a root that boots. With no root by that name stage-1
+  when that finds a root that boots. A root without entries boots the
+  XBOOTLDR or ESP on its disk that has them (the composefs backend). With no root by that name stage-1
   boots the first GPT partition that has BLS entries, by type: XBOOTLDR
   (`/boot` on its own), ESP, root (x86-64), Linux data; USB drives before
   the SSD. New partitions (disk images, `ps5-bootc-install init`) are root
@@ -139,6 +140,18 @@ bootc, mkfs) into RAM and runs `bootc install to-filesystem` there, which
 pulls the image itself straight onto the disk. btrfs gets
 `compress=zstd:1`. `runtime=` in the payload's `/data/ps5-bootc.conf` (or `PS5_BOOTC_INSTALL_RUNTIME`)
 picks another runtime, e.g. a pull request's `:pr-<n>`.
+
+### composefs backend
+
+Installs use bootc's ostree backend. The payload's Advanced → bootc backend
+(or `--backend composefs`, `backend=` in `/data/ps5-bootc.conf`) picks the
+composefs backend instead, on any of the file systems: the installer runs
+`bootc install to-filesystem --composefs-backend --bootloader=systemd`, which
+puts the kernels and entries on the ESP of the root's disk (the USB drive's
+FAT); ext4 gets fs-verity. Stage-1 boots the ESP next to a root that has no
+entries of its own. Images carry systemd-boot and bootc's dracut module for
+it. USB drive only so far: bootc finds the ESP by its partition type, which
+it cannot read from the M.2 SSD's table, and the SSD has no ESP.
 
 The root's label is `ps5root` on the USB drive and `ps5root-m2` on the SSD
 unless `--label` or `label=` in `/data/ps5-bootc.conf` names another (up to 16

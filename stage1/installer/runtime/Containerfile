@@ -1,7 +1,8 @@
-# Where ps5-bootc-install runs mkfs and bootc install for btrfs and xfs roots.
+# Where ps5-bootc-install runs mkfs and bootc install: btrfs and xfs roots, and the composefs backend.
 FROM quay.io/fedora/fedora-minimal:45
+# bootctl puts the image's systemd-boot on the ESP for the composefs backend.
 RUN dnf -y install --setopt=install_weak_deps=False bootc selinux-policy-targeted \
-        btrfs-progs xfsprogs util-linux && \
+        btrfs-progs xfsprogs e2fsprogs util-linux /usr/bin/bootctl && \
     dnf clean all && rm -rf /var/cache/* /var/log/* /usr/share/doc /usr/share/man /usr/share/locale
 # bootc reads ostree's settings from where it runs: Fedora's bootc images'.
 COPY prepare-root.conf /usr/lib/ostree/prepare-root.conf

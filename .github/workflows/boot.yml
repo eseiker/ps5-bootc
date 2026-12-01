@@ -1,7 +1,7 @@
 name: boot
 
 # ghcr.io/<owner>/ps5-boot (:latest, :pr-<n>): boot files only, for the payload's "Update boot files".
-# ghcr.io/<owner>/ps5-install-runtime, same tags: what ps5-bootc-install runs bootc install in.
+# ghcr.io/<owner>/ps5-install-runtime, same tags: what ps5-install runs bootc install in.
 
 on:
   push:
@@ -90,15 +90,23 @@ jobs:
             sudo podman artifact push "$RUNTIME:$t"
           done
 
-      - name: bootc install to btrfs from the runtime
+      - name: bootc install from the runtime, to btrfs and with the composefs backend
         if: steps.tags.outputs.tags != ''
         env:
           RUNTIME: ${{ steps.tags.outputs.runtime }}
           TAGS: ${{ steps.tags.outputs.tags }}
         run: |
-          sudo apt-get install -y -qq btrfs-progs attr >/dev/null
+          sudo apt-get install -y -qq btrfs-progs attr dosfstools >/dev/null
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          # A small bootc image with systemd-boot, which the composefs backend installs.
+          cfs="ghcr.io/$owner/ps5-install-test:fedora-bootc-45-systemd-boot"
+          if ! skopeo inspect --raw "docker://$cfs" >/dev/null 2>&1; then
+            printf 'FROM quay.io/fedora/fedora-bootc:45\nRUN dnf -y install systemd-boot-unsigned && dnf clean all\n' |
+              sudo podman build -q -t "$cfs" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -f - .
+            sudo podman push "$cfs"
+          fi
           sudo env PS5_BOOTC_INSTALL_RUNTIME="$RUNTIME:${TAGS%% *}" bash tests/bootc-test.sh out/ps5-bootc-install \
-            "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-fedora-base:latest"
+            "ghcr.io/$owner/ps5-fedora-base:latest" "$cfs"
 
       - name: Prune untagged versions
         if: steps.tags.outputs.tags != ''

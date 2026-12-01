@@ -33,13 +33,17 @@ pub fn run(root: &str) -> Res {
     let dry = on(conf, "dryrun");
     let usb = get(conf, "target") == Some("usb");
     let label = get(conf, "label").unwrap_or(if usb { USB_ROOT } else { M2_ROOT });
-    let r = Root::new(get(conf, "filesystem").unwrap_or("ext4"), label, get(conf, "runtime").map(String::from))?;
-    let (fs, runtime) = (r.fs, &r.runtime);
+    let (fs, backend) = (get(conf, "filesystem").unwrap_or("ext4"), get(conf, "backend").unwrap_or(""));
+    let r = Root::new(fs, label, backend, get(conf, "runtime").map(String::from))?;
+    let runtime = &r.runtime;
     if dry {
         log("dryrun: the network and ghcr.io only; nothing is written");
     } else if root != format!("LABEL={label}") && root != format!("PARTLABEL={}", if usb { USB_ROOT } else { M2_ROOT })
     {
         return Err(format!("ps5boot.root is {root}, not LABEL={label}; not installing"));
+    }
+    if !usb && r.composefs {
+        return Err(crate::m2::NO_ESP.into());
     }
     if !usb {
         // Booted from /data: no FAT to put a kernel on.
@@ -76,7 +80,7 @@ pub fn run(root: &str) -> Res {
         log(&format!("progress: http://{}:{PORT}/", addr.as_deref().unwrap_or("?")));
     }
     if dry {
-        let found = find(image).and_then(|_| if fs == "ext4" { Ok(()) } else { find_layer(runtime).map(|_| ()) });
+        let found = find(image).and_then(|_| if r.via_bootc() { find_layer(runtime).map(|_| ()) } else { Ok(()) });
         if let Err(e) = found {
             offline(&format!("dryrun: could not look {image} up on ghcr.io: {e}"));
         }
