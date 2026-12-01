@@ -1,7 +1,7 @@
 name: boot
 
 # ghcr.io/<owner>/ps5-boot (:latest, :pr-<n>): boot files only, for the payload's "Update boot files".
-# ghcr.io/<owner>/ps5-install-runtime, same tags: what ps5-bootc-install runs bootc install in.
+# ghcr.io/<owner>/ps5-install-runtime (:latest, :<key>, :pr-<n>): what ps5-bootc-install runs bootc install in.
 
 on:
   push:
@@ -63,7 +63,6 @@ jobs:
           fi
           echo "kernel=$kernel" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/$owner/ps5-boot" >> "$GITHUB_OUTPUT"
-          echo "runtime=ghcr.io/$owner/ps5-install-runtime" >> "$GITHUB_OUTPUT"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
 
       - name: Build
@@ -80,44 +79,19 @@ jobs:
           sudo env PS5_BOOTC_REPO="$GITHUB_REPOSITORY" bash stage1/build.sh out/initrd.img out/install.img "work/root/usr/lib/modules/$kver"
           sudo cp "work/root/usr/lib/modules/$kver/vmlinuz" out/bzImage
           sudo cp disk/cmdline.txt disk/vram.txt out/
-          sudo podman build -q -t localhost/ps5-install-runtime stage1/installer/runtime
-          cid="$(sudo podman create localhost/ps5-install-runtime)"
-          sudo podman export "$cid" | zstd -q -T0 -19 -o runtime.tar.zst
-          sudo podman rm -f "$cid" >/dev/null
-          ls -l out runtime.tar.zst
+          ls -l out
 
       - name: Push
         if: steps.tags.outputs.tags != ''
         env:
           IMAGE: ${{ steps.tags.outputs.image }}
-          RUNTIME: ${{ steps.tags.outputs.runtime }}
           TAGS: ${{ steps.tags.outputs.tags }}
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           for t in $TAGS; do
             sudo podman artifact add "$IMAGE:$t" out/bzImage out/initrd.img out/install.img out/cmdline.txt out/vram.txt
             sudo podman artifact push "$IMAGE:$t"
-            sudo podman artifact add "$RUNTIME:$t" runtime.tar.zst
-            sudo podman artifact push "$RUNTIME:$t"
           done
-
-      - name: bootc install from the runtime, to btrfs and with the composefs backend
-        if: steps.tags.outputs.tags != ''
-        env:
-          RUNTIME: ${{ steps.tags.outputs.runtime }}
-          TAGS: ${{ steps.tags.outputs.tags }}
-        run: |
-          sudo apt-get install -y -qq btrfs-progs attr dosfstools >/dev/null
-          owner="${GITHUB_REPOSITORY_OWNER,,}"
-          # A small bootc image with systemd-boot, which the composefs backend installs.
-          cfs="ghcr.io/$owner/ps5-install-test:fedora-bootc-45-systemd-boot"
-          if ! skopeo inspect --raw "docker://$cfs" >/dev/null 2>&1; then
-            printf 'FROM quay.io/fedora/fedora-bootc:45\nRUN dnf -y install systemd-boot-unsigned && dnf clean all\n' |
-              sudo podman build -q -t "$cfs" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -f - .
-            sudo podman push "$cfs"
-          fi
-          sudo env PS5_BOOTC_INSTALL_RUNTIME="$RUNTIME:${TAGS%% *}" bash tests/bootc-test.sh out/ps5-bootc-install \
-            "ghcr.io/$owner/ps5-fedora-base:latest" "$cfs"
 
       - name: Prune untagged versions
         if: steps.tags.outputs.tags != ''
@@ -128,8 +102,52 @@ jobs:
           delete-only-untagged-versions: "true"
           min-versions-to-keep: 0
 
+  # Tagged by its sources and base image. A pull request that changes neither
+  # tests with main's, built when main last changed them.
+  runtime:
+    needs: changes
+    if: >-
+      needs.changes.outputs.run == 'true' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-26.04
+    outputs:
+      ref: ${{ steps.r.outputs.ref }}
+      built: ${{ steps.r.outputs.built }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build and push unless main has it
+        id: r
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-install-runtime"
+          dir=stage1/installer/runtime
+          base="$(sed -n 's/^FROM //p' "$dir/Containerfile")"
+          # shellcheck disable=SC2046 # one path per word
+          key="$( (skopeo inspect --format '{{.Digest}}' "docker://$base"; cat $(find "$dir" -type f | sort)) | sha256sum | cut -c1-12)"
+          have="$(skopeo inspect --raw "docker://$image:$key" 2>/dev/null || true)"
+          tags=
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            [ -n "$have" ] || tags="pr-${{ github.event.number }}"
+          elif [ -z "$have" ] || [ "$have" != "$(skopeo inspect --raw "docker://$image:latest" 2>/dev/null)" ]; then
+            tags="$key latest"
+          fi
+          if [ -z "$tags" ]; then echo "ref=$image:$key" >> "$GITHUB_OUTPUT"; exit 0; fi
+
+          sudo podman build -q -t localhost/ps5-install-runtime "$dir"
+          cid="$(sudo podman create localhost/ps5-install-runtime)"
+          sudo podman export "$cid" | zstd -q -T0 -19 -o runtime.tar.zst
+          sudo podman rm -f "$cid" >/dev/null
+          ls -l runtime.tar.zst
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for t in $tags; do
+            sudo podman artifact add "$image:$t" runtime.tar.zst
+            sudo podman artifact push "$image:$t"
+          done
+          echo "ref=$image:${tags%% *}" >> "$GITHUB_OUTPUT"
+          echo "built=true" >> "$GITHUB_OUTPUT"
+
       - name: Prune untagged runtimes
-        if: steps.tags.outputs.tags != ''
+        if: steps.r.outputs.built == 'true'
         uses: actions/delete-package-versions@v5
         with:
           package-name: ps5-install-runtime
@@ -137,9 +155,42 @@ jobs:
           delete-only-untagged-versions: "true"
           min-versions-to-keep: 0
 
+  install:
+    needs: runtime
+    if: github.event_name == 'pull_request' || needs.runtime.outputs.built == 'true'
+    name: install (${{ matrix.backend }})
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [ostree, composefs]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: bootc install from the runtime, to btrfs on ostree or ext4 on composefs
+        env:
+          BACKEND: ${{ matrix.backend }}
+          RUNTIME: ${{ needs.runtime.outputs.ref }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq btrfs-progs attr dosfstools >/dev/null
+          PS5_BOOTC_REPO="$GITHUB_REPOSITORY" cargo build --quiet --release --locked -p ps5-bootc-install
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          image="ghcr.io/$owner/ps5-fedora-base:latest"
+          if [ "$BACKEND" = composefs ]; then
+            # A small bootc image with systemd-boot, which the composefs backend installs.
+            image="ghcr.io/$owner/ps5-install-test:fedora-bootc-45-systemd-boot"
+            if ! skopeo inspect --raw "docker://$image" >/dev/null 2>&1; then
+              printf 'FROM quay.io/fedora/fedora-bootc:45\nRUN dnf -y install systemd-boot-unsigned && dnf clean all\n' |
+                sudo podman build -q -t "$image" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -f - .
+              echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+              sudo podman push "$image"
+            fi
+          fi
+          sudo env PS5_BOOTC_INSTALL_RUNTIME="$RUNTIME" bash tests/bootc-test.sh target/release/ps5-bootc-install "$BACKEND" "$image"
+
   boot-ok:
     if: always()
-    needs: [changes, boot]
+    needs: [changes, boot, runtime, install]
     runs-on: ubuntu-26.04
     steps:
       - run: |
