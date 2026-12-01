@@ -37,11 +37,16 @@ as `grubx64.efi` next to it, signed with a key enrolled with `mokutil`),
 it boots that distribution's signed kernels, as QEMU shows with Ubuntu's.
 kboot says when it refuses one.
 
-Stage-1 shows a boot menu on the TV: every root's entries, the default
-one highlighted, booting it after 8 s without input. Any input stops the
-countdown; Up/Down (keyboard or d-pad) choose, Enter, cross or options
-boot, `c` on a keyboard opens a shell; the last item reboots into the
-PS5 OS. Input: USB keyboards, a DualSense
+Stage-1 shows a boot menu on the TV: every root's entries as icons, the
+default one highlighted, booting it after 8 s without input. Any input
+stops the countdown; arrows (keyboard or d-pad) choose, Enter, cross or
+options boot, `c` on a keyboard opens a shell; the last item reboots into
+the PS5 OS. A mouse, a touchpad (the DualSense's too: tap or press) or a
+tablet moves a cursor: pointing at an entry highlights it, a click boots
+it. An entry's icon is `.VolumeIcon.png`, `.svg` or `.icns` at the top of
+its file system, else its os-release `LOGO` from its own
+`/usr/share/icons/hicolor` or `/usr/share/pixmaps`, else a letter in its
+`ANSI_COLOR`. Input: USB keyboards and mice, a DualSense
 by cable, or by Bluetooth (press its PS button) when it is paired in the
 PS5 OS or in Linux. For it stage-1 loads amdgpu, so starts take a few
 seconds longer. There is no menu with `ps5boot.entry=` (also the
