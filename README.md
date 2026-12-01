@@ -24,7 +24,16 @@ partition of its disk, as systemd's gpt-auto would find it. While it
 lists entries it mounts file systems read-only without replaying their
 journals. The generic `kboot` binary also boots PCs in QEMU (`tests/kboot-qemu.sh`):
 as a UKI the UEFI firmware starts from an ESP, and through SYSLINUX
-under BIOS.
+under BIOS. It finds roots on LVM (linear and striped LVs) and in LUKS1
+and LUKS2 volumes, all opened read-only: when the root it looks for is not
+found and a volume is locked, it asks for the passphrase on the screen (a
+keyboard) or the console; the menu has an item to unlock others. The
+passphrases go on to the entry's initrd as
+`/etc/cryptsetup-keys.d/luks-<UUID>.key`, where systemd-cryptsetup looks
+before it asks. Under Secure Boot the kernel is locked down and kexec
+loads only kernels signed by a key it trusts: built in, in the firmware's
+db, or in shim's MOK list (a distribution's kernels, when shim started
+kboot). kboot says so when it refuses one.
 
 Stage-1 shows a boot menu on the TV: every root's entries, the default
 one highlighted, booting it after 8 s without input. Any input stops the
