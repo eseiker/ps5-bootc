@@ -155,6 +155,8 @@ pub fn install(image: &str, part: &str, esp: Option<&str>, r: &Root, then: impl 
         fs::create_dir_all(&target).map_err(|e| format!("{}: {e}", target.display()))?;
         let t = target.to_string_lossy().into_owned();
         let opts = if fs == "btrfs" { "compress=zstd:1" } else { "defaults" };
+        // The new file systems' change events, before bootc looks at them.
+        crate::ok("udevadm", &["settle", "--timeout=10"]);
         run("mount", &["-t", fs, "-o", opts, part, &t], 0)?;
 
         // What udev would know of the M.2 SSD's partitions, file systems made: bootc finds the ESP with lsblk.
