@@ -6,6 +6,7 @@ mod databoot;
 mod disk;
 mod ext4;
 mod images;
+mod m2;
 
 use ps5_image::{CANCEL, registry};
 use serde_json::{Value, json};
@@ -255,6 +256,7 @@ fn handle(mut req: Request) {
             Err(e) => json_reply(400, json!({ "error": e })),
         },
         (Method::Post, "/api/data-boot") => start("data-boot", move || databoot::run(args["install"].as_bool().unwrap_or(false))),
+        (Method::Post, "/api/m2-probe") => start("m2-probe", m2::probe),
         (Method::Post, "/api/boot-files") => start("boot-files", move || databoot::update(args["ref"].as_str().unwrap_or(""))),
         (Method::Post, "/api/linux") => match once_args(&args) {
             Ok(once) => start("linux", move || start_linux(&once)),

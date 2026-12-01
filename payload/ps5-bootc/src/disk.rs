@@ -19,7 +19,7 @@ pub struct Root {
 const PENDING: &[u8] = b"ps5-bootc: Linux installs the root here at its next start\n";
 
 #[cfg(target_vendor = "sie")]
-fn media_size(f: &File) -> Option<u64> {
+pub fn media_size(f: &File) -> Option<u64> {
     use std::os::fd::AsRawFd;
     unsafe extern "C" {
         fn ioctl(fd: i32, req: u64, ...) -> i32;
@@ -30,7 +30,7 @@ fn media_size(f: &File) -> Option<u64> {
 }
 
 #[cfg(not(target_vendor = "sie"))]
-fn media_size(f: &File) -> Option<u64> {
+pub fn media_size(f: &File) -> Option<u64> {
     f.metadata().ok().map(|m| m.len())
 }
 

@@ -114,6 +114,11 @@
       <button onclick="saveDataDir()">Save folder</button>
     </section>
     <section>
+      <h2>M.2 SSD from PS5 OS</h2>
+      <div class="dim note">Reads the M.2 SSD's nodes, never writes; the result goes to the log.</div>
+      <button onclick="run('m2-probe')">Check the M.2 SSD</button>
+    </section>
+    <section>
       <h2>Kernel command line</h2>
       <select id="which" onchange="loadCmdline()">
         <option value="data/cmdline.txt"></option>
@@ -149,7 +154,7 @@
   }
   function has(f) { return s.data.indexOf(f) >= 0; }
 
-  var names = { linux: 'Starting Linux', reinstall: 'Reinstalling the USB drive', 'data-boot': 'Getting the boot files', 'boot-files': 'Updating the boot files' };
+  var names = { linux: 'Starting Linux', reinstall: 'Reinstalling the USB drive', 'data-boot': 'Getting the boot files', 'boot-files': 'Updating the boot files', 'm2-probe': 'Checking the M.2 SSD' };
   function run(name, args) {
     showJob(name, null);
     return post('/api/' + name, args).then(function (j) { if (j.error) showJob(null, null); status(); return j; });

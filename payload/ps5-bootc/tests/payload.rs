@@ -414,6 +414,23 @@ fn payload() {
     assert!(read(&p("boot/initrd.img")) == read(&p("fs/data/ps5-linux/initrd.img")));
     assert_eq!(json("status")["installer"], false);
 
+    eprintln!("=== the M.2 SSD from PS5 OS, read only ===");
+    sized(&p("fs/dev/nvme0ns1"), 12 << 20);
+    pipe(&w.0, "sfdisk", &["--quiet", "fs/dev/nvme0ns1"], b"label: gpt\nstart=2048, size=8192, name=ps5root-m2\n");
+    sized(&p("m2root"), 4 << 20);
+    cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "-L", "ps5root-m2", "m2root"]);
+    write_at(&p("fs/dev/nvme0ns1"), 1 << 20, &read(&p("m2root")));
+    for n in ["ssd0.user", "m2.ctl"] {
+        fs::write(p(&format!("fs/dev/{n}")), "x").unwrap();
+    }
+    assert!(job(&w, "m2-probe", "{}"));
+    let l = log(&w);
+    assert!(l.contains(r#"nvme0ns1: 12 MiB, sector 512, starts 0000"#) && l.contains(r#"partition 1 "ps5root-m2" at LBA 2048: ext4 "ps5root-m2""#), "{l}");
+    assert!(!l.contains("ssd0.user:") && !l.contains("m2.ctl:"));
+    for n in ["nvme0ns1", "ssd0.user", "m2.ctl"] {
+        fs::remove_file(p(&format!("fs/dev/{n}"))).unwrap();
+    }
+
     eprintln!("=== the images to pick from ===");
     let images = json("images")["images"].as_array().unwrap().iter().map(|i| i["ref"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     assert_eq!(images[0], "ghcr.io/eseiker/ps5-bazzite:latest");
