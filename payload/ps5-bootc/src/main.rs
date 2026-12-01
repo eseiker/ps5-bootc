@@ -256,7 +256,10 @@ fn handle(mut req: Request) {
         },
         (Method::Post, "/api/data-boot") => start("data-boot", move || databoot::run(args["install"].as_bool().unwrap_or(false))),
         (Method::Post, "/api/boot-files") => start("boot-files", move || databoot::update(args["ref"].as_str().unwrap_or(""))),
-        (Method::Post, "/api/linux") => start("linux", start_linux),
+        (Method::Post, "/api/linux") => match once_args(&args) {
+            Ok(once) => start("linux", move || start_linux(&once)),
+            Err(e) => json_reply(400, json!({ "error": e })),
+        },
         (Method::Post, "/api/quit") => {
             let job = STATE.lock().unwrap().job;
             if let Some(j) = job {
@@ -333,6 +336,7 @@ fn status() -> Value {
         "fat": disk::fat_dir(),
         "data": data,
         "data_dir": databoot::data_dir_str(),
+        "entries": boot_entries(),
         "installer": databoot::has_installer(),
         "install": {
             "image": databoot::conf_get(&conf, "image"),
@@ -378,26 +382,44 @@ fn start(name: &'static str, f: impl FnOnce() -> Result<(), String> + Send + 'st
     json_reply(200, json!({ "started": name }))
 }
 
-/// The loader looks in the path after its marker when no USB drive has the boot files.
-pub fn with_data_dir(mut elf: Vec<u8>, dir: &str) -> Vec<u8> {
-    const MARK: &[u8] = b"PS5BOOTC_DATA_DIR=";
-    let Some(at) = elf.windows(MARK.len()).position(|w| w == MARK).map(|p| p + MARK.len()) else {
-        if dir != databoot::DATA_DIR {
-            log(&format!("this loader always looks in {}, not {dir}", databoot::DATA_DIR));
-        }
-        return elf;
-    };
-    let end = (at + 192 - MARK.len()).min(elf.len());
-    if dir.len() >= end - at {
-        log(&format!("{dir} does not fit the loader"));
-        return elf;
+/// Puts `v` after `mark` in the loader, into its `size`-byte buffer. false: no such marker.
+fn put_after(elf: &mut [u8], mark: &[u8], size: usize, v: &str) -> Result<bool, String> {
+    let Some(at) = elf.windows(mark.len()).position(|w| w == mark).map(|p| p + mark.len()) else { return Ok(false) };
+    let end = (at + size - mark.len()).min(elf.len());
+    if v.len() >= end - at {
+        return Err(format!("{v} does not fit the loader"));
     }
     elf[at..end].fill(0);
-    elf[at..at + dir.len()].copy_from_slice(dir.as_bytes());
-    elf
+    elf[at..at + v.len()].copy_from_slice(v.as_bytes());
+    Ok(true)
 }
 
-fn start_linux() -> Result<(), String> {
+/// ps5boot.root= and ps5boot.entry= for one start, from the page's choice.
+fn once_args(a: &Value) -> Result<String, String> {
+    let ok = |v: &str| v.len() <= 200 && v.bytes().all(|c| c.is_ascii_alphanumeric() || b"=-_.:/+~@".contains(&c));
+    let mut out = vec![];
+    for (k, arg) in [("root", "ps5boot.root"), ("entry", "ps5boot.entry")] {
+        match a[k].as_str().map(str::trim).filter(|v| !v.is_empty()) {
+            Some(v) if ok(v) => out.push(format!("{arg}={v}")),
+            Some(v) => return Err(format!("{k} {v}: letters, digits or =-_.:/+~@")),
+            None => {}
+        }
+    }
+    Ok(out.join(" "))
+}
+
+/// Stage-1's list of every root's boot entries, as of the last start of Linux.
+fn boot_entries() -> Vec<Value> {
+    let text = disk::fat_dir().and_then(|d| std::fs::read_to_string(d.join("ps5boot-entries.txt")).ok()).unwrap_or_default();
+    text.lines()
+        .filter_map(|l| match l.splitn(4, '\t').collect::<Vec<_>>()[..] {
+            [root, name, id, title] => Some(json!({ "root": root, "name": name, "id": id, "title": title })),
+            _ => None,
+        })
+        .collect()
+}
+
+fn start_linux(once: &str) -> Result<(), String> {
     if let Err(e) = databoot::refresh_settings() {
         log(&format!("installer settings left as they were: {e}"));
     }
@@ -405,7 +427,16 @@ fn start_linux() -> Result<(), String> {
     if !elf.starts_with(b"\x7fELF") {
         return Err("ps5-linux-loader is not an ELF file".into());
     }
-    let elf = with_data_dir(elf, &databoot::data_dir_str());
+    let (mut elf, dir) = (elf, databoot::data_dir_str());
+    if !put_after(&mut elf, b"PS5BOOTC_DATA_DIR=", 192, &dir)? && dir != databoot::DATA_DIR {
+        log(&format!("this loader always looks in {}, not {dir}", databoot::DATA_DIR));
+    }
+    if !once.is_empty() {
+        if !put_after(&mut elf, b"PS5BOOTC_CMDLINE=", 512, once)? {
+            return Err("this ps5-linux-loader cannot take kernel arguments for one start".into());
+        }
+        log(&format!("for this start: {once}"));
+    }
     let mut sock = None;
     for _ in 0..20 {
         match TcpStream::connect("127.0.0.1:9021") {

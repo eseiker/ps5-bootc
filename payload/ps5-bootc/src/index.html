@@ -55,6 +55,8 @@
     <li id="o-usb"><b>USB drive</b> <span class="dim"></span></li>
     <li id="o-data"><b class="data-dir"></b> <span class="dim"></span></li>
   </ol>
+  <label>Boot <select id="entry"></select></label>
+  <div class="dim note" id="entry-info"></div>
   <button id="linux" onclick="startLinux()">Start Linux</button>
 </section>
 
@@ -194,10 +196,39 @@
     if (i.dryrun) return { from: 'data', text: 'Dry run: tries the network and ghcr.io for ' + short(i.image) + ', writes nothing, then boots the Linux on the M.2 SSD if there is one.' };
     return { from: 'data', text: 'Boots the Linux on the M.2 SSD. If it has none yet, ERASES the SSD and installs ' + short(i.image) + ' first.' };
   }
+  // What cmdline.txt boots, its previous deployment, or an entry stage-1 listed at the last start.
+  var entriesKey = null;
+  function fillEntries() {
+    var key = JSON.stringify(s.entries);
+    if (key == entriesKey) return;
+    entriesKey = key;
+    var sel = $('entry'), was = sel.value, groups = {};
+    sel.innerHTML = '';
+    sel.add(new Option('Default: what cmdline.txt boots', ''));
+    sel.add(new Option('Its previous deployment (rollback)', 'rollback'));
+    s.entries.forEach(function (e, n) {
+      if (!groups[e.root]) {
+        groups[e.root] = document.createElement('optgroup');
+        groups[e.root].label = e.name;
+        sel.appendChild(groups[e.root]);
+      }
+      groups[e.root].appendChild(new Option(e.title, String(n)));
+    });
+    if (Array.prototype.some.call(sel.options, function (o) { return o.value == was; })) sel.value = was;
+    $('entry-info').textContent = s.entries.length ? 'For this start only. The list is from the last start of Linux with the USB drive in.' : 'For this start only.';
+  }
+  function entryArgs() {
+    var c = v('entry');
+    if (c == 'rollback') return { entry: '2' };
+    var e = c === '' ? null : s.entries[+c];
+    return e ? { root: e.root, entry: e.id } : {};
+  }
   function startLinux() {
     var i = s.install, warn = '';
     if (!s.fat && s.installer && !i.dryrun) warn = '\n\nIf the M.2 SSD has no Linux yet, it will be ERASED for ' + short(i.image) + '. Turn the PS5 off during the countdown to keep it.';
-    if (confirm('Start Linux now?' + warn)) run('linux');
+    var pick = $('entry').selectedOptions[0];
+    var what = v('entry') === '' ? '' : ' (' + pick.textContent + ')';
+    if (confirm('Start Linux now' + what + '?' + warn)) run('linux', entryArgs());
   }
 
   function fillImages() {
@@ -293,6 +324,7 @@
     $('o-data').lastElementChild.textContent = !has('bzImage') ? '· empty'
       : '· ' + (s.installer ? 'installs ' + short(i.image) + (i.dryrun ? ' (dry run)' : '') : 'M.2 SSD');
     $('which').options[1].disabled = !s.fat;
+    fillEntries();
     $('which').options[0].textContent = s.data_dir + 'cmdline.txt';
     document.querySelectorAll('.data-dir').forEach(function (e) { e.textContent = s.data_dir; });
     if (first) {

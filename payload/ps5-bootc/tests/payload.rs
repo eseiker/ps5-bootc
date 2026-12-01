@@ -342,15 +342,41 @@ fn payload() {
     elf.extend(random(100));
     elf.extend(b"PS5BOOTC_DATA_DIR=/data/ps5-linux/");
     elf.resize(elf.len() + 192 - 34, 0);
+    let old_loader = elf.clone();
+    elf.extend(b"PS5BOOTC_CMDLINE=");
+    elf.resize(elf.len() + 512 - 17, 0);
     elf.extend(b"rest");
     reg.with(|s| s.loader = elf.clone());
     let loader = std::net::TcpListener::bind("127.0.0.1:9021").unwrap();
-    assert!(job(&w, "linux", "{}"));
-    let mut sent = Vec::new();
-    loader.accept().unwrap().0.read_to_end(&mut sent).unwrap();
-    assert_eq!(sent.len(), elf.len());
-    assert!(sent.windows(32).any(|w| w == b"PS5BOOTC_DATA_DIR=/data/linux2/\0"));
-    assert!(sent.ends_with(b"\0rest") && !sent.windows(10).any(|w| w == b"ps5-linux/"));
+    let sent = |body: &str| {
+        assert!(job(&w, "linux", body), "{body}");
+        let mut sent = Vec::new();
+        loader.accept().unwrap().0.read_to_end(&mut sent).unwrap();
+        sent
+    };
+    let holds = |b: &[u8], s: &[u8]| b.windows(s.len()).any(|w| w == s);
+    let got = sent("{}");
+    assert_eq!(got.len(), elf.len());
+    assert!(holds(&got, b"PS5BOOTC_DATA_DIR=/data/linux2/\0") && holds(&got, b"PS5BOOTC_CMDLINE=\0"));
+    assert!(got.ends_with(b"\0rest") && !holds(&got, b"ps5-linux/"));
+
+    eprintln!("=== a boot entry for one start ===");
+    fs::create_dir_all(p("fs/mnt/usb0")).unwrap();
+    fs::write(p("fs/mnt/usb0/bzImage"), "k").unwrap();
+    let uuid = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+    fs::write(p("fs/mnt/usb0/ps5boot-entries.txt"), format!("PARTUUID={uuid}\tps5root-m2\tc0ffee.0\tFedora Linux 43 (ostree:0)\nbroken line\n")).unwrap();
+    let e = &json("status")["entries"];
+    assert_eq!(e.as_array().unwrap().len(), 1);
+    assert_eq!((e[0]["root"].as_str(), e[0]["name"].as_str(), e[0]["id"].as_str()), (Some(&*format!("PARTUUID={uuid}")), Some("ps5root-m2"), Some("c0ffee.0")));
+    let got = sent(&format!(r#"{{"root":"PARTUUID={uuid}","entry":"c0ffee.0"}}"#));
+    assert!(holds(&got, format!("PS5BOOTC_CMDLINE=ps5boot.root=PARTUUID={uuid} ps5boot.entry=c0ffee.0\0").as_bytes()));
+    assert!(holds(&sent(r#"{"entry":"2"}"#), b"PS5BOOTC_CMDLINE=ps5boot.entry=2\0"));
+    let bad = ureq::post(format!("{API}linux")).header("Content-Type", "application/json").send(r#"{"entry":"2 init=/bin/sh"}"#);
+    assert!(matches!(bad, Err(ureq::Error::StatusCode(400))));
+    reg.with(|s| s.loader = old_loader);
+    assert!(!job(&w, "linux", r#"{"entry":"2"}"#));
+    assert!(log(&w).contains("cannot take kernel arguments for one start"));
+    fs::remove_dir_all(p("fs/mnt/usb0")).unwrap();
     reg.with(|s| s.loader.clear());
     drop(loader);
     post("settings", r#"{"data_dir":""}"#);

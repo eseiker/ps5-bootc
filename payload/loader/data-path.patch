@@ -1,8 +1,8 @@
 diff --git a/source/loader.c b/source/loader.c
-index 4f5d799..93bc079 100644
+index 4f5d799..76c40c6 100644
 --- a/source/loader.c
 +++ b/source/loader.c
-@@ -12,10 +12,16 @@
+@@ -12,10 +12,18 @@
  #include <sys/mman.h>
  #include <sys/stat.h>
  
@@ -10,6 +10,8 @@ index 4f5d799..93bc079 100644
 +// Stage-1 there finds the root on the M.2 SSD. The ps5-bootc payload puts
 +// its data_dir= after the marker before it sends the loader.
 +char ps5bootc_data_dir[192] = "PS5BOOTC_DATA_DIR=/data/ps5-linux/";
++// Kernel arguments for one start, which the payload puts after this marker.
++char ps5bootc_cmdline[512] = "PS5BOOTC_CMDLINE=";
 +
  const char *file_paths[] = {
      "/mnt/usb0/",           "/mnt/usb1/",           "/mnt/usb2/",
@@ -19,3 +21,16 @@ index 4f5d799..93bc079 100644
  };
  
  long find_and_get_size_of_file(const char *filename, char *found_path);
+@@ -251,6 +259,12 @@ int fetch_linux(struct linux_info *info) {
+   } else {
+     trim_newline(cmdline);
+   }
++  const char *once = ps5bootc_cmdline + sizeof("PS5BOOTC_CMDLINE=") - 1;
++  if (*once) {
++    size_t n = strlen(cmdline);
++    snprintf(cmdline + n, sizeof(cmdline) - n, "%s%s", n ? " " : "", once);
++    printf("Kernel arguments for this start: %s\n", once);
++  }
+ 
+   info->linux_info = kernel_cave_linux_info;
+   info->bzimage = kernel_cave_bzImage;

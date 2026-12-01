@@ -9,7 +9,10 @@ older one that has no job running.
   else `/data/ps5-linux/` (`data_dir=`). It sends ps5-linux-loader, built in,
   to the ELF loader on port 9021, with `data_dir=` put after the loader's
   `PS5BOOTC_DATA_DIR=` marker, after writing the installer's settings into
-  `initrd.img` there if it has the installer.
+  `initrd.img` there if it has the installer. The Boot choice is for that
+  start only: the default, its rollback (`ps5boot.entry=2`), or an entry
+  from `ps5boot-entries.txt` on the USB drive, which stage-1 writes; the
+  loader adds it after `cmdline.txt` from its `PS5BOOTC_CMDLINE=` marker.
 - **Install Linux**, the image picked from those on ghcr.io
   (names from `.github/images.json`, published on Pages; tags from the
   registry) or typed in:

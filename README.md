@@ -23,7 +23,10 @@ p1 ext4 "ps5root"  bootc root (btrfs or xfs when the installer made it)
 The FAT is mounted at `/boot/efi`; updates never touch it. In
 `cmdline.txt`:
 
-- `ps5boot.entry=2` boots the rollback deployment once.
+- `ps5boot.entry=` picks the BLS entry: a number (`2` is the rollback
+  deployment) or an id from `ps5boot-entries.txt`, which stays the same
+  across updates (the ostree deployment, `composefs=`, else the file name).
+  An id that is gone boots the default entry.
 - `ps5boot.root=` names the root: `LABEL=`, `UUID=`, `PARTLABEL=`,
   `PARTUUID=` or `/dev/...` (default `LABEL=ps5root`, after 10 s
   `LABEL=ps5root-m2`). `LABEL=` and `PARTLABEL=` stand in for each other
@@ -33,6 +36,13 @@ The FAT is mounted at `/boot/efi`; updates never touch it. In
   the SSD. New partitions (disk images, `ps5-m2-install init`) are root
   (x86-64).
 - Any other argument is added to the deployment's, for one-off arguments.
+
+At each start stage-1 writes every root's entries (on the USB drive and
+the M.2 SSD) to `ps5boot-entries.txt` next to the boot files on the FAT.
+The payload's Start Linux offers them, and its pick goes to the loader as
+`ps5boot.root=` and `ps5boot.entry=` for that start only; `cmdline.txt`
+stays. Without a USB drive there is no list, only the default and its
+rollback.
   Lasting ones belong in `build/rootfs/usr/lib/bootc/kargs.d/10-ps5.toml`.
 - `ps5boot.shell` opens a shell in stage-1 (serial console only).
 
@@ -42,7 +52,7 @@ reboot ps5` is a firmware reboot, back to the PS5 OS.
 
 The loader (`ps5-linux-loader.elf`) is built daily from upstream main,
 with `payload/loader`'s patches (look in `/data/ps5-linux/` or the payload's
-`data_dir=`, pass the
+`data_dir=`, take the payload's kernel arguments for one start, pass the
 Bluetooth pairings and Wi-Fi/GPU firmware on). The `ps5-bootc` payload
 has it built in and starts it from a web UI in the PS5 browser (also at
 `http://<PS5>:8085/`), which also reinstalls the USB drive, sets up booting
