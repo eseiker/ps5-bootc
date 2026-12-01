@@ -53,12 +53,21 @@ pub fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>
                 ok("ip", &["link", "set", w, "up"]);
                 log(&format!("joining the Wi-Fi {ssid} on {w}"));
                 let out = File::create(WPA_LOG).and_then(|f| Ok((f.try_clone()?, f)));
-                let child = out.and_then(|(o, e)| Command::new("wpa_supplicant").args(["-d", "-t", "-D", "nl80211", "-i", w, "-c", conf]).stdout(o).stderr(e).spawn());
+                let child = out.and_then(|(o, e)| {
+                    Command::new("wpa_supplicant")
+                        .args(["-d", "-t", "-D", "nl80211", "-i", w, "-c", conf])
+                        .stdout(o)
+                        .stderr(e)
+                        .spawn()
+                });
                 sleep(Duration::from_secs(1));
                 if !child.is_ok_and(|mut c| matches!(c.try_wait(), Ok(None))) {
                     let text = fs::read_to_string(WPA_LOG).unwrap_or_default();
                     let last: Vec<&str> = text.lines().rev().take(3).collect();
-                    log(&format!("wpa_supplicant failed on {w}: {}", last.into_iter().rev().collect::<Vec<_>>().join(" / ")));
+                    log(&format!(
+                        "wpa_supplicant failed on {w}: {}",
+                        last.into_iter().rev().collect::<Vec<_>>().join(" / ")
+                    ));
                 }
             }
         }

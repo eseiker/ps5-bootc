@@ -135,7 +135,9 @@ fn followed_image() -> Res<String> {
         .filter(|o| o.status.success())
         .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
         .and_then(|v| v["spec"]["image"]["image"].as_str().map(str::to_string))
-        .ok_or_else(|| format!("cannot tell which image this install follows; name one, e.g. {}:latest", ghcr("bazzite")))
+        .ok_or_else(|| {
+            format!("cannot tell which image this install follows; name one, e.g. {}:latest", ghcr("bazzite"))
+        })
 }
 
 pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {

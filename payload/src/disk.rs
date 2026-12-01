@@ -66,7 +66,9 @@ fn what(dev: &Path) -> Option<&'static str> {
 /// A file system labelled ps5root or one reinstall() emptied; else the
 /// disk image's partition named ps5root, whatever is on it.
 pub fn find_root() -> Result<Root, String> {
-    let labelled = |dev: &Path| what(dev).is_some_and(|w| w == "pending" || w != "none" && probe(dev).is_some_and(|f| f.label == USB_ROOT));
+    let labelled = |dev: &Path| {
+        what(dev).is_some_and(|w| w == "pending" || w != "none" && probe(dev).is_some_and(|f| f.label == USB_ROOT))
+    };
     let mut found: Vec<PathBuf> = Usb.devices().into_iter().filter(|d| labelled(d)).collect();
     if found.is_empty() {
         found = Usb.partitions().into_iter().filter(|p| p.entry.name == USB_ROOT).map(|p| p.dev).collect();
@@ -150,18 +152,27 @@ fn in_linux(root: &Root, image: &str, fs: &str) -> Result<(), String> {
     let files = crate::databoot::boot_files("")?;
     let cmdline = std::fs::read_to_string(dir.join("cmdline.txt")).unwrap_or_default();
     if let Some(r) = cmdline::get(&cmdline, cmdline::ROOT).filter(|r| *r != format!("LABEL={USB_ROOT}")) {
-        log(&format!("cmdline.txt has {}={r}: after the install, Linux starts from there, not from the USB drive", cmdline::ROOT));
+        log(&format!(
+            "cmdline.txt has {}={r}: after the install, Linux starts from there, not from the USB drive",
+            cmdline::ROOT
+        ));
     }
     let (settings, ssid) = crate::settings::installer(&format!("image={image}\nfilesystem={fs}\ntarget=usb\n"));
     let conf = crate::databoot::cpio(ps5_common::conf::INSTALL, settings.as_bytes());
     crate::databoot::write_in(&dir, "bzImage", &[&files["bzImage"]])?;
     crate::databoot::write_in(&dir, "initrd.img", &[&conf, &files["install.img"]])?;
-    let f = OpenOptions::new().read(true).write(true).open(&root.dev).map_err(|e| format!("{}: {e}", root.dev.display()))?;
+    let f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&root.dev)
+        .map_err(|e| format!("{}: {e}", root.dev.display()))?;
     let mut head = PENDING.to_vec();
     head.resize(1 << 20, 0);
     f.write_all_at(&head, 0).and_then(|_| f.sync_all()).map_err(|e| format!("{}: {e}", root.dev.display()))?;
     let net = ssid.map_or(String::new(), |s| format!(" or in reach of the Wi-Fi {s}"));
-    log(&format!("Start Linux with the ethernet cable in{net}: it installs {image} on the USB drive as {fs}, then boots it."));
+    log(&format!(
+        "Start Linux with the ethernet cable in{net}: it installs {image} on the USB drive as {fs}, then boots it."
+    ));
     crate::toast(&format!("Start Linux to install {image} on the USB drive as {fs}."));
     Ok(())
 }

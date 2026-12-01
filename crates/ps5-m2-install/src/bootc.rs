@@ -16,7 +16,10 @@ const DIR: &str = "/run/ps5-install-runtime";
 const FS_IOC_SETFSLABEL: libc::Ioctl = 0x4100_9432;
 
 pub fn filesystem(name: &str) -> Res<&'static str> {
-    ["ext4", "btrfs", "xfs"].into_iter().find(|f| *f == name).ok_or_else(|| format!("filesystem {name}: ext4, btrfs or xfs"))
+    ["ext4", "btrfs", "xfs"]
+        .into_iter()
+        .find(|f| *f == name)
+        .ok_or_else(|| format!("filesystem {name}: ext4, btrfs or xfs"))
 }
 
 /// What fs holds and stage-1's LABEL= can name.
@@ -75,7 +78,12 @@ fn fetch(runtime: &str, dir: &Path) -> Res {
 fn inside(root: &Path, cmd: &str, args: &[&str]) -> Res {
     let dir = CString::new(root.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     let mut c = Command::new(cmd);
-    c.args(args).env_clear().env("PATH", "/usr/sbin:/usr/bin").env("HOME", "/root").env("TERM", "dumb").env("LANG", "C.UTF-8");
+    c.args(args)
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin")
+        .env("HOME", "/root")
+        .env("TERM", "dumb")
+        .env("LANG", "C.UTF-8");
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     unsafe {
         c.pre_exec(move || {
@@ -140,7 +148,8 @@ pub fn install(image: &str, part: &str, r: &Root, then: impl FnOnce(&Path) -> Re
         log(&format!("bootc install to-filesystem from {image}; the download goes straight onto {part}"));
         let (source, target_ref) = (format!("--source-imgref=registry:{image}"), format!("--target-imgref={image}"));
         let spec = format!("--root-mount-spec=LABEL={label}");
-        let mut args = vec!["install", "to-filesystem", &source, &target_ref, &spec, "--bootloader=none", "--skip-fetch-check"];
+        let mut args =
+            vec!["install", "to-filesystem", &source, &target_ref, &spec, "--bootloader=none", "--skip-fetch-check"];
         if fs == "btrfs" {
             args.extend(["--karg", "rootflags=compress=zstd:1"]);
         }

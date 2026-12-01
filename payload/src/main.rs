@@ -128,9 +128,7 @@ fn listen() -> Option<Server> {
 type Resp = Response<std::io::Cursor<Vec<u8>>>;
 
 fn reply(code: u16, kind: &str, body: Vec<u8>) -> Resp {
-    Response::from_data(body)
-        .with_status_code(code)
-        .with_header(Header::from_bytes("Content-Type", kind).unwrap())
+    Response::from_data(body).with_status_code(code).with_header(Header::from_bytes("Content-Type", kind).unwrap())
 }
 
 fn json_reply(code: u16, v: Value) -> Resp {
@@ -181,14 +179,21 @@ fn handle(mut req: Request) {
         },
         (Method::Post, "/api/file") => save_file(&arg("name"), args["text"].as_str().unwrap_or("")),
         (Method::Post, "/api/reinstall") => start("reinstall", move || {
-            disk::reinstall(&images::normalize(args["image"].as_str().unwrap_or("")), args["filesystem"].as_str().unwrap_or(""))
+            disk::reinstall(
+                &images::normalize(args["image"].as_str().unwrap_or("")),
+                args["filesystem"].as_str().unwrap_or(""),
+            )
         }),
         (Method::Post, "/api/settings") => match settings::save(&args) {
             Ok(()) => json_reply(200, json!({})),
             Err(e) => json_reply(400, json!({ "error": e })),
         },
-        (Method::Post, "/api/data-boot") => start("data-boot", move || databoot::run(args["install"].as_bool().unwrap_or(false))),
-        (Method::Post, "/api/boot-files") => start("boot-files", move || databoot::update(args["ref"].as_str().unwrap_or(""))),
+        (Method::Post, "/api/data-boot") => {
+            start("data-boot", move || databoot::run(args["install"].as_bool().unwrap_or(false)))
+        }
+        (Method::Post, "/api/boot-files") => {
+            start("boot-files", move || databoot::update(args["ref"].as_str().unwrap_or("")))
+        }
         (Method::Post, "/api/linux") => match loader::once_args(&args) {
             Ok(once) => start("linux", move || loader::start(&once)),
             Err(e) => json_reply(400, json!({ "error": e })),
@@ -314,5 +319,8 @@ fn start(name: &'static str, f: impl FnOnce() -> Result<(), String> + Send + 'st
 /// Stage-1's list of every root's boot entries, as of the last start of Linux.
 fn boot_entries() -> Vec<Value> {
     let text = disk::fat_dir().and_then(|d| std::fs::read_to_string(d.join(entries::FILE)).ok()).unwrap_or_default();
-    entries::parse(&text).iter().map(|e| json!({ "root": e.root, "name": e.name, "id": e.id, "title": e.title })).collect()
+    entries::parse(&text)
+        .iter()
+        .map(|e| json!({ "root": e.root, "name": e.name, "id": e.id, "title": e.title }))
+        .collect()
 }

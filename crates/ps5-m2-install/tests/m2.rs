@@ -63,9 +63,13 @@ fn check_gpt(img: &Path) -> (u64, u64) {
     let (alt2, _, _, entries2) = header(last);
     assert!(alt2 == 65537 && entries2 == entries);
     let (s, e) = (le(&entries, 32, 8), le(&entries, 40, 8));
-    let name: Vec<u16> = entries[56..128].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
+    let name: Vec<u16> =
+        entries[56..128].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
     // Root (x86-64): 4f68bce3-e8cd-4db1-96e7-fbcaf984b709.
-    assert_eq!(entries[..16], [0xe3, 0xbc, 0x68, 0x4f, 0xcd, 0xe8, 0xb1, 0x4d, 0x96, 0xe7, 0xfb, 0xca, 0xf9, 0x84, 0xb7, 0x09]);
+    assert_eq!(
+        entries[..16],
+        [0xe3, 0xbc, 0x68, 0x4f, 0xcd, 0xe8, 0xb1, 0x4d, 0x96, 0xe7, 0xfb, 0xca, 0xf9, 0x84, 0xb7, 0x09]
+    );
     assert_eq!(String::from_utf16(&name).unwrap(), "ps5root-m2");
     assert!(s % 2048 == 0 && (e + 1) % 2048 == 0 && first <= s && s < e && e <= lastu);
     assert!(entries[128..].iter().all(|&b| b == 0));
@@ -103,7 +107,10 @@ fn m2() {
     eprintln!("partition 1: {:?}", check_gpt(&p("ssd.img")));
     // Stage-1 reads it at LBA 65537: a root partition named ps5root-m2.
     let t = ps5_common::gpt::table(&p("ssd.img"), 512);
-    assert_eq!((t.len(), t[0].n, t[0].kind.as_str(), t[0].name.as_str()), (1, 1, ps5_common::gpt::ROOT_X86_64, "ps5root-m2"));
+    assert_eq!(
+        (t.len(), t[0].n, t[0].kind.as_str(), t[0].name.as_str()),
+        (1, 1, ps5_common::gpt::ROOT_X86_64, "ps5root-m2")
+    );
 
     eprintln!("=== install ===");
     // Like disk/make-disk.sh: p2 "ps5boot" 1..4 MiB, p1 "ps5root" from 4 MiB with a BLS entry.
@@ -133,7 +140,13 @@ fn m2() {
     let image = "ghcr.io/test/ps5-test:latest";
     let r = reg.url.as_str();
     let env = |part, efi, modules| {
-        vec![("PS5_BOOTC_REGISTRY", r), ("PS5_M2_PART", part), ("PS5_M2_EFI", efi), ("PS5_M2_MODULES", modules), ("PS5_M2_STAGE1", "stage1.img")]
+        vec![
+            ("PS5_BOOTC_REGISTRY", r),
+            ("PS5_M2_PART", part),
+            ("PS5_M2_EFI", efi),
+            ("PS5_M2_MODULES", modules),
+            ("PS5_M2_STAGE1", "stage1.img"),
+        ]
     };
     let full = env("part.img", "efi", "modules");
 
@@ -145,14 +158,22 @@ fn m2() {
     assert_eq!(blkid(&w, "LABEL", "part.img"), "ps5root-m2");
     assert_ne!(blkid(&w, "UUID", "part.img"), blkid(&w, "UUID", "root.ext4"));
     let sb = cmd(&w.0, "dumpe2fs", &["-h", "part.img"]);
-    let field = |k: &str| -> u64 { sb.lines().find_map(|l| l.strip_prefix(k)).unwrap().trim_start_matches(':').trim().parse().unwrap() };
+    let field = |k: &str| -> u64 {
+        sb.lines().find_map(|l| l.strip_prefix(k)).unwrap().trim_start_matches(':').trim().parse().unwrap()
+    };
     assert_eq!(field("Block count") * field("Block size"), 200 << 20);
     let entry = cmd(&w.0, "debugfs", &["-R", "cat /boot/loader/entries/ostree-1.conf", "part.img"]);
-    assert!(entry.lines().any(|l| l == "options root=LABEL=ps5root-m2 rw console=tty0 ostree=/ostree/boot.1/default/x/0"), "{entry}");
+    assert!(
+        entry.lines().any(|l| l == "options root=LABEL=ps5root-m2 rw console=tty0 ostree=/ostree/boot.1/default/x/0"),
+        "{entry}"
+    );
     assert!(pipe(&w.0, "debugfs", &["-R", "cat /data", "part.img"], b"") == data);
     assert_eq!(fs::read_to_string(p("efi/bzImage")).unwrap(), "new-kernel\n");
     assert_eq!(fs::read_to_string(p("efi/initrd.img")).unwrap(), "new-stage1\n");
-    assert_eq!(fs::read_to_string(p("efi/cmdline.txt")).unwrap(), "root=LABEL=ps5root rw console=tty0 ps5boot.root=LABEL=ps5root-m2\n");
+    assert_eq!(
+        fs::read_to_string(p("efi/cmdline.txt")).unwrap(),
+        "root=LABEL=ps5root rw console=tty0 ps5boot.root=LABEL=ps5root-m2\n"
+    );
 
     eprintln!("=== install for stage-1's installer: no FAT partition ===");
     sized(&p("part.img"), 200 << 20);
@@ -225,7 +246,8 @@ fn usb() {
     assert!(installed);
     assert_eq!((blkid(&w, "TYPE", &root), blkid(&w, "LABEL", &root)), ("ext4".into(), "ps5usb".into()));
     cmd(&w.0, "sfdisk", &["--verify", &dev.0]);
-    let size: u64 = fs::read_to_string(format!("/sys/class/block/{}/size", &root[5..])).unwrap().trim().parse().unwrap();
+    let size: u64 =
+        fs::read_to_string(format!("/sys/class/block/{}/size", &root[5..])).unwrap().trim().parse().unwrap();
     assert!(size * 512 > 290 << 20, "p1 is {size} sectors");
     let fat_file = |f: &str| cmd(&w.0, "mtype", &["-i", &fat, &format!("::{f}")]);
     assert_eq!(fat_file("bzImage"), "image-kernel\n");

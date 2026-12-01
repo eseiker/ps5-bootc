@@ -37,7 +37,8 @@ pub fn run(root: &str) -> Res {
     let (fs, runtime) = (r.fs, &r.runtime);
     if dry {
         log("dryrun: the network and ghcr.io only; nothing is written");
-    } else if root != format!("LABEL={label}") && root != format!("PARTLABEL={}", if usb { USB_ROOT } else { M2_ROOT }) {
+    } else if root != format!("LABEL={label}") && root != format!("PARTLABEL={}", if usb { USB_ROOT } else { M2_ROOT })
+    {
         return Err(format!("ps5boot.root is {root}, not LABEL={label}; not installing"));
     }
     if !usb {
@@ -64,7 +65,14 @@ pub fn run(root: &str) -> Res {
     let addr = fs::read_to_string(ADDR).ok();
     log(&format!("network on {up}: {}", addr.as_deref().unwrap_or("?")));
     // Its own process: the log stays there when the install fails.
-    if Command::new(me()).arg("serve-log").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() {
+    if Command::new(me())
+        .arg("serve-log")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .is_ok()
+    {
         log(&format!("progress: http://{}:{PORT}/", addr.as_deref().unwrap_or("?")));
     }
     if dry {
@@ -127,7 +135,9 @@ fn prepare_disk(image: &str) -> Res {
         return Ok(());
     }
     match blkid(&part)? {
-        (t, l) if unfinished(&t, &l) || (t == "ext4" && l == USB_ROOT) => log(&format!("{part} holds an install that did not finish; installing again")),
+        (t, l) if unfinished(&t, &l) || (t == "ext4" && l == USB_ROOT) => {
+            log(&format!("{part} holds an install that did not finish; installing again"))
+        }
         (t, l) => return Err(format!("{part} has a {t} file system labelled '{l}'; not touching it")),
     }
     Ok(())
@@ -175,7 +185,8 @@ pub fn serve_log() -> Res {
             continue;
         }
         let (kind, body) = page(line.split(' ').nth(1).unwrap_or("/"));
-        let head = format!("HTTP/1.0 200 OK\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\n\r\n", body.len());
+        let head =
+            format!("HTTP/1.0 200 OK\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\n\r\n", body.len());
         let _ = s.write_all(head.as_bytes()).and_then(|_| s.write_all(&body));
     }
     Ok(())

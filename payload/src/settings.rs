@@ -54,7 +54,11 @@ pub fn with_label(text: &str) -> String {
 /// The settings' key=value lines.
 pub fn conf() -> String {
     let text = std::fs::read_to_string(conf_path()).unwrap_or_default();
-    text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && l.contains('=')).map(|l| format!("{l}\n")).collect()
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#') && l.contains('='))
+        .map(|l| format!("{l}\n"))
+        .collect()
 }
 
 pub fn install_conf() -> Result<(String, String), String> {
@@ -83,7 +87,8 @@ pub fn installer(conf: &str) -> (String, Option<String>) {
 /// The installer's settings from the page; a key it leaves out stays as it is.
 pub fn save(args: &serde_json::Value) -> Result<(), String> {
     let path = conf_path();
-    let mut lines: Vec<String> = std::fs::read_to_string(&path).unwrap_or_default().lines().map(str::to_string).collect();
+    let mut lines: Vec<String> =
+        std::fs::read_to_string(&path).unwrap_or_default().lines().map(str::to_string).collect();
     for key in ["image", "boot", "dryrun", "wifi_ssid", "wifi_psk", "filesystem", "label", "data_dir"] {
         let v = match &args[key] {
             serde_json::Value::String(s) if key.starts_with("wifi") => s.clone(),

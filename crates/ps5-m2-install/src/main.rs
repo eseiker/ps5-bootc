@@ -56,7 +56,8 @@ fn env(name: &str) -> Option<String> {
 
 fn main() {
     ps5_registry::set_hooks(ps5_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
-    let (mut yes, mut dry, mut fs, mut label, mut args) = (false, false, "ext4".to_string(), M2_ROOT.to_string(), Vec::new());
+    let (mut yes, mut dry, mut fs, mut label, mut args) =
+        (false, false, "ext4".to_string(), M2_ROOT.to_string(), Vec::new());
     let mut argv = std::env::args().skip(1);
     while let Some(a) = argv.next() {
         match a.as_str() {
@@ -76,7 +77,9 @@ fn main() {
     let r = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         _ if unsafe { libc::geteuid() } != 0 => Err("run as root".into()),
         ["init"] => m2::init(yes),
-        ["install", ref image @ ..] if image.len() < 2 => Root::new(&fs, &label, None).and_then(|r| m2::install(image.first().copied(), yes, dry, &r)),
+        ["install", ref image @ ..] if image.len() < 2 => {
+            Root::new(&fs, &label, None).and_then(|r| m2::install(image.first().copied(), yes, dry, &r))
+        }
         ["auto", root] => auto::run(root),
         ["serve-log"] => auto::serve_log(),
         [event @ ("deconfig" | "bound" | "renew" | "leasefail" | "nak")] => Ok(net::dhcp_event(event)),
@@ -148,7 +151,12 @@ fn ok(cmd: &str, args: &[&str]) -> bool {
 }
 
 fn wait_for(secs: u32, there: impl Fn() -> bool) -> bool {
-    (0..secs).any(|_| there() || { sleep(Duration::from_secs(1)); false }) || there()
+    (0..secs).any(|_| {
+        there() || {
+            sleep(Duration::from_secs(1));
+            false
+        }
+    }) || there()
 }
 
 fn me() -> std::path::PathBuf {
