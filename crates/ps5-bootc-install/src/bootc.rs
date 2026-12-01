@@ -83,7 +83,9 @@ fn inside(root: &Path, cmd: &str, args: &[&str]) -> Res {
         .env("PATH", "/usr/sbin:/usr/bin")
         .env("HOME", "/root")
         .env("TERM", "dumb")
-        .env("LANG", "C.UTF-8");
+        .env("LANG", "C.UTF-8")
+        // bootctl checks the ESP's partition type with libblkid, which cannot read the M.2 SSD's table.
+        .env("SYSTEMD_RELAX_ESP_CHECKS", "1");
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     unsafe {
         c.pre_exec(move || {
@@ -113,8 +115,9 @@ fn set_label(dir: &Path, label: &str) -> Res {
 }
 
 /// root's file system on part with image on it, labelled once installed;
-/// then runs with it mounted, or for composefs its deployment.
-pub fn install(image: &str, part: &str, r: &Root, then: impl FnOnce(&Path) -> Res) -> Res {
+/// then runs with it mounted, or for composefs its deployment. esp: a FAT
+/// to make first, where the composefs backend puts kernels and entries.
+pub fn install(image: &str, part: &str, esp: Option<&str>, r: &Root, then: impl FnOnce(&Path) -> Res) -> Res {
     let (fs, label, runtime) = (r.fs, r.label.as_str(), r.runtime.as_str());
     let root = Path::new(DIR);
     clean(root)?;
@@ -136,6 +139,10 @@ pub fn install(image: &str, part: &str, r: &Root, then: impl FnOnce(&Path) -> Re
         let resolv = root.join("etc/resolv.conf");
         let _ = fs::remove_file(&resolv);
         let _ = fs::copy("/etc/resolv.conf", &resolv);
+        if let Some(esp) = esp {
+            log(&format!("making a FAT file system on {esp}, the ESP"));
+            inside(root, "mkfs.vfat", &["-F", "32", esp])?;
+        }
 
         log(&format!("making a {fs} file system on {part}"));
         // composefs wants fs-verity, which ext4 has only when asked.
@@ -150,6 +157,11 @@ pub fn install(image: &str, part: &str, r: &Root, then: impl FnOnce(&Path) -> Re
         let opts = if fs == "btrfs" { "compress=zstd:1" } else { "defaults" };
         run("mount", &["-t", fs, "-o", opts, part, &t], 0)?;
 
+        // What udev would know of the M.2 SSD's partitions, file systems made: bootc finds the ESP with lsblk.
+        let name = fs::canonicalize(part).ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
+        if let Some(name) = name {
+            ps5_bootc_common::udev::write_db(root, &name).map_err(|e| format!("udev database: {e}"))?;
+        }
         log(&format!("bootc install to-filesystem from {image}; the download goes straight onto {part}"));
         let (source, target_ref) = (format!("--source-imgref=registry:{image}"), format!("--target-imgref={image}"));
         let spec = format!("--root-mount-spec=LABEL={label}");

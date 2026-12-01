@@ -148,10 +148,11 @@ Installs use bootc's ostree backend. The payload's Advanced → bootc backend
 composefs backend instead, on any of the file systems: the installer runs
 `bootc install to-filesystem --composefs-backend --bootloader=systemd`, which
 puts the kernels and entries on the ESP of the root's disk (the USB drive's
-FAT); ext4 gets fs-verity. Stage-1 boots the ESP next to a root that has no
-entries of its own. Images carry systemd-boot and bootc's dracut module for
-it. USB drive only so far: bootc finds the ESP by its partition type, which
-it cannot read from the M.2 SSD's table, and the SSD has no ESP.
+FAT, or the M.2 SSD's below); ext4 gets fs-verity. Stage-1 boots the ESP next
+to a root that has no entries of its own. Images carry systemd-boot and
+bootc's dracut module for it. libblkid cannot read the M.2 SSD's GPT, so
+`ps5-bootc-install udev` gives udev (a rule in the images) and the
+installer's lsblk the partition types bootc finds the ESP by.
 
 The root's label is `ps5root` on the USB drive and `ps5root-m2` on the SSD
 unless `--label` or `label=` in `/data/ps5-bootc.conf` names another (up to 16
@@ -164,7 +165,9 @@ The root can live on the M.2 SSD; stage-1 finds it by
 `ps5boot.root=LABEL=ps5root-m2`. **This erases the SSD for PS5 OS.**
 
 1. Format the SSD in PS5 OS (Settings → Storage → M.2 SSD Storage).
-2. Boot Linux from the USB drive: `sudo ps5-bootc-install init`.
+2. Boot Linux from the USB drive: `sudo ps5-bootc-install init`. Partition 1
+   is the root, partition 2 a 1 GiB ESP at the end for the composefs backend
+   (SSDs partitioned before it have none: init again for composefs).
 3. Boot PS5 OS once. It must not ask to format the SSD; if it does, don't.
 4. Boot Linux from the USB drive: `sudo ps5-bootc-install install [IMAGE]`
    (`--filesystem btrfs` or `xfs` for those, `--label` for another label).

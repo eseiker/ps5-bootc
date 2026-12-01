@@ -72,7 +72,14 @@ fn check_gpt(img: &Path) -> (u64, u64) {
     );
     assert_eq!(String::from_utf16(&name).unwrap(), "ps5root-m2");
     assert!(s % 2048 == 0 && (e + 1) % 2048 == 0 && first <= s && s < e && e <= lastu);
-    assert!(entries[128..].iter().all(|&b| b == 0));
+    // Then the ESP, 1 GiB, up to the end.
+    let (s2, e2) = (le(&entries, 128 + 32, 8), le(&entries, 128 + 40, 8));
+    assert_eq!(
+        entries[128..144],
+        [0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11, 0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9, 0x3b]
+    );
+    assert!(s2 == e + 1 && e2 - s2 + 1 == 2048 * 1024 && (e2 + 1) % 2048 == 0 && e2 <= lastu && lastu - e2 < 2048);
+    assert!(entries[256..].iter().all(|&b| b == 0));
     (s, e)
 }
 
@@ -109,8 +116,9 @@ fn m2() {
     let t = ps5_bootc_common::gpt::table(&p("ssd.img"), 512);
     assert_eq!(
         (t.len(), t[0].n, t[0].kind.as_str(), t[0].name.as_str()),
-        (1, 1, ps5_bootc_common::gpt::ROOT_X86_64, "ps5root-m2")
+        (2, 1, ps5_bootc_common::gpt::ROOT_X86_64, "ps5root-m2")
     );
+    assert_eq!((t[1].n, t[1].kind.as_str(), t[1].name.as_str()), (2, ps5_bootc_common::gpt::ESP, "ps5esp-m2"));
 
     eprintln!("=== install ===");
     // Like disk/make-disk.sh: p2 "ps5boot" 1..4 MiB, p1 "ps5root" from 4 MiB with a BLS entry.

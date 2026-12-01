@@ -107,7 +107,7 @@
     <section>
       <h2>bootc backend</h2>
       <select id="backend" onchange="saveBackend()"><option>ostree</option><option>composefs</option></select>
-      <div class="dim note">For installs to the USB drive. composefs puts the kernels and boot entries on the FAT partition and always goes through the installer at the next start of Linux. Not for the M.2 SSD yet: it has no ESP.</div>
+      <div class="dim note">composefs puts the kernels and boot entries on an ESP: the USB drive's FAT partition, or on the M.2 SSD a 1 GiB one at its end (the installer partitions an SSD without one again). It always goes through the installer at the next start of Linux.</div>
     </section>
     <section>
       <h2>Boot files</h2>
@@ -296,7 +296,6 @@
     if (mode == 'keep') return run('data-boot', { install: false });
     var image = imageValue();
     if (!image) return alert('Pick an image.');
-    if (v('backend') == 'composefs') return alert('composefs installs to the USB drive only so far. Pick ostree under Advanced.');
     post('/api/settings', { image: image, filesystem: v('filesystem') }).then(function (j) {
       if (j.error) return;
       if (s.installer) status(); else run('data-boot', { install: true });

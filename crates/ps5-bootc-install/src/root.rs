@@ -39,16 +39,25 @@ fn runtime_ref() -> String {
 }
 
 /// image's root on part as root says: ext4 on ostree from the disk image, the
-/// others through bootc. then runs with the new root mounted, or for
-/// composefs its deployment (see [`image_root`]).
-pub fn write_root(image: &str, part: &str, p: Dev, root: &Root, yes: bool, then: impl FnOnce(&Path) -> Res) -> Res {
+/// others through bootc, which formats esp first when given. then runs with
+/// the new root mounted, or for composefs its deployment (see [`image_root`]).
+pub fn write_root(
+    image: &str,
+    part: &str,
+    p: Dev,
+    root: &Root,
+    esp: Option<&str>,
+    yes: bool,
+    then: impl FnOnce(&Path) -> Res,
+) -> Res {
     let (fs, label) = (root.fs, root.label.as_str());
     if root.via_bootc() {
         let backend = if root.composefs { "composefs" } else { "ostree" };
         log(&format!("installs {image} as {fs} on {backend} to {part} ({} MiB)", p.size >> 20));
-        confirm(yes, &format!("This erases {part}."))?;
+        let what = esp.map_or(part.to_string(), |e| format!("{part} and {e}"));
+        confirm(yes, &format!("This erases {what}."))?;
         drop(p);
-        return bootc::install(image, part, root, then);
+        return bootc::install(image, part, esp, root, then);
     }
     let blob = find(image)?;
     log(&format!("installs {image} ({} MiB download) to {part} ({} MiB)", blob.size >> 20, p.size >> 20));

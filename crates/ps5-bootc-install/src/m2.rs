@@ -3,7 +3,7 @@ use crate::root::{Root, write_root};
 use crate::{BLKRRPART, Dev, Res, confirm, env, log, mounted, open, replace_files, set_root_arg, sysfs};
 use ps5_bootc_common::cmdline;
 use ps5_bootc_common::gpt::{self, crc32, put};
-use ps5_bootc_common::root::M2_ROOT;
+use ps5_bootc_common::root::{M2_ESP, M2_ROOT};
 use ps5_bootc_registry::{find, find_layer, ghcr};
 use serde_json::Value;
 use std::fs::{self, File};
@@ -18,6 +18,8 @@ const MBR_LBA: u64 = 65536;
 const TAIL: u64 = 34224;
 const ENTRIES: u64 = 32;
 const ENTRY_SECTORS: u64 = ENTRIES * 128 / 512;
+/// The ESP after the root, for the composefs backend's kernels and entries.
+const ESP_SECTORS: u64 = 2048 * 1024;
 
 pub fn disk_path() -> String {
     env("PS5_BOOTC_INSTALL_DISK").unwrap_or_else(|| "/dev/nvme0n1".into())
@@ -66,19 +68,25 @@ pub fn init(yes: bool) -> Res {
     let first = MBR_LBA + 1 + ENTRY_SECTORS + 1;
     let last = last_lba - ENTRY_SECTORS - 1;
     let start = first.div_ceil(2048) * 2048;
-    let end = (last + 1) / 2048 * 2048 - 1;
+    let esp_end = (last + 1) / 2048 * 2048 - 1;
+    let end = esp_end - ESP_SECTORS;
     let model = sysfs(&path, "device/model").map(|m| format!(" ({m})")).unwrap_or_default();
     log(&format!("{path}{model} {} GiB", d.size >> 30));
     log(&format!("partition 1: LBA {start}..{end} ({} GiB), named {M2_ROOT}", (end - start + 1) >> 21));
+    log(&format!("partition 2: LBA {}..{esp_end} (1 GiB), the ESP, named {M2_ESP}", end + 1));
     confirm(yes, &format!("This erases what PS5 OS stored on {path} (games, apps) and Linux on it, if any."))?;
 
     let mut entries = vec![0; (ENTRIES * 128) as usize];
-    entries[..16].copy_from_slice(&gpt::guid_bytes(gpt::ROOT_X86_64));
-    entries[16..32].copy_from_slice(&guid()?);
-    put(&mut entries, 32, start, 8);
-    put(&mut entries, 40, end, 8);
-    for (i, c) in M2_ROOT.encode_utf16().enumerate() {
-        put(&mut entries, 56 + 2 * i, c as u64, 2);
+    for (e, kind, first, last, name) in
+        [(0, gpt::ROOT_X86_64, start, end, M2_ROOT), (128, gpt::ESP, end + 1, esp_end, M2_ESP)]
+    {
+        entries[e..e + 16].copy_from_slice(&gpt::guid_bytes(kind));
+        entries[e + 16..e + 32].copy_from_slice(&guid()?);
+        put(&mut entries, e + 32, first, 8);
+        put(&mut entries, e + 40, last, 8);
+        for (i, c) in name.encode_utf16().enumerate() {
+            put(&mut entries, e + 56 + 2 * i, c as u64, 2);
+        }
     }
     let disk_guid = guid()?;
     let header = |my: u64, alt: u64, at: u64| {
@@ -140,8 +148,25 @@ fn followed_image() -> Res<String> {
         })
 }
 
-/// bootc finds the ESP by its partition type, which it cannot read from the SSD's table.
-pub const NO_ESP: &str = "the composefs backend installs to a USB drive only so far: the M.2 SSD has no ESP";
+/// The ESP init makes, for the composefs backend's kernels and entries.
+pub fn esp() -> Res<String> {
+    let disk = disk_path();
+    gpt::table(Path::new(&disk), 512)
+        .iter()
+        .find(|e| e.kind == gpt::ESP && e.name == M2_ESP)
+        .map(|e| format!("{disk}p{}", e.n))
+        .ok_or_else(|| {
+            format!("{disk} has no ESP for the composefs backend; init makes one (and erases the SSD): sudo ps5-bootc-install init")
+        })
+}
+
+/// The partition's GPT name: the PS5 kernel's, else ours (a test's disk).
+pub fn part_name(part: &str) -> Option<String> {
+    let name = fs::canonicalize(part).ok()?.file_name()?.to_string_lossy().into_owned();
+    sysfs(part, "uevent").and_then(|u| u.lines().find_map(|l| l.strip_prefix("PARTNAME=").map(str::to_string))).or_else(
+        || ps5_bootc_common::udev::props(&name).into_iter().find(|(k, _)| k == "ID_PART_ENTRY_NAME").map(|p| p.1),
+    )
+}
 
 pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
     let (fs, runtime) = (root.fs, &root.runtime);
@@ -158,16 +183,15 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
         }
         return Ok(());
     }
-    let part = match env("PS5_BOOTC_INSTALL_PART") {
-        Some(p) => p,
-        None if root.composefs => return Err(NO_ESP.into()),
+    let (part, esp) = match env("PS5_BOOTC_INSTALL_PART") {
+        Some(p) => (p, None),
         None => {
             open_disk()?;
-            format!("{}p1", disk_path())
+            (format!("{}p1", disk_path()), if root.composefs { Some(esp()?) } else { None })
         }
     };
     if fs::metadata(&part).is_ok_and(|m| m.file_type().is_block_device())
-        && sysfs(&part, "uevent").is_none_or(|u| !u.lines().any(|l| l == format!("PARTNAME={M2_ROOT}")))
+        && part_name(&part).is_none_or(|n| n != M2_ROOT)
     {
         return Err(format!(
             "{part} is not the partition ps5-bootc-install init makes. Run: sudo ps5-bootc-install init"
@@ -191,7 +215,7 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
             ));
         }
     }
-    write_root(&image, &part, p, root, yes, |_| Ok(()))?;
+    write_root(&image, &part, p, root, esp.as_deref(), yes, |_| Ok(()))?;
     let Some(efi) = efi else {
         log("done");
         return Ok(());
