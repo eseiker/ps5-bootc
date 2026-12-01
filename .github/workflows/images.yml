@@ -137,6 +137,14 @@ jobs:
             echo "$out" | grep -q 'unresolvable package conflicts detected'
             exit 0
           fi
+          if sudo podman run --rm "$IMAGE:latest" test -f /var/lib/dpkg/status; then
+            sudo podman run --rm "$IMAGE:latest" dpkg -s linux-ps5 | head -n 3
+            out="$(sudo podman run --rm "$IMAGE:latest" bash -c \
+              'apt-get -qq update; apt-get install -y --no-install-recommends linux-image-amd64' 2>&1 || true)"
+            echo "$out"
+            echo "$out" | grep -q 'linux-ps5.* Conflicts'
+            exit 0
+          fi
           sudo podman run --rm "$IMAGE:latest" rpm -q kernel-ps5 kernel-ps5-core kernel-ps5-modules ps5-platform
           # The stock kernel must be refused. By NEVRA: kernel-ps5-core
           # provides "kernel-core". --assumeno always fails, so read why.

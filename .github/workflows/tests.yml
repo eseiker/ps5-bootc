@@ -33,6 +33,8 @@ jobs:
         run: sudo bash tests/kernel-pin-test.sh
       - name: Kernel pacman package and the stock-kernel pin
         run: sudo bash tests/kernel-pin-pacman-test.sh
+      - name: Kernel .deb and the stock-kernel pin
+        run: sudo bash tests/kernel-pin-deb-test.sh
 
   stage1:
     needs: changes

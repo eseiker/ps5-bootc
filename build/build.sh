@@ -6,9 +6,10 @@ set -xeuo pipefail
 case " ${ID:-} ${ID_LIKE:-} " in
     *" fedora "*|*" rhel "*|*" centos "*) FAMILY=rpm ;;
     *" arch "*) FAMILY=pacman ;;
+    *" debian "*) FAMILY=deb ;;
     *)
         echo "unsupported base image: ID=${ID:-} ID_LIKE=${ID_LIKE:-}" >&2
-        echo "only Fedora, EL and Arch bootc images are supported so far" >&2
+        echo "only Fedora, EL, Arch and Debian bootc images are supported so far" >&2
         exit 1
         ;;
 esac
