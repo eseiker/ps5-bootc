@@ -327,7 +327,7 @@
     $('o-usb').lastElementChild.textContent = !s.fat ? '· none'
       : '· ' + (s.usb_root ? 'M.2 SSD' : s.usb && s.usb.image ? short(s.usb.image) : 'Linux');
     $('o-data').lastElementChild.textContent = !has('bzImage') ? '· empty'
-      : '· ' + (s.installer ? 'installs ' + short(i.image) + (i.dryrun ? ' (dry run)' : '') : 'M.2 SSD');
+      : '· M.2 SSD' + (!s.installer ? '' : i.dryrun ? ', after a dry run of the installer' : ', or installs ' + short(i.image) + ' if it has no Linux');
     $('which').options[1].disabled = !s.fat;
     fillEntries();
     $('which').options[0].textContent = s.data_dir + 'cmdline.txt';
