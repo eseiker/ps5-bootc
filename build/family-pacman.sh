@@ -15,14 +15,17 @@ install_ps5_kernel() {
         { echo "kernel images are owned by: $owners" >&2; exit 1; }
 }
 
-install_kexec_tools() {
-    # For the warm reboot (build/warm-reboot). The sync databases in the
-    # image are as old as the image, and Arch does not support partial
-    # upgrades, so new packages come with a full upgrade, as in
-    # bootcrew's own build. The keyring first, for packagers newer than
-    # the image.
+install_systemd_boot() {
+    # Arch's systemd package carries systemd-boot.
+    [ -f /usr/lib/systemd/boot/efi/systemd-bootx64.efi ] ||
+        echo "::warning::no systemd-boot: the composefs backend cannot install this image"
+}
+
+upgrade_base() {
+    # arch-bootc's sync databases are as old as the image, and Arch has no
+    # partial upgrades, so new packages come with a full upgrade, keyring first.
     pacman -Sy --noconfirm --needed archlinux-keyring
-    pacman -Su --noconfirm --needed kexec-tools
+    pacman -Su --noconfirm
     relink_bootc
 }
 
@@ -66,18 +69,13 @@ ensure_first_user_setup() {
         return
     fi
     echo "first user: ps5-first-user on the console"
-    # The first user is an admin through wheel, and Arch's base has no
-    # sudo.
+    # The first user is an admin through wheel, and Arch's base has no sudo.
+    upgrade_base
     pacman -S --noconfirm --needed sudo
     echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/10-ps5-wheel
     chmod 0440 /etc/sudoers.d/10-ps5-wheel
     visudo -cf /etc/sudoers.d/10-ps5-wheel
-    install -D -m 0755 /ctx/first-user/ps5-first-user /usr/libexec/ps5/ps5-first-user
-    install -D -m 0644 /ctx/first-user/ps5-first-user.service \
-        /usr/lib/systemd/system/ps5-first-user.service
-    mkdir -p /usr/lib/systemd/system/multi-user.target.wants
-    ln -sf ../ps5-first-user.service \
-        /usr/lib/systemd/system/multi-user.target.wants/ps5-first-user.service
+    install_first_user_prompt
 }
 
 ps5_kver() {
