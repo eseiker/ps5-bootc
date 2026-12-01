@@ -1,5 +1,6 @@
 //! Reinstalling the USB drive from its own stage-1, for roots PS5 OS cannot make.
-use crate::{BLKRRPART, Res, Root, log, open, replace_files, set_root_arg, sysfs, with_mounted, write_root};
+use crate::root::{Root, write_root};
+use crate::{BLKRRPART, Res, log, open, replace_files, set_root_arg, sysfs, with_mounted};
 use ps5_common::gpt::{self, crc32, le, put};
 use ps5_common::root::USB_ROOT;
 use std::fs;

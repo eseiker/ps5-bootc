@@ -152,7 +152,7 @@ fn in_linux(root: &Root, image: &str, fs: &str) -> Result<(), String> {
     if let Some(r) = cmdline::get(&cmdline, cmdline::ROOT).filter(|r| *r != format!("LABEL={USB_ROOT}")) {
         log(&format!("cmdline.txt has {}={r}: after the install, Linux starts from there, not from the USB drive", cmdline::ROOT));
     }
-    let (settings, ssid) = crate::databoot::settings(&format!("image={image}\nfilesystem={fs}\ntarget=usb\n"));
+    let (settings, ssid) = crate::settings::installer(&format!("image={image}\nfilesystem={fs}\ntarget=usb\n"));
     let conf = crate::databoot::cpio(ps5_common::conf::INSTALL, settings.as_bytes());
     crate::databoot::write_in(&dir, "bzImage", &[&files["bzImage"]])?;
     crate::databoot::write_in(&dir, "initrd.img", &[&conf, &files["install.img"]])?;

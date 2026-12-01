@@ -1,6 +1,7 @@
 //! Roots other than ext4: mkfs and `bootc install to-filesystem`, run in a
 //! small Fedora runtime (stage1/installer/runtime) unpacked into RAM.
-use crate::{Res, Root, env, log, out, run};
+use crate::root::Root;
+use crate::{Res, env, log, out, run};
 use ps5_registry::{Image, find_layer};
 use std::ffi::CString;
 use std::fs::{self, File};

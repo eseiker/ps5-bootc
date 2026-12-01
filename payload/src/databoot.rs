@@ -1,40 +1,9 @@
-//! data_dir= (/data/ps5-linux/): where our loader looks when no USB drive has the boot files.
-use crate::{disk, log, registry, sys};
-use ps5_common::root::M2_ROOT;
-use ps5_common::{cmdline, conf};
+//! The boot files in data_dir= (/data/ps5-linux/), where our loader looks when no USB drive has them.
+use crate::settings::{self, conf, data_dir, data_dir_str, install_conf, with_label, with_root};
+use crate::{disk, log, registry};
+use ps5_common::conf::{INSTALL, get};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-
-pub const DATA_DIR: &str = "/data/ps5-linux/";
-
-/// The M.2 SSD's root: label= in the settings, else ps5root-m2.
-fn root() -> String {
-    format!("LABEL={}", conf::get(&conf(), "label").unwrap_or(M2_ROOT))
-}
-
-/// The settings: /data/ps5-bootc.conf.
-pub fn conf_path() -> PathBuf {
-    sys("/data/ps5-bootc.conf")
-}
-
-/// What the loader can take: under /data/, at most 173 bytes (its buffer), plain characters.
-pub fn valid_data_dir(d: &str) -> bool {
-    d.starts_with("/data/")
-        && d.len() < 173
-        && !d.split('/').any(|c| c == ".." || c == ".")
-        && d.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_./".contains(&c))
-}
-
-/// data_dir= in the settings, with a slash at the end.
-pub fn data_dir_str() -> String {
-    let conf = conf();
-    let d = conf::get(&conf, "data_dir").filter(|d| valid_data_dir(d)).unwrap_or(DATA_DIR);
-    format!("{}/", d.trim_end_matches('/'))
-}
-
-pub fn data_dir() -> PathBuf {
-    sys(&data_dir_str())
-}
+use std::path::Path;
 
 fn write(name: &str, parts: &[&[u8]]) -> Result<(), String> {
     write_in(&data_dir(), name, parts)
@@ -43,34 +12,6 @@ fn write(name: &str, parts: &[&[u8]]) -> Result<(), String> {
 pub fn write_in(dir: &Path, name: &str, parts: &[&[u8]]) -> Result<(), String> {
     let dst = dir.join(name);
     ps5_common::replace(&dst, &parts.concat()).map_err(|e| format!("{}: {e}", dst.display()))
-}
-
-/// One line, with the M.2 SSD's root unless it names one.
-pub fn with_root(text: &str) -> String {
-    match cmdline::get(text, cmdline::ROOT) {
-        Some(_) => format!("{}\n", cmdline::one_line(text)),
-        None => format!("{}\n", cmdline::set(text, cmdline::ROOT, &root())),
-    }
-}
-
-/// One line, booting the root label= has the installer make.
-fn with_label(text: &str) -> String {
-    match conf::get(&conf(), "label") {
-        Some(_) => format!("{}\n", cmdline::set(text, cmdline::ROOT, &root())),
-        None => with_root(text),
-    }
-}
-
-/// The settings' key=value lines.
-pub fn conf() -> String {
-    let text = std::fs::read_to_string(conf_path()).unwrap_or_default();
-    text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && l.contains('=')).map(|l| format!("{l}\n")).collect()
-}
-
-fn install_conf() -> Result<(String, String), String> {
-    let conf = conf();
-    let image = conf::get(&conf, "image").map(str::to_string);
-    image.map(|i| (conf, i)).ok_or_else(|| "no image picked for the M.2 SSD (image= in /data/ps5-bootc.conf)".into())
 }
 
 pub fn cpio(name: &str, data: &[u8]) -> Vec<u8> {
@@ -109,23 +50,6 @@ pub fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
     Ok(files)
 }
 
-/// The installer's settings from the payload's: with the PS5's Wi-Fi unless they name one, and the time.
-pub fn settings(conf: &str) -> (String, Option<String>) {
-    let mut conf: Vec<String> = conf.lines().filter(|l| !l.starts_with("time=")).map(str::to_string).collect();
-    let ssid = match conf.iter().find_map(|l| l.strip_prefix("wifi_ssid=")) {
-        Some(s) => Some(s.to_string()),
-        None => crate::wifi().map(|(s, psk)| {
-            conf.push(format!("wifi_ssid={s}"));
-            conf.push(format!("wifi_psk={psk}"));
-            s
-        }),
-    };
-    // Linux on the PS5 has no clock before the network, and TLS needs one.
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    conf.push(format!("time={now}"));
-    (conf.iter().map(|l| format!("{l}\n")).collect(), ssid)
-}
-
 fn after_settings(b: &[u8]) -> Option<&[u8]> {
     fn hex(h: &[u8], i: usize) -> Option<usize> {
         usize::from_str_radix(std::str::from_utf8(h.get(6 + i * 8..14 + i * 8)?).ok()?, 16).ok()
@@ -135,7 +59,7 @@ fn after_settings(b: &[u8]) -> Option<&[u8]> {
         let h = b.get(p..p + 110).filter(|h| h.starts_with(b"070701"))?;
         let (size, namesize) = (hex(h, 6)?, hex(h, 11)?);
         let name = b.get(p + 110..p + 109 + namesize)?;
-        if p == 0 && name != conf::INSTALL.as_bytes() {
+        if p == 0 && name != INSTALL.as_bytes() {
             return None;
         }
         p = (p + 110 + namesize).next_multiple_of(4) + size;
@@ -151,8 +75,8 @@ pub fn refresh_settings() -> Result<(), String> {
     let Ok(initrd) = std::fs::read(&path) else { return Ok(()) };
     let Some(rest) = after_settings(&initrd) else { return Ok(()) };
     let (conf, _) = install_conf()?;
-    let (settings, _) = settings(&conf);
-    write("initrd.img", &[&cpio(conf::INSTALL, settings.as_bytes()), rest])?;
+    let (text, _) = settings::installer(&conf);
+    write("initrd.img", &[&cpio(INSTALL, text.as_bytes()), rest])?;
     let cmdline = std::fs::read_to_string(data_dir().join("cmdline.txt")).unwrap_or_default();
     write("cmdline.txt", &[with_label(&cmdline).as_bytes()])?;
     log("installer settings from /data/ps5-bootc.conf");
@@ -174,8 +98,8 @@ pub fn update(r: &str) -> Result<(), String> {
         write("bzImage", &[&files["bzImage"]])?;
         match after_settings(&old) {
             Some(_) => {
-                let (settings, _) = settings(&install_conf()?.0);
-                write("initrd.img", &[&cpio(conf::INSTALL, settings.as_bytes()), &files["install.img"]])?;
+                let (text, _) = settings::installer(&install_conf()?.0);
+                write("initrd.img", &[&cpio(INSTALL, text.as_bytes()), &files["install.img"]])?;
             }
             None => write("initrd.img", &[&files["initrd.img"]])?,
         }
@@ -196,13 +120,13 @@ pub fn has_installer() -> bool {
 /// The boot files from ps5-boot; `install`: with the installer for image= in the settings.
 pub fn run(install: bool) -> Result<(), String> {
     let conf = conf();
-    let files = boot_files(conf::get(&conf, "boot").unwrap_or(""))?;
+    let files = boot_files(get(&conf, "boot").unwrap_or(""))?;
     let mut ssid = None;
     let image = if install {
         let (conf, image) = install_conf()?;
         let text;
-        (text, ssid) = settings(&conf);
-        write("initrd.img", &[&cpio(conf::INSTALL, text.as_bytes()), &files["install.img"]])?;
+        (text, ssid) = settings::installer(&conf);
+        write("initrd.img", &[&cpio(INSTALL, text.as_bytes()), &files["install.img"]])?;
         Some(image)
     } else {
         write("initrd.img", &[&files["initrd.img"]])?;
@@ -227,40 +151,5 @@ pub fn run(install: bool) -> Result<(), String> {
         data_dir_str()
     ));
     crate::toast("Boot files ready. Start Linux to install to the M.2 SSD.");
-    Ok(())
-}
-
-/// The installer's settings from the page; a key it leaves out stays as it is.
-pub fn save_settings(args: &serde_json::Value) -> Result<(), String> {
-    let path = conf_path();
-    let mut lines: Vec<String> = std::fs::read_to_string(&path).unwrap_or_default().lines().map(str::to_string).collect();
-    for key in ["image", "boot", "dryrun", "wifi_ssid", "wifi_psk", "filesystem", "label", "data_dir"] {
-        let v = match &args[key] {
-            serde_json::Value::String(s) if key.starts_with("wifi") => s.clone(),
-            serde_json::Value::String(s) if key == "image" => crate::images::normalize(s),
-            serde_json::Value::String(s) => s.trim().to_string(),
-            serde_json::Value::Bool(b) => if *b { "1" } else { "" }.to_string(),
-            _ => continue,
-        };
-        if v.contains(['\n', '\r']) {
-            return Err(format!("{key} has a line break"));
-        }
-        if key == "filesystem" && !["", "ext4", "btrfs", "xfs"].contains(&v.as_str()) {
-            return Err(format!("filesystem {v}: ext4, btrfs or xfs"));
-        }
-        if key == "label" && (v.len() > 12 || !v.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))) {
-            return Err(format!("label {v}: up to 12 letters, digits, -, _ or ."));
-        }
-        if key == "data_dir" && !v.is_empty() && !valid_data_dir(&v) {
-            return Err(format!("folder {v}: under /data/, letters, digits, -, _, . or /"));
-        }
-        lines.retain(|l| l.split_once('=').is_none_or(|(k, _)| k.trim() != key));
-        if !v.is_empty() {
-            lines.push(format!("{key}={v}"));
-        }
-    }
-    let dir = path.parent().unwrap_or(Path::new("/"));
-    write_in(dir, "ps5-bootc.conf", &[lines.iter().map(|l| format!("{l}\n")).collect::<String>().as_bytes()])?;
-    log(&format!("saved {}", path.display()));
     Ok(())
 }

@@ -1,6 +1,9 @@
 //! The installer stage-1 runs (README): the M.2 SSD, or with target=usb
 //! the USB drive. Exit 2: no network, stage-1 reboots.
-use crate::{Res, Root, disk_path, env, init, install, log, sysfs, usb};
+use crate::m2::{disk_path, init, install};
+use crate::net::{ADDR, WPA_LOG, network};
+use crate::root::Root;
+use crate::{Res, env, log, me, sysfs, usb, wait_for};
 use ps5_common::conf::{self, get, on};
 use ps5_common::root::{M2_ROOT, USB_ROOT};
 use ps5_registry::{find, find_layer};
@@ -13,21 +16,11 @@ use std::thread::sleep;
 use std::time::Duration;
 
 pub const LOG: &str = "/tmp/ps5-install.log";
-const WPA_LOG: &str = "/tmp/wpa.log";
 const PORT: u16 = 8085;
-const ADDR: &str = "/tmp/ps5-install.addr";
 
-fn offline(msg: &str) -> ! {
+pub fn offline(msg: &str) -> ! {
     log(msg);
     exit(2)
-}
-
-fn ok(cmd: &str, args: &[&str]) -> bool {
-    Command::new(cmd).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
-}
-
-fn wait_for(secs: u32, there: impl Fn() -> bool) -> bool {
-    (0..secs).any(|_| there() || { sleep(Duration::from_secs(1)); false }) || there()
 }
 
 pub fn run(root: &str) -> Res {
@@ -102,10 +95,6 @@ fn prepare_usb() -> Res<usb::Drive> {
     Ok(s)
 }
 
-fn me() -> std::path::PathBuf {
-    std::env::current_exe().unwrap_or_else(|_| "/usr/bin/ps5-m2-install".into())
-}
-
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -157,110 +146,6 @@ fn blkid(part: &str) -> Res<(String, String)> {
     Ok((if t.is_empty() { "?".into() } else { t }, tag(&out, "LABEL")))
 }
 
-/// SSID in hex: any bytes. 64 hex digits: the key itself.
-fn wpa_conf(ssid: &str, psk: Option<&str>) -> String {
-    let ssid: String = ssid.bytes().map(|b| format!("{b:02x}")).collect();
-    let key = match psk {
-        None => "  key_mgmt=NONE\n".to_string(),
-        Some(p) => {
-            let raw = p.len() == 64 && p.bytes().all(|b| b.is_ascii_hexdigit());
-            let p = if raw { p.to_string() } else { format!("\"{p}\"") };
-            format!("  key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE\n  ieee80211w=1\n  psk={p}\n")
-        }
-    };
-    format!("network={{\n  ssid={ssid}\n{key}}}\n")
-}
-
-fn interfaces() -> Vec<String> {
-    let mut v: Vec<String> = fs::read_dir("/sys/class/net")
-        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n != "lo").collect())
-        .unwrap_or_default();
-    v.sort();
-    v
-}
-
-fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>) {
-    if let Some(up) = env("PS5_M2_NET") {
-        return (up, None);
-    }
-    // Up early: a cable has its link by the first DHCP round.
-    for n in interfaces() {
-        ok("ip", &["link", "set", &n, "up"]);
-    }
-    let is_wifi = |n: &String| Path::new(&format!("/sys/class/net/{n}/phy80211")).exists();
-    let mut wifi = None;
-    if let Some(ssid) = ssid {
-        wait_for(15, || interfaces().iter().any(is_wifi));
-        wifi = interfaces().into_iter().find(is_wifi);
-        match &wifi {
-            None => log("no Wi-Fi device; ethernet only"),
-            Some(w) => {
-                let conf = "/tmp/wpa.conf";
-                let _ = fs::write(conf, wpa_conf(ssid, psk));
-                ok("ip", &["link", "set", w, "up"]);
-                log(&format!("joining the Wi-Fi {ssid} on {w}"));
-                let out = File::create(WPA_LOG).and_then(|f| Ok((f.try_clone()?, f)));
-                let child = out.and_then(|(o, e)| Command::new("wpa_supplicant").args(["-d", "-t", "-D", "nl80211", "-i", w, "-c", conf]).stdout(o).stderr(e).spawn());
-                sleep(Duration::from_secs(1));
-                if !child.is_ok_and(|mut c| matches!(c.try_wait(), Ok(None))) {
-                    let text = fs::read_to_string(WPA_LOG).unwrap_or_default();
-                    let last: Vec<&str> = text.lines().rev().take(3).collect();
-                    log(&format!("wpa_supplicant failed on {w}: {}", last.into_iter().rev().collect::<Vec<_>>().join(" / ")));
-                }
-            }
-        }
-    }
-    // The Wi-Fi joins in the background meanwhile.
-    let me = me();
-    let wired = interfaces().into_iter().filter(|n| Some(n) != wifi.as_ref());
-    let all: Vec<String> = wired.chain(wifi.clone()).collect();
-    for round in 1..=5 {
-        for n in &all {
-            let carrier = fs::read_to_string(format!("/sys/class/net/{n}/carrier")).is_ok_and(|c| c.trim() == "1");
-            if Some(n) != wifi.as_ref() && !carrier {
-                continue;
-            }
-            log(&format!("DHCP on {n}, try {round} of 5"));
-            if ok("udhcpc", &["-i", n, "-n", "-q", "-t", "5", "-T", "3", "-s", &me.to_string_lossy()]) {
-                return (n.clone(), wifi);
-            }
-        }
-        if round < 5 {
-            sleep(Duration::from_secs(3));
-        }
-    }
-    let ssid = ssid.map_or(String::new(), |s| format!(" {s}"));
-    offline(&format!("no network: check the Wi-Fi{ssid} or plug in the ethernet cable"))
-}
-
-/// udhcpc's script.
-pub fn dhcp_event(event: &str) {
-    let var = |k: &str| std::env::var(k).unwrap_or_default();
-    let (iface, ip) = (var("interface"), var("ip"));
-    if !matches!(event, "deconfig" | "bound" | "renew") {
-        return;
-    }
-    ok("ip", &["addr", "flush", "dev", &iface]);
-    if event == "deconfig" {
-        ok("ip", &["link", "set", &iface, "up"]);
-        return;
-    }
-    let _ = fs::write(ADDR, &ip);
-    let (mask, bcast) = (var("mask"), var("broadcast"));
-    let addr = format!("{ip}/{}", if mask.is_empty() { "24" } else { &mask });
-    let mut args = vec!["addr", "add", &addr];
-    if !bcast.is_empty() {
-        args.extend(["broadcast", &bcast]);
-    }
-    args.extend(["dev", &iface]);
-    ok("ip", &args);
-    if let Some(r) = var("router").split_whitespace().next() {
-        ok("ip", &["route", "replace", "default", "via", r, "dev", &iface]);
-    }
-    let dns: String = var("dns").split_whitespace().map(|d| format!("nameserver {d}\n")).collect();
-    let _ = fs::write("/etc/resolv.conf", dns);
-}
-
 fn page(path: &str) -> (&'static str, Vec<u8>) {
     let text = |f: &str| String::from_utf8_lossy(&fs::read(f).unwrap_or_default()).replace('\r', "\n");
     match path {
@@ -299,13 +184,6 @@ pub fn serve_log() -> Res {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn wpa() {
-        assert_eq!(wpa_conf("a b", None), "network={\n  ssid=612062\n  key_mgmt=NONE\n}\n");
-        assert!(wpa_conf("x", Some("pass \"word\"")).contains("\n  psk=\"pass \"word\"\"\n"));
-        assert!(wpa_conf("x", Some(&"aB".repeat(32))).contains(&format!("\n  psk={}\n", "aB".repeat(32))));
-    }
 
     #[test]
     fn blkid() {
