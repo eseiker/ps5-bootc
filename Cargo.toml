@@ -12,8 +12,8 @@ repository = "https://github.com/eseiker/ps5-bootc"
 publish = false
 
 [workspace.dependencies]
-psboot = { git = "https://github.com/eseiker/psboot", branch = "claude/project-thread-u5ae6r" }
-psboot-blk = { git = "https://github.com/eseiker/psboot", branch = "claude/project-thread-u5ae6r" }
+psboot = { git = "https://github.com/eseiker/psboot" }
+psboot-blk = { git = "https://github.com/eseiker/psboot" }
 ps5-bootc-common = { path = "crates/ps5-bootc-common" }
 ps5-bootc-registry = { path = "crates/ps5-bootc-registry" }
 standin = { path = "crates/standin" }

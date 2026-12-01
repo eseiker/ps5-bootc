@@ -328,7 +328,7 @@ dependencies = [
 [[package]]
 name = "psboot-blk"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot?branch=claude%2Fproject-thread-u5ae6r#30b6400945cf42731bd0f857e2664ccbb172a0f6"
+source = "git+https://github.com/eseiker/psboot#d731d0d3e0c50903fd4cf6b711849428bb091b2f"
 
 [[package]]
 name = "quote"
