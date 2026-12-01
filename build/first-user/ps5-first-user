@@ -46,7 +46,10 @@ done
 
 echo
 echo "Creating user $user ..."
-useradd -m -G wheel -s /bin/bash "$user" || exit 1
+# Debian's admin group is sudo.
+group=wheel
+getent group wheel >/dev/null || group=sudo
+useradd -m -G "$group" -s /bin/bash "$user" || exit 1
 echo "$user:$pass" | chpasswd || { userdel -r "$user"; exit 1; }
 echo "Done. Log in as $user."
 sleep 2

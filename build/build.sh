@@ -12,6 +12,15 @@ case " ${ID:-} ${ID_LIKE:-} " in
         exit 1
         ;;
 esac
+# For bases with no first-boot setup of their own: ps5-first-user on tty1.
+install_first_user_prompt() {
+    install -D -m 0755 /ctx/first-user/ps5-first-user /usr/libexec/ps5/ps5-first-user
+    install -D -m 0644 /ctx/first-user/ps5-first-user.service \
+        /usr/lib/systemd/system/ps5-first-user.service
+    mkdir -p /usr/lib/systemd/system/multi-user.target.wants
+    ln -sf ../ps5-first-user.service \
+        /usr/lib/systemd/system/multi-user.target.wants/ps5-first-user.service
+}
 # shellcheck source=build/family-rpm.sh
 . "/ctx/family-$FAMILY.sh"
 
