@@ -30,6 +30,7 @@ jobs:
             run=false
             IFS='|' read -ra globs <<<"$PATHS"
             while read -r f; do
+              [[ $f == *.md ]] && continue
               for g in "${globs[@]}"; do
                 # shellcheck disable=SC2053 # a glob
                 [[ $f == $g ]] && run=true
