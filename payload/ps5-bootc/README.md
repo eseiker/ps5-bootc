@@ -18,8 +18,7 @@ older one that has no job running.
     loader looks when no stick has them. "Install an image" gets the kernel
     and the installer from `ghcr.io/eseiker/ps5-boot`; the next start of
     Linux installs the image to an M.2 SSD that has no Linux yet. "Keep the
-    Linux on the M.2 SSD" copies the stick's kernel and stage-1, or gets
-    them without the installer.
+    Linux on the M.2 SSD" gets the kernel and stage-1 alone.
 - **Advanced**: the installer's dry run and Wi-Fi (else the one PS5 OS
   uses), the `ps5-boot` tag (`latest`, `pr-<n>` or a full ref) and updating
   the boot files on the stick and in `/data/ps5-linux/` to it, and

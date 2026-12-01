@@ -1,6 +1,6 @@
 //! The payload on the host, with the stand-in registry and a stand-in PS5
 //! file system: the stick's image, a reinstall and what must not write,
-//! the boot files into /data from ps5-boot and from the stick, updating
+//! the boot files into /data from ps5-boot, updating
 //! them, and the installer settings when Linux starts. With GHCR_BOOT, also
 //! the boot files of that ps5-boot from ghcr.io.
 #[path = "../../../install/tests/standin/mod.rs"]
@@ -225,25 +225,15 @@ fn payload() {
     assert!(log(&w).contains("does not fit"));
     assert!(read(&dev) == small);
 
-    eprintln!("=== boot files from the stick ===");
-    fs::copy(p("in/initrd.img"), p("fs/mnt/usb0/initrd.img")).unwrap();
-    fs::copy(p("in/vram.txt"), p("fs/mnt/usb0/vram.txt")).unwrap();
+    eprintln!("=== the stick's root ===");
     fs::write(p("fs/mnt/usb0/cmdline.txt"), "root=x\n").unwrap();
-    assert!(job(&w, "data-boot", "{}"));
-    for f in ["bzImage", "initrd.img", "vram.txt"] {
-        assert!(read(&p(&format!("in/{f}"))) == read(&p(&format!("fs/data/ps5-linux/{f}"))), "{f}");
-    }
-    let data_cmdline = || fs::read_to_string(p("fs/data/ps5-linux/cmdline.txt")).unwrap();
-    assert_eq!(data_cmdline().trim_end(), "root=x ps5boot.root=LABEL=ps5root-m2");
+    assert!(json("status")["stick_root"].is_null());
     post("file?name=stick/cmdline.txt", &text("ps5boot.root=LABEL=other quiet"));
     assert_eq!(json("status")["stick_root"], "LABEL=other");
-    assert!(job(&w, "data-boot", "{}"));
-    assert_eq!(data_cmdline().trim_end(), "ps5boot.root=LABEL=other quiet");
-    assert_eq!(json("status")["installer"], false);
+    let data_cmdline = || fs::read_to_string(p("fs/data/ps5-linux/cmdline.txt")).unwrap();
 
     eprintln!("=== boot files and the installer from ps5-boot ===");
     fs::remove_dir_all(p("fs/mnt/usb0")).unwrap();
-    fs::remove_dir_all(p("fs/data")).unwrap();
     let install = r#"{"install":true}"#;
     assert!(!job(&w, "data-boot", install));
     post("file?name=data/ps5-install.txt", &text("# ps5-install\nimage=ghcr.io/x/old\nmine=1"));

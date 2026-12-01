@@ -26,29 +26,6 @@ fn write_in(dir: &Path, name: &str, parts: &[&[u8]]) -> Result<(), String> {
     r.map_err(|e| format!("{}: {e}", dst.display()))
 }
 
-/// `install`: the installer for the image= in ps5-install.txt, from ghcr.io.
-/// Else what boots the Linux on the M.2 SSD: from the stick when there is one.
-pub fn run(install: bool) -> Result<(), String> {
-    match disk::fat_dir() {
-        Some(d) if !install => from_stick(&d),
-        _ => from_network(install),
-    }
-}
-
-fn from_stick(dir: &Path) -> Result<(), String> {
-    for (i, name) in ["bzImage", "initrd.img", "cmdline.txt", "vram.txt", "path-override.txt"].iter().enumerate() {
-        match std::fs::read(dir.join(name)) {
-            Ok(b) if *name == "cmdline.txt" => write(name, &[with_root(&String::from_utf8_lossy(&b)).as_bytes()])?,
-            Ok(b) => write(name, &[&b])?,
-            Err(_) if i >= 3 => continue,
-            Err(e) => return Err(format!("{}{name}: {e}", dir.display())),
-        }
-        log(&format!("copied {name}"));
-    }
-    crate::toast("Boot files copied to /data/ps5-linux. Without a stick, Linux now starts from there.");
-    Ok(())
-}
-
 /// The first line, with the M.2 SSD's root unless it names one.
 pub fn with_root(cmdline: &str) -> String {
     let line = cmdline.lines().next().unwrap_or("").trim();
@@ -187,7 +164,8 @@ pub fn has_installer() -> bool {
     std::fs::read(data_dir().join("initrd.img")).is_ok_and(|b| after_settings(&b).is_some())
 }
 
-fn from_network(install: bool) -> Result<(), String> {
+/// The boot files from ps5-boot; `install`: with the installer for the image= in ps5-install.txt.
+pub fn run(install: bool) -> Result<(), String> {
     let conf = conf();
     let files = boot_files(conf_get(&conf, "boot").unwrap_or(""))?;
     let mut ssid = None;

@@ -99,8 +99,9 @@ The root can live on the M.2 SSD; stage-1 finds it by
    again.
 
 Then in the `ps5-bootc` payload, Install Linux → M.2 SSD → "Keep the Linux
-on the M.2 SSD" copies the boot files to `/data/ps5-linux/`, where our
-loader looks when no stick has them, and the stick can come out.
+on the M.2 SSD" puts the kernel and stage-1 from `ghcr.io/eseiker/ps5-boot`
+into `/data/ps5-linux/`, where our loader looks when no stick has them, and
+the stick can come out.
 
 ### With nothing but the PS5
 

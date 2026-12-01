@@ -69,7 +69,7 @@
     <label class="choice" id="c-install"><input type="radio" name="m2" value="install" onchange="m2mode(this.value)">Install an image
       <span class="dim">When Linux starts and the M.2 SSD has no Linux yet, it ERASES the SSD (games too) after a 30 s countdown, installs the image and boots it.</span></label>
     <label class="choice" id="c-keep"><input type="radio" name="m2" value="keep" onchange="m2mode(this.value)">Keep the Linux on the M.2 SSD
-      <span class="dim" id="keep-text"></span></label>
+      <span class="dim">Gets the kernel and stage-1 from ghcr.io, without the installer.</span></label>
   </div>
 
   <label id="image-box">Image
@@ -233,15 +233,12 @@
     $('stick-info').textContent = s.stick
       ? s.stick.dev + ', ' + s.stick.mib + ' MiB, now ' + (s.stick.image ? short(s.stick.image) : 'unknown (' + s.stick.image_error + ')') + '. Writes the image over the Linux on the stick; the stick\'s boot files and cmdline.txt stay.'
       : 'No USB stick with Linux on it (' + s.stick_error + '). Write a disk image to one on a computer first, or install to the M.2 SSD.';
-    $('keep-text').textContent = s.fat
-      ? 'Copies the stick\'s kernel and stage-1 to /data/ps5-linux, so Linux on the M.2 SSD starts without the stick.'
-      : 'Gets the kernel and stage-1 from ghcr.io, without the installer.';
     var net = i.wifi_ssid ? 'the Wi-Fi ' + i.wifi_ssid : s.wifi ? 'the Wi-Fi ' + s.wifi + ' (from the PS5 settings)' : null;
     $('m2-info').textContent = mode == 'keep' ? ''
       : 'The installer needs ethernet' + (net ? ' or ' + net : '; or set a Wi-Fi under Advanced') + '.'
         + (s.installer ? ' The installer is in /data/ps5-linux already: saving changes the image it installs.' : '')
         + (i.dryrun ? ' Dry run is on (Advanced): it writes nothing.' : '');
-    $('data-boot').textContent = mode == 'keep' ? (s.fat ? 'Copy from the stick' : 'Get the boot files') : s.installer ? 'Save' : 'Get the installer';
+    $('data-boot').textContent = mode == 'keep' ? 'Get the boot files' : s.installer ? 'Save' : 'Get the installer';
     $('wifi-info').textContent = 'No name: ' + (s.wifi ? 'the PS5\'s Wi-Fi ' + s.wifi : 'ethernet only') + '. Takes effect when Linux starts.' + (i.wifi_psk ? ' A password is saved; leave it empty to keep it.' : '');
   }
 
