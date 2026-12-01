@@ -3,7 +3,7 @@ name: tests
 on:
   push:
     branches: [main]
-    paths: ["kernel/**", "stage1/**", "crates/**", "Cargo.toml", "Cargo.lock", "disk/**", "build/rootfs/usr/libexec/ps5/ps5-grow-root", "build/kboot.sh", "payload/**", "tests/**", ".github/workflows/tests.yml"]
+    paths: ["kernel/**", "stage1/**", "crates/**", "Cargo.toml", "Cargo.lock", "disk/**", "build/rootfs/usr/libexec/ps5/ps5-grow-root", "payload/**", "tests/**", ".github/workflows/tests.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -21,7 +21,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: kernel/*|stage1/*|crates/*|Cargo.toml|Cargo.lock|disk/*|build/rootfs/usr/libexec/ps5/ps5-grow-root|build/kboot.sh|payload/*|tests/*|.github/workflows/tests.yml
+      paths: kernel/*|stage1/*|crates/*|Cargo.toml|Cargo.lock|disk/*|build/rootfs/usr/libexec/ps5/ps5-grow-root|payload/*|tests/*|.github/workflows/tests.yml
 
   kernel-pin:
     needs: changes
@@ -88,133 +88,15 @@ jobs:
       - uses: actions/checkout@v5
       - name: The crates; the M.2 and USB drive installer on files and loop devices
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs fdisk zstd dosfstools mtools cryptsetup-bin lvm2 >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs fdisk zstd dosfstools mtools >/dev/null
           cargo test --workspace --locked -- --include-ignored
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo
 
-  kboot-qemu:
-    needs: changes
-    if: needs.changes.outputs.run == 'true'
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v5
-      - name: Ubuntu's kernel, QEMU, busybox
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 busybox-static e2fsprogs btrfs-progs zstd kmod \
-            cpio systemd-ukify systemd-boot-efi dosfstools mtools ovmf syslinux syslinux-common \
-            cryptsetup-bin lvm2 sbsigntool python3-virt-firmware shim-signed >/dev/null
-          image="$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-[0-9]/ {print $2}')"
-          mkdir -p work/debs work/kernel && cd work/debs
-          apt-get download -qq "$image" "${image/image/modules}"
-          for d in *.deb; do dpkg-deb -x "$d" ../kernel; done
-          sudo chmod -R a+r ../kernel/boot
-          [ -w /dev/kvm ] || sudo chmod 666 /dev/kvm
-      - name: A bootc install with the composefs backend and systemd-boot
-        run: |
-          sudo bash tests/bootc-composefs.sh work/bootc.img
-          sudo chmod a+r work/bootc.img
-      - name: kboot for PCs and boards, on fedora-bootc's kernel
-        run: |
-          RUSTFLAGS="-C target-feature=+crt-static" cargo build --locked --release -p kboot --target x86_64-unknown-linux-gnu
-          mkdir -p work/fedora/usr/lib
-          sudo cp -r "$(sudo podman image mount quay.io/fedora/fedora-bootc:45)/usr/lib/modules" work/fedora/usr/lib/
-          sudo chown -R "$USER" work/fedora
-          bash build/kboot.sh target/x86_64-unknown-linux-gnu/release/kboot work/fedora work/kboot
-      - name: kboot boots entries through its menu (fb0, KMS), UKIs from an ESP, the bootc install, LUKS and LVM; started by UEFI, with Secure Boot, and BIOS; PC, board
-        run: |
-          KVM=1 BOOTC_DISK=work/bootc.img OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd SYSLINUX=/usr/lib/syslinux CRYPT=1 \
-            OVMF_SB=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd SHIM=/usr/lib/shim/shimx64.efi.signed.latest \
-            KBOOT_OUT=work/kboot bash tests/kboot-qemu.sh target/x86_64-unknown-linux-gnu/release/kboot work/kernel work/shots
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: kboot-menu
-          path: work/shots
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kboot-x86_64
-          path: work/kboot
-          compression-level: 0
-
-  # The same on arm64, all on Fedora's kernel (an EFI zboot image); a board is QEMU's virt with its device tree.
-  kboot-qemu-arm:
-    needs: changes
-    if: needs.changes.outputs.run == 'true'
-    runs-on: ubuntu-26.04-arm
-    steps:
-      - uses: actions/checkout@v5
-      - name: QEMU, busybox, Rust, fedora-bootc's kernel
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-arm qemu-efi-aarch64 busybox-static e2fsprogs \
-            btrfs-progs zstd kmod cpio systemd-ukify systemd-boot-efi dosfstools mtools fdisk podman >/dev/null
-          command -v cargo || { curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal && echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
-          mkdir -p work/fedora/usr/lib
-          sudo podman pull -q quay.io/fedora/fedora-bootc:45
-          sudo cp -r "$(sudo podman image mount quay.io/fedora/fedora-bootc:45)/usr/lib/modules" work/fedora/usr/lib/
-          sudo chown -R "$USER" work/fedora
-          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm && echo KVM=1 >> "$GITHUB_ENV"; fi
-      - name: kboot for PCs and boards
-        run: |
-          RUSTFLAGS="-C target-feature=+crt-static" cargo build --locked --release -p kboot --target aarch64-unknown-linux-gnu
-          bash build/kboot.sh target/aarch64-unknown-linux-gnu/release/kboot work/fedora work/kboot
-      - name: kboot boots entries (Fedora's zboot kernel) through its menu, UKIs from an ESP; started by UEFI; PC, board
-        run: |
-          OVMF=/usr/share/AAVMF/AAVMF_CODE.fd KBOOT_OUT=work/kboot \
-            bash tests/kboot-qemu.sh target/aarch64-unknown-linux-gnu/release/kboot work/fedora work/shots
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: kboot-menu-arm
-          path: work/shots
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kboot-aarch64
-          path: work/kboot
-          compression-level: 0
-
-  # ghcr.io/<owner>/kboot:latest on main: kboot-<arch>.efi, .linux, .initrd.
-  kboot-push:
-    needs: [kboot-qemu, kboot-qemu-arm]
-    if: github.event_name == 'push'
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: kboot-*64
-          merge-multiple: true
-          path: kboot
-      - run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/kboot:latest"
-          ls -l kboot
-          sudo podman artifact add "$image" kboot/*
-          sudo podman artifact push "$image"
-
-  # bootc's composefs backend installs systemd-boot this way; kboot machines have no EFI.
-  bootctl-no-efi:
-    needs: changes
-    if: needs.changes.outputs.run == 'true'
-    runs-on: ubuntu-26.04
-    container: quay.io/fedora/fedora:45
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - run: |
-          dnf install -y -q systemd systemd-boot-unsigned
-          test ! -e /sys/firmware/efi
-          mkdir /esp
-          SYSTEMD_RELAX_ESP_CHECKS=1 SYSTEMD_IN_CHROOT=0 bootctl install --root / --esp-path /esp
-          find /esp -type f
-          test -f /esp/EFI/systemd/systemd-bootx64.efi && test -f /esp/loader/loader.conf
 
   tests-ok:
     if: always()
-    needs: [changes, kernel-pin, stage1, disk, ps5-bootc, crates, kboot-qemu, kboot-qemu-arm, kboot-push, bootctl-no-efi]
+    needs: [changes, kernel-pin, stage1, disk, ps5-bootc, crates]
     runs-on: ubuntu-26.04
     steps:
       - run: |

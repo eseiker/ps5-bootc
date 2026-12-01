@@ -299,6 +299,9 @@ dependencies = [
 [[package]]
 name = "ps5-bootc-common"
 version = "0.1.0"
+dependencies = [
+ "psboot-blk",
+]
 
 [[package]]
 name = "ps5-bootc-registry"
@@ -321,6 +324,11 @@ version = "0.1.0"
 dependencies = [
  "bindgen",
 ]
+
+[[package]]
+name = "psboot-blk"
+version = "0.1.0"
+source = "git+https://github.com/eseiker/psboot#d731d0d3e0c50903fd4cf6b711849428bb091b2f"
 
 [[package]]
 name = "quote"
