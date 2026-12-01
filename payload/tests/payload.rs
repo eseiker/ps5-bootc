@@ -61,7 +61,12 @@ fn text(s: &str) -> String {
 fn code(method: &str, path: &str, headers: &str) -> u16 {
     let mut s = TcpStream::connect("127.0.0.1:8085").unwrap();
     let body = if method == "POST" { "{}" } else { "" };
-    write!(s, "{method} /api/{path} HTTP/1.1\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    write!(
+        s,
+        "{method} /api/{path} HTTP/1.1\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
     let mut r = String::new();
     s.read_to_string(&mut r).unwrap();
     r[9..12].parse().unwrap()
@@ -96,7 +101,12 @@ fn origin(dir: &Path, name: &str, reference: &str, time: Option<u64>) {
     let p = dir.join(name);
     fs::write(&p, format!("[origin]\ncontainer-image-reference={reference}\n")).unwrap();
     if let Some(t) = time {
-        File::options().write(true).open(&p).unwrap().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(t)).unwrap();
+        File::options()
+            .write(true)
+            .open(&p)
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(t))
+            .unwrap();
     }
 }
 
@@ -126,7 +136,8 @@ fn payload() {
     sized(&p("disk.img"), 201 << 20);
     pipe(&w.0, "sfdisk", &["--quiet", "disk.img"], b"label: gpt\nstart=204800, size=204800, type=linux, name=ps5root\nstart=2048, size=202752, type=uefi, name=ps5boot\n");
     cmd(&w.0, "mkfs.vfat", &["-F", "32", "-n", "boot", "-C", "fat.img", "101376"]);
-    let files = ["notes-with-a-long-name.bin", "bzImage", "initrd.img", "install.img", "cmdline.txt", "vram.txt"].map(|f| format!("in/{f}"));
+    let files = ["notes-with-a-long-name.bin", "bzImage", "initrd.img", "install.img", "cmdline.txt", "vram.txt"]
+        .map(|f| format!("in/{f}"));
     let mut a = vec!["-i", "fat.img"];
     a.extend(files.iter().map(String::as_str));
     a.push("::/");
@@ -168,7 +179,8 @@ fn payload() {
     }
     let reg = Registry::start(blob, Some(p("boot")));
     reg.with(|s| s.images = r#"{"images":[{"name":"bazzite"}],"per_release":[{"name":"fedora-kinoite"}]}"#.into());
-    let manifest = |tag: &str| reg.with(|s| s.manifests.iter().any(|m| m.ends_with(&format!("/ps5-boot/manifests/{tag}"))));
+    let manifest =
+        |tag: &str| reg.with(|s| s.manifests.iter().any(|m| m.ends_with(&format!("/ps5-boot/manifests/{tag}"))));
     let payload = serve(&w, Some(&reg.url));
     let same_head = || read(&dev)[..MIB] == orig[..MIB];
 
@@ -193,7 +205,10 @@ fn payload() {
     assert!(last.lines().any(|l| l == "ghcr.io/eseiker/ps5-bazzite:latest"));
     let l = log(&w);
     let words: Vec<&str> = l.split_whitespace().collect();
-    assert!(words.windows(2).any(|v| v[1].starts_with("resumes") && v[0].parse::<u32>().is_ok_and(|n| n > 0)), "no resume");
+    assert!(
+        words.windows(2).any(|v| v[1].starts_with("resumes") && v[0].parse::<u32>().is_ok_and(|n| n > 0)),
+        "no resume"
+    );
     assert_eq!(json("status")["usb"]["image"], "ghcr.io/eseiker/ps5-aurora:latest");
 
     eprintln!("=== a wrong digest writes everything but the first MiB ===");
@@ -309,7 +324,8 @@ fn payload() {
     let conf = settings("boot/install.img");
     assert!(has(&conf, "dryrun=1") && !conf.contains("wifi_psk"));
     assert_eq!(conf.lines().filter(|l| l.starts_with("time=")).count(), 1);
-    let bad = ureq::post(format!("{API}settings")).header("Content-Type", "application/json").send(r#"{"wifi_ssid":"a\nb"}"#);
+    let bad =
+        ureq::post(format!("{API}settings")).header("Content-Type", "application/json").send(r#"{"wifi_ssid":"a\nb"}"#);
     assert!(matches!(bad, Err(ureq::Error::StatusCode(400))));
 
     eprintln!("=== a file system and a label of its own ===");
@@ -360,14 +376,23 @@ fn payload() {
     fs::create_dir_all(p("fs/mnt/usb0")).unwrap();
     fs::write(p("fs/mnt/usb0/bzImage"), "k").unwrap();
     let uuid = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
-    fs::write(p("fs/mnt/usb0/ps5boot-entries.txt"), format!("PARTUUID={uuid}\tps5root-m2\tc0ffee.0\tFedora Linux 43 (ostree:0)\nbroken line\n")).unwrap();
+    fs::write(
+        p("fs/mnt/usb0/ps5boot-entries.txt"),
+        format!("PARTUUID={uuid}\tps5root-m2\tc0ffee.0\tFedora Linux 43 (ostree:0)\nbroken line\n"),
+    )
+    .unwrap();
     let e = &json("status")["entries"];
     assert_eq!(e.as_array().unwrap().len(), 1);
-    assert_eq!((e[0]["root"].as_str(), e[0]["name"].as_str(), e[0]["id"].as_str()), (Some(&*format!("PARTUUID={uuid}")), Some("ps5root-m2"), Some("c0ffee.0")));
+    assert_eq!(
+        (e[0]["root"].as_str(), e[0]["name"].as_str(), e[0]["id"].as_str()),
+        (Some(&*format!("PARTUUID={uuid}")), Some("ps5root-m2"), Some("c0ffee.0"))
+    );
     let got = sent(&format!(r#"{{"root":"PARTUUID={uuid}","entry":"c0ffee.0"}}"#));
     assert!(holds(&got, format!("PS5BOOTC_CMDLINE=ps5boot.root=PARTUUID={uuid} ps5boot.entry=c0ffee.0\0").as_bytes()));
     assert!(holds(&sent(r#"{"entry":"2"}"#), b"PS5BOOTC_CMDLINE=ps5boot.entry=2\0"));
-    let bad = ureq::post(format!("{API}linux")).header("Content-Type", "application/json").send(r#"{"entry":"2 init=/bin/sh"}"#);
+    let bad = ureq::post(format!("{API}linux"))
+        .header("Content-Type", "application/json")
+        .send(r#"{"entry":"2 init=/bin/sh"}"#);
     assert!(matches!(bad, Err(ureq::Error::StatusCode(400))));
     reg.with(|s| s.loader = old_loader);
     assert!(!job(&w, "linux", r#"{"entry":"2"}"#));
@@ -411,9 +436,15 @@ fn payload() {
     assert_eq!(json("status")["installer"], false);
 
     eprintln!("=== the images to pick from ===");
-    let images = json("images")["images"].as_array().unwrap().iter().map(|i| i["ref"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let images = json("images")["images"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["ref"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
     assert_eq!(images[0], "ghcr.io/eseiker/ps5-bazzite:latest");
-    let kinoite: Vec<_> = images.iter().filter(|r| r.contains("/ps5-fedora-kinoite:")).map(|r| r.rsplit(':').next().unwrap()).collect();
+    let kinoite: Vec<_> =
+        images.iter().filter(|r| r.contains("/ps5-fedora-kinoite:")).map(|r| r.rsplit(':').next().unwrap()).collect();
     assert_eq!(kinoite, ["latest", "44", "43"]);
 
     eprintln!("=== saving /data's cmdline.txt without a root adds the M.2's ===");

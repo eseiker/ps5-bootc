@@ -42,7 +42,16 @@ impl Registry {
     pub fn start(blob: Vec<u8>, boot: Option<PathBuf>) -> Registry {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
-        let state = State { digest: sha256(&blob), blob, boot, cut: true, slow: false, manifests: vec![], images: String::new(), loader: vec![] };
+        let state = State {
+            digest: sha256(&blob),
+            blob,
+            boot,
+            cut: true,
+            slow: false,
+            manifests: vec![],
+            images: String::new(),
+            loader: vec![],
+        };
         let state = Arc::new(Mutex::new(state));
         let s = state.clone();
         std::thread::spawn(move || {
@@ -60,9 +69,16 @@ impl Registry {
 }
 
 fn boot_layers(dir: &Path) -> Vec<(String, String, Vec<u8>)> {
-    let mut names: Vec<String> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    let mut names: Vec<String> =
+        fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     names.sort();
-    names.into_iter().map(|n| { let b = fs::read(dir.join(&n)).unwrap(); (sha256(&b), n, b) }).collect()
+    names
+        .into_iter()
+        .map(|n| {
+            let b = fs::read(dir.join(&n)).unwrap();
+            (sha256(&b), n, b)
+        })
+        .collect()
 }
 
 fn serve(mut c: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
@@ -100,7 +116,9 @@ fn serve(mut c: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
         s.manifests.push(path.clone());
         let layers: Vec<_> = boot_layers(s.boot.as_ref().unwrap())
             .into_iter()
-            .map(|(d, n, b)| json!({"digest": d, "size": b.len(), "annotations": {"org.opencontainers.image.title": n}}))
+            .map(
+                |(d, n, b)| json!({"digest": d, "size": b.len(), "annotations": {"org.opencontainers.image.title": n}}),
+            )
             .collect();
         json!({ "layers": layers }).to_string().into_bytes()
     } else if path.contains("/ps5-boot/blobs/") {

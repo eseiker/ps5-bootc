@@ -16,10 +16,15 @@ pub struct Drive {
 
 /// (partition, disk) of each partition named name, the M.2 SSD left out.
 fn named(name: &str) -> Vec<(String, String)> {
-    let Ok(dir) = fs::read_dir(crate::env("PS5_M2_SYS").unwrap_or_else(|| "/sys/class/block".into())) else { return vec![] };
+    let Ok(dir) = fs::read_dir(crate::env("PS5_M2_SYS").unwrap_or_else(|| "/sys/class/block".into())) else {
+        return vec![];
+    };
     let mut v: Vec<(String, String)> = dir
         .flatten()
-        .filter(|e| fs::read_to_string(e.path().join("uevent")).is_ok_and(|u| u.lines().any(|l| l == format!("PARTNAME={name}"))))
+        .filter(|e| {
+            fs::read_to_string(e.path().join("uevent"))
+                .is_ok_and(|u| u.lines().any(|l| l == format!("PARTNAME={name}")))
+        })
         .filter_map(|e| {
             let disk = fs::canonicalize(e.path()).ok()?.parent()?.file_name()?.to_string_lossy().into_owned();
             Some((format!("/dev/{}", e.file_name().to_string_lossy()), format!("/dev/{disk}")))
@@ -68,7 +73,9 @@ pub fn grow(s: &Drive) -> Res {
     let mut e = read(elba * ss, num * esize)?;
     let name: Vec<u8> = USB_ROOT.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let entry = |i: u64| (i * esize) as usize;
-    let i = (0..num).find(|&i| e[entry(i) + 56..entry(i) + 128].starts_with(&name) && e[entry(i) + 56 + name.len()..][..2] == [0, 0]);
+    let i = (0..num).find(|&i| {
+        e[entry(i) + 56..entry(i) + 128].starts_with(&name) && e[entry(i) + 56 + name.len()..][..2] == [0, 0]
+    });
     let i = i.ok_or_else(|| format!("{}: no {USB_ROOT} entry", s.disk))?;
     let (first, last) = (le(&e, entry(i) + 32, 8), le(&e, entry(i) + 40, 8));
     let alt = d.size / ss - 1;
@@ -76,7 +83,8 @@ pub fn grow(s: &Drive) -> Res {
     let last_usable = alt - esec - 1;
     let align = (1 << 20) / ss;
     let end = (last_usable + 1) / align * align - 1;
-    let behind = (0..num).any(|j| j != i && e[entry(j)..entry(j) + 16].iter().any(|&b| b != 0) && le(&e, entry(j) + 32, 8) > first);
+    let behind = (0..num)
+        .any(|j| j != i && e[entry(j)..entry(j) + 16].iter().any(|&b| b != 0) && le(&e, entry(j) + 32, 8) > first);
     if behind || end <= last {
         return Ok(());
     }
@@ -165,7 +173,8 @@ mod tests {
     use std::process::{Command, Stdio};
 
     fn sfdisk(img: &Path, args: &[&str], input: &str) -> String {
-        let mut c = Command::new("sfdisk").args(args).arg(img).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut c =
+            Command::new("sfdisk").args(args).arg(img).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         c.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
         let o = c.wait_with_output().unwrap();
         assert!(o.status.success());
@@ -176,7 +185,11 @@ mod tests {
     fn grows_to_the_end() {
         let img = std::env::temp_dir().join(format!("ps5-grow-{}.img", std::process::id()));
         fs::File::create(&img).unwrap().set_len(69 << 20).unwrap();
-        sfdisk(&img, &["--quiet"], "label: gpt\nstart=8192, size=131072, type=linux, name=ps5root\nstart=2048, size=6144, type=uefi, name=ps5boot\n");
+        sfdisk(
+            &img,
+            &["--quiet"],
+            "label: gpt\nstart=8192, size=131072, type=linux, name=ps5root\nstart=2048, size=6144, type=uefi, name=ps5boot\n",
+        );
         fs::File::options().write(true).open(&img).unwrap().set_len(300 << 20).unwrap();
         let s = Drive { disk: img.to_string_lossy().into(), part: String::new(), fat: String::new() };
         grow(&s).unwrap();

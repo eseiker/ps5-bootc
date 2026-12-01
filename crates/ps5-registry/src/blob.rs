@@ -58,7 +58,13 @@ impl<'a> BlobReader<'a> {
     }
 
     pub fn summary(&self) -> String {
-        format!("{} MiB in {:.0} s, {:.1} MiB/s, {} resumes", self.pos >> 20, self.started.elapsed().as_secs_f64(), self.rate(), self.resumes)
+        format!(
+            "{} MiB in {:.0} s, {:.1} MiB/s, {} resumes",
+            self.pos >> 20,
+            self.started.elapsed().as_secs_f64(),
+            self.rate(),
+            self.resumes
+        )
     }
 
     fn open(&mut self) -> Result<Box<dyn Read + Send>, String> {
@@ -71,7 +77,9 @@ impl<'a> BlobReader<'a> {
                 req = req.header("Range", &format!("bytes={}-", self.pos));
             }
             match req.call() {
-                Ok(r) if self.pos > 0 && r.status() != 206 => return Err(format!("HTTP {} to a Range request", r.status())),
+                Ok(r) if self.pos > 0 && r.status() != 206 => {
+                    return Err(format!("HTTP {} to a Range request", r.status()));
+                }
                 Ok(r) => return Ok(Box::new(r.into_body().into_reader())),
                 Err(ureq::Error::StatusCode(401)) => self.auth.clear(),
                 Err(e) => return Err(e.to_string()),

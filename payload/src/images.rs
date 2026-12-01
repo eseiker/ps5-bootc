@@ -52,7 +52,11 @@ pub fn list() -> Value {
     let found: Vec<Value> = std::thread::scope(|s| {
         let jobs: Vec<_> = names
             .chunks(names.len().div_ceil(4).max(1))
-            .map(|c| std::thread::Builder::new().stack_size(8 << 20).spawn_scoped(s, || c.iter().flat_map(|n| lookup(n)).collect::<Vec<_>>()))
+            .map(|c| {
+                std::thread::Builder::new()
+                    .stack_size(8 << 20)
+                    .spawn_scoped(s, || c.iter().flat_map(|n| lookup(n)).collect::<Vec<_>>())
+            })
             .collect();
         jobs.into_iter().flat_map(|j| j.ok().and_then(|j| j.join().ok()).unwrap_or_default()).collect()
     });

@@ -18,9 +18,7 @@ pub(crate) fn agent() -> &'static ureq::Agent {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            let tls = ureq::tls::TlsConfig::builder()
-                .root_certs(ureq::tls::RootCerts::new_with_certs(&certs))
-                .build();
+            let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::new_with_certs(&certs)).build();
             c = c.tls_config(tls);
         }
         c.build().into()
@@ -44,10 +42,7 @@ fn get_json(url: &str, auth: Option<&str>) -> Result<Value, String> {
     if let Some(a) = auth {
         req = req.header("Authorization", a);
     }
-    let body = req
-        .call()
-        .and_then(|mut r| r.body_mut().read_to_string())
-        .map_err(|e| format!("{url}: {e}"))?;
+    let body = req.call().and_then(|mut r| r.body_mut().read_to_string()).map_err(|e| format!("{url}: {e}"))?;
     serde_json::from_str(&body).map_err(|e| format!("{url}: {e}"))
 }
 
@@ -107,7 +102,8 @@ pub fn find(image: &str) -> Result<Blob, String> {
 /// owner/name on GitHub: PS5_BOOTC_REPO at build time (CI sets it, so a fork
 /// uses its own), else Cargo.toml's repository.
 pub fn repo() -> (String, String) {
-    let r = option_env!("PS5_BOOTC_REPO").unwrap_or(env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://github.com/"));
+    let r =
+        option_env!("PS5_BOOTC_REPO").unwrap_or(env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://github.com/"));
     let (owner, name) = r.split_once('/').unwrap_or((r, ""));
     (owner.to_lowercase(), name.to_string())
 }
