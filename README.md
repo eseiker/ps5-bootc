@@ -19,7 +19,8 @@ It reads BLS entries in `/boot/loader/entries` or `loader/entries` (also
 ones naming a `uki`) and unified kernel images in `EFI/Linux`, in
 systemd-boot's order, so it also boots an ESP that bootc's composefs
 backend filled for systemd-boot; a UKI is split into kernel and initrd
-for the kexec.
+for the kexec. An entry without `root=` gets the first root (x86-64)
+partition of its disk, as systemd's gpt-auto would find it.
 
 Stage-1 shows a boot menu on the TV: every root's entries, the default
 one highlighted, booting it after 8 s without input. Any input stops the

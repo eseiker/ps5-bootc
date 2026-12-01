@@ -104,10 +104,14 @@ jobs:
           for d in *.deb; do dpkg-deb -x "$d" ../kernel; done
           sudo chmod -R a+r ../kernel/boot
           [ -w /dev/kvm ] || sudo chmod 666 /dev/kvm
-      - name: kboot boots entries through its menu (fb0, KMS) and UKIs from an ESP
+      - name: A bootc install with the composefs backend and systemd-boot
+        run: |
+          sudo bash tests/bootc-composefs.sh work/bootc.img
+          sudo chmod a+r work/bootc.img
+      - name: kboot boots entries through its menu (fb0, KMS), UKIs from an ESP, the bootc install
         run: |
           RUSTFLAGS="-C target-feature=+crt-static" cargo build --locked --release -p kboot --target x86_64-unknown-linux-gnu
-          KVM=1 bash tests/kboot-qemu.sh target/x86_64-unknown-linux-gnu/release/kboot work/kernel work/shots
+          KVM=1 BOOTC_DISK=work/bootc.img bash tests/kboot-qemu.sh target/x86_64-unknown-linux-gnu/release/kboot work/kernel work/shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
