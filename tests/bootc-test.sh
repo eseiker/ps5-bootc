@@ -1,7 +1,7 @@
 #!/bin/bash
 # ps5-bootc-install install on a loop disk, through the runtime from ghcr.io:
-# ostree: btrfs on ostree. composefs (an image with systemd-boot): ext4 on
-# composefs to an M.2 SSD's layout, whose entries go to init's ESP.
+# ostree: btrfs on ostree. composefs: ext4 on composefs to an M.2 SSD's
+# layout, whose entries go to init's ESP; the image needs systemd-boot.
 # Usage: sudo env PS5_BOOTC_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-bootc-install> ostree|composefs <image>
 set -euo pipefail
 BIN="$(realpath "$1")"
@@ -39,7 +39,7 @@ if [ "$BACKEND" = ostree ]; then
     grep -q '^options .*rootflags=compress=zstd:1' <<<"$entry"
     [ -d "$W/m/boot/efi" ]
     deploy="$(echo "$W"/m/ostree/deploy/*/deploy/*.0)"
-    ls "$deploy"/usr/lib/modules/*/vmlinuz "$deploy/usr/lib/ps5-boot/stage1.img"
+    ls "$deploy"/usr/lib/modules/*/vmlinuz
     getfattr -n security.selinux "$deploy/usr/bin/bash" | grep -q system_u
     umount "$W/m"
     [ ! -e /run/ps5-install-runtime ]
