@@ -1,0 +1,7 @@
+# Where ps5-m2-install runs mkfs and bootc install for btrfs and xfs roots.
+FROM quay.io/fedora/fedora-minimal:45
+RUN dnf -y install --setopt=install_weak_deps=False bootc selinux-policy-targeted \
+        btrfs-progs xfsprogs util-linux && \
+    dnf clean all && rm -rf /var/cache/* /var/log/* /usr/share/doc /usr/share/man /usr/share/locale
+# bootc reads ostree's settings from where it runs: Fedora's bootc images'.
+COPY prepare-root.conf /usr/lib/ostree/prepare-root.conf

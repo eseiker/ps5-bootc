@@ -17,15 +17,19 @@ it.
 
 ```
 p2 FAT  "boot"     bzImage, initrd.img (stage-1), cmdline.txt, vram.txt
-p1 ext4 "ps5root"  bootc root
+p1 ext4 "ps5root"  bootc root (btrfs or xfs when the installer made it)
 ```
 
 The FAT is mounted at `/boot/efi`; updates never touch it. In
 `cmdline.txt`:
 
 - `ps5boot.entry=2` boots the rollback deployment once.
-- `ps5boot.root=` names the root: `LABEL=`, `UUID=`, `PARTLABEL=` or
-  `/dev/...` (default `LABEL=ps5root`, after 10 s `LABEL=ps5root-m2`).
+- `ps5boot.root=` names the root: `LABEL=`, `UUID=`, `PARTLABEL=`,
+  `PARTUUID=` or `/dev/...` (default `LABEL=ps5root`, after 10 s
+  `LABEL=ps5root-m2`). `LABEL=` and `PARTLABEL=` stand in for each other
+  when that finds a root that boots. With no root by that name stage-1
+  boots the first GPT partition that has BLS entries, root (x86-64)
+  partitions before Linux data ones, USB drives before the SSD.
 - Any other argument is added to the deployment's, for one-off arguments.
   Lasting ones belong in `build/rootfs/usr/lib/bootc/kargs.d/10-ps5.toml`.
 - `ps5boot.shell` opens a shell in stage-1 (serial console only).
@@ -84,7 +88,24 @@ Anaconda's `initial-setup` where the desktop has none (all of Bazzite).
 
 In the `ps5-bootc` payload, Install Linux → USB drive writes the newest disk
 image of the image the USB drive follows, or another one, onto the USB drive.
-**It erases the Linux install on the USB drive.**
+**It erases the Linux install on the USB drive.** For a btrfs or xfs root
+it only empties the drive's root and sets up the installer: the next start
+of Linux installs the image (needs the network, as below).
+
+### btrfs and xfs
+
+Disk images are ext4. The installer (`ps5-m2-install`, also what stage-1
+runs) can make the root btrfs or xfs instead, as `bootc install` does:
+it gets a small runtime (`ghcr.io/<owner>/ps5-install-runtime`: Fedora,
+bootc, mkfs) into RAM and runs `bootc install to-filesystem` there, which
+pulls the image itself straight onto the disk. btrfs gets
+`compress=zstd:1`. `runtime=` in `ps5-install.txt` (or `PS5_M2_RUNTIME`)
+picks another runtime, e.g. a pull request's `:pr-<n>`.
+
+The root's label is `ps5root` on the USB drive and `ps5root-m2` on the SSD
+unless `--label` or `label=` in `ps5-install.txt` names another (up to 16
+characters on ext4, 12 on xfs); the installer then points `ps5boot.root=`
+in `cmdline.txt` at it.
 
 ### M.2 SSD
 
@@ -94,7 +115,8 @@ The root can live on the M.2 SSD; stage-1 finds it by
 1. Format the SSD in PS5 OS (Settings → Storage → M.2 SSD Storage).
 2. Boot Linux from the USB drive: `sudo ps5-m2-install init`.
 3. Boot PS5 OS once. It must not ask to format the SSD; if it does, don't.
-4. Boot Linux from the USB drive: `sudo ps5-m2-install install [IMAGE]`.
+4. Boot Linux from the USB drive: `sudo ps5-m2-install install [IMAGE]`
+   (`--filesystem btrfs` or `xfs` for those, `--label` for another label).
 5. Reboot. Take `ps5boot.root=` out of `cmdline.txt` to boot the USB drive
    again.
 
@@ -108,8 +130,9 @@ the USB drive can come out.
 1. Format the SSD in PS5 OS.
 2. In the `ps5-bootc` payload, under Install Linux → M.2 SSD, pick an
    image and get the installer: the kernel and the installer from
-   `ghcr.io/eseiker/ps5-boot`. A Wi-Fi under Advanced is optional;
-   otherwise PS5 OS's Wi-Fi is used.
+   `ghcr.io/eseiker/ps5-boot`. The file system (ext4, btrfs or xfs) is
+   picked there too. A Wi-Fi and a root label under Advanced are optional;
+   otherwise PS5 OS's Wi-Fi and `ps5root-m2` are used.
 3. Start Linux with ethernet or that Wi-Fi. After a 30 s
    countdown (turn the PS5 off to keep the SSD) it partitions the SSD,
    installs and boots the image. Progress is on screen and at

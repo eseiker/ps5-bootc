@@ -4,7 +4,7 @@
 mod standin;
 
 use standin::*;
-use std::fs;
+use std::fs::{self, File};
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::process::Command;
@@ -156,9 +156,12 @@ fn m2() {
     let efi = |w: &Work| ["bzImage", "initrd.img", "cmdline.txt"].map(|f| fs::read(w.p(&format!("efi/{f}"))).unwrap());
     let before = efi(&w);
     reg.with(|s| s.cut = true);
-    assert!(run(&w, &env("part.img", "none", "/nonexistent"), &["install", image, "--yes"]));
-    assert_eq!(blkid(&w, "LABEL", "part.img"), "ps5root-m2");
+    assert!(run(&w, &env("part.img", "none", "/nonexistent"), &["install", image, "--yes", "--label", "ps5games"]));
+    assert_eq!(blkid(&w, "LABEL", "part.img"), "ps5games");
+    let entry = cmd(&w.0, "debugfs", &["-R", "cat /boot/loader/entries/ostree-1.conf", "part.img"]);
+    assert!(entry.contains("options root=LABEL=ps5games rw"), "{entry}");
     assert!(efi(&w) == before);
+    assert!(!run(&w, &env("part.img", "none", "/nonexistent"), &["install", image, "--yes", "--label", "a b"]));
 
     eprintln!("=== install refuses an image that does not fit ===");
     sized(&p("small.img"), 32 << 20);
@@ -172,4 +175,62 @@ fn m2() {
 
     eprintln!("=== dry run ===");
     assert!(run(&w, &[("PS5_BOOTC_REGISTRY", r), ("PS5_M2_PART", "/nonexistent")], &["install", image, "--dry-run"]));
+}
+
+struct Loop(String);
+
+impl Drop for Loop {
+    fn drop(&mut self) {
+        let _ = Command::new("losetup").args(["-d", &self.0]).status();
+    }
+}
+
+#[test]
+#[ignore = "needs root"]
+fn usb() {
+    let w = Work::new("ps5-usb-test");
+    let p = |rel: &str| w.p(rel);
+
+    eprintln!("=== a disk image with a deployment, written to a bigger USB drive ===");
+    sized(&p("disk.img"), 69 << 20);
+    pipe(&w.0, "sfdisk", &["--quiet", "disk.img"], b"label: gpt\nstart=8192, size=131072, type=linux, name=ps5root\nstart=2048, size=6144, type=uefi, name=ps5boot\n");
+    let dep = "tree/ostree/deploy/default/deploy/x.0/usr/lib";
+    fs::create_dir_all(p(&format!("{dep}/modules/7.0"))).unwrap();
+    fs::create_dir_all(p(&format!("{dep}/ps5-boot"))).unwrap();
+    fs::write(p(&format!("{dep}/modules/7.0/vmlinuz")), "image-kernel\n").unwrap();
+    fs::write(p(&format!("{dep}/ps5-boot/stage1.img")), "image-stage1\n").unwrap();
+    fs::create_dir_all(p("tree/boot/loader/entries")).unwrap();
+    fs::write(p("tree/boot/loader/entries/ostree-1.conf"), "title Test\noptions root=LABEL=ps5root rw\n").unwrap();
+    cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "-L", "ps5root", "-d", "tree", "root.ext4", "64M"]);
+    write_at(&p("disk.img"), 4 << 20, &fs::read(p("root.ext4")).unwrap());
+    let reg = Registry::start(pipe(&w.0, "zstd", &["-q", "-T0", "-c"], &fs::read(p("disk.img")).unwrap()), None);
+
+    fs::copy(p("disk.img"), p("usb.img")).unwrap();
+    File::options().write(true).open(p("usb.img")).unwrap().set_len(300 << 20).unwrap();
+    cmd(&w.0, "mkfs.vfat", &["-F", "32", "-n", "boot", "-C", "fat.img", "3072"]);
+    write_at(&p("usb.img"), 1 << 20, &fs::read(p("fat.img")).unwrap());
+    // What the payload does before handing over to Linux.
+    write_at(&p("usb.img"), 4 << 20, &vec![0; MIB]);
+    let dev = Loop(cmd(&w.0, "losetup", &["-P", "--show", "-f", "usb.img"]).trim().to_string());
+    let (root, fat) = (format!("{}p1", dev.0), format!("{}p2", dev.0));
+    assert!(until(10, || Path::new(&root).exists()));
+
+    fs::write(p("install.conf"), "image=ghcr.io/test/ps5-test:latest\ntarget=usb\nlabel=ps5usb\n").unwrap();
+    let env = [("PS5_BOOTC_REGISTRY", reg.url.as_str()), ("PS5_M2_CONF", "install.conf"), ("PS5_M2_NET", "lo")];
+    let installed = run(&w, &env, &["auto", "LABEL=ps5usb"]);
+    let _ = Command::new("pkill").args(["-f", "ps5-m2-install serve-log"]).status();
+    assert!(installed);
+    assert_eq!((blkid(&w, "TYPE", &root), blkid(&w, "LABEL", &root)), ("ext4".into(), "ps5usb".into()));
+    cmd(&w.0, "sfdisk", &["--verify", &dev.0]);
+    let size: u64 = fs::read_to_string(format!("/sys/class/block/{}/size", &root[5..])).unwrap().trim().parse().unwrap();
+    assert!(size * 512 > 290 << 20, "p1 is {size} sectors");
+    let fat_file = |f: &str| cmd(&w.0, "mtype", &["-i", &fat, &format!("::{f}")]);
+    assert_eq!(fat_file("bzImage"), "image-kernel\n");
+    assert_eq!(fat_file("initrd.img"), "image-stage1\n");
+    // Stage-1 looks for LABEL=ps5root unless cmdline.txt says otherwise.
+    assert_eq!(fat_file("cmdline.txt"), "ps5boot.root=LABEL=ps5usb\n");
+
+    eprintln!("=== a finished install is left alone ===");
+    assert!(!run(&w, &env, &["auto", "LABEL=ps5usb"]));
+    assert!(!run(&w, &env, &["auto", "LABEL=ps5root"]));
 }

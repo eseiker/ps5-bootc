@@ -1,6 +1,7 @@
 name: boot
 
 # ghcr.io/<owner>/ps5-boot (:latest, :pr-<n>): boot files only, for the payload's "Update boot files".
+# ghcr.io/<owner>/ps5-install-runtime, same tags: what ps5-m2-install runs bootc install in.
 
 on:
   push:
@@ -49,6 +50,7 @@ jobs:
           fi
           echo "kernel=$kernel" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/$owner/ps5-boot" >> "$GITHUB_OUTPUT"
+          echo "runtime=ghcr.io/$owner/ps5-install-runtime" >> "$GITHUB_OUTPUT"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
 
       - name: Build
@@ -62,28 +64,54 @@ jobs:
           # Only root can read the mount point.
           sudo sh -c 'for r in "$1"/rpm/*.rpm; do bsdtar -xf "$r" -C work/root; done' - "$(sudo podman image mount "$KERNEL")"
           kver="$(ls work/root/usr/lib/modules)"
-          sudo bash stage1/build.sh out/initrd.img out/install.img "work/root/usr/lib/modules/$kver"
+          sudo env PS5_BOOTC_REPO="$GITHUB_REPOSITORY" bash stage1/build.sh out/initrd.img out/install.img "work/root/usr/lib/modules/$kver"
           sudo cp "work/root/usr/lib/modules/$kver/vmlinuz" out/bzImage
           sudo cp disk/cmdline.txt disk/vram.txt out/
-          ls -l out
+          sudo podman build -q -t localhost/ps5-install-runtime install/runtime
+          cid="$(sudo podman create localhost/ps5-install-runtime)"
+          sudo podman export "$cid" | zstd -q -T0 -19 -o runtime.tar.zst
+          sudo podman rm -f "$cid" >/dev/null
+          ls -l out runtime.tar.zst
 
       - name: Push
         if: steps.tags.outputs.tags != ''
         env:
           IMAGE: ${{ steps.tags.outputs.image }}
+          RUNTIME: ${{ steps.tags.outputs.runtime }}
           TAGS: ${{ steps.tags.outputs.tags }}
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           for t in $TAGS; do
             sudo podman artifact add "$IMAGE:$t" out/bzImage out/initrd.img out/install.img out/cmdline.txt out/vram.txt
             sudo podman artifact push "$IMAGE:$t"
+            sudo podman artifact add "$RUNTIME:$t" runtime.tar.zst
+            sudo podman artifact push "$RUNTIME:$t"
           done
+
+      - name: bootc install to btrfs from the runtime
+        if: steps.tags.outputs.tags != ''
+        env:
+          RUNTIME: ${{ steps.tags.outputs.runtime }}
+          TAGS: ${{ steps.tags.outputs.tags }}
+        run: |
+          sudo apt-get install -y -qq btrfs-progs attr >/dev/null
+          sudo env PS5_M2_RUNTIME="$RUNTIME:${TAGS%% *}" bash tests/bootc-test.sh out/ps5-m2-install \
+            "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-fedora-base:latest"
 
       - name: Prune untagged versions
         if: steps.tags.outputs.tags != ''
         uses: actions/delete-package-versions@v5
         with:
           package-name: ps5-boot
+          package-type: container
+          delete-only-untagged-versions: "true"
+          min-versions-to-keep: 0
+
+      - name: Prune untagged runtimes
+        if: steps.tags.outputs.tags != ''
+        uses: actions/delete-package-versions@v5
+        with:
+          package-name: ps5-install-runtime
           package-type: container
           delete-only-untagged-versions: "true"
           min-versions-to-keep: 0

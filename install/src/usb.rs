@@ -1,0 +1,191 @@
+//! Reinstalling the USB drive from its own stage-1, for roots PS5 OS cannot make.
+use crate::{BLKRRPART, Res, Root, crc32, ioctl, log, open, put, replace_files, set_root_arg, sysfs, with_mounted, write_root};
+use std::fs;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::FileExt;
+use std::path::Path;
+
+/// The disk image's root partition, and the root's label by default.
+pub const LABEL: &str = "ps5root";
+
+pub struct Drive {
+    disk: String,
+    pub part: String,
+    fat: String,
+}
+
+/// (partition, disk) of each partition named name, the M.2 SSD left out.
+fn named(name: &str) -> Vec<(String, String)> {
+    let Ok(dir) = fs::read_dir(crate::env("PS5_M2_SYS").unwrap_or_else(|| "/sys/class/block".into())) else { return vec![] };
+    let mut v: Vec<(String, String)> = dir
+        .flatten()
+        .filter(|e| fs::read_to_string(e.path().join("uevent")).is_ok_and(|u| u.lines().any(|l| l == format!("PARTNAME={name}"))))
+        .filter_map(|e| {
+            let disk = fs::canonicalize(e.path()).ok()?.parent()?.file_name()?.to_string_lossy().into_owned();
+            Some((format!("/dev/{}", e.file_name().to_string_lossy()), format!("/dev/{disk}")))
+        })
+        .filter(|(_, d)| !d.starts_with("/dev/nvme"))
+        .collect();
+    v.sort();
+    v
+}
+
+pub fn find() -> Res<Drive> {
+    let mut roots = vec![];
+    for _ in 0..15 {
+        roots = named(LABEL);
+        if !roots.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    let (part, disk) = match &roots[..] {
+        [one] => one.clone(),
+        [] => return Err(format!("no USB drive with a partition named {LABEL}")),
+        _ => return Err(format!("more than one partition named {LABEL}; unplug all USB drives but one")),
+    };
+    let fat = named("ps5boot").into_iter().find(|(_, d)| *d == disk).map(|(p, _)| p);
+    let fat = fat.ok_or_else(|| format!("{disk} has no partition named ps5boot"))?;
+    Ok(Drive { disk, part, fat })
+}
+
+/// Grows the partition to the end of the drive, as ps5-grow-root does on first boot.
+pub fn grow(s: &Drive) -> Res {
+    let d = open(&s.disk, "")?;
+    let ss = sysfs(&s.disk, "queue/logical_block_size").and_then(|v| v.parse().ok()).unwrap_or(512u64);
+    let read = |at: u64, n: u64| {
+        let mut b = vec![0; n as usize];
+        d.f.read_exact_at(&mut b, at).map(|_| b).map_err(|e| format!("{}: {e}", s.disk))
+    };
+    let le = |b: &[u8], at: usize, n: usize| b[at..at + n].iter().rev().fold(0u64, |v, &x| v << 8 | x as u64);
+    let mut h = read(ss, ss)?;
+    if &h[..8] != b"EFI PART" {
+        return Err(format!("{} has no GPT", s.disk));
+    }
+    let (hsize, elba, num, esize) = (le(&h, 12, 4) as usize, le(&h, 72, 8), le(&h, 80, 4), le(&h, 84, 4));
+    if !(92..=ss as usize).contains(&hsize) || esize < 128 || num * esize > 1 << 20 {
+        return Err(format!("{}: unexpected GPT", s.disk));
+    }
+    let mut e = read(elba * ss, num * esize)?;
+    let name: Vec<u8> = LABEL.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let entry = |i: u64| (i * esize) as usize;
+    let i = (0..num).find(|&i| e[entry(i) + 56..entry(i) + 128].starts_with(&name) && e[entry(i) + 56 + name.len()..][..2] == [0, 0]);
+    let i = i.ok_or_else(|| format!("{}: no {LABEL} entry", s.disk))?;
+    let (first, last) = (le(&e, entry(i) + 32, 8), le(&e, entry(i) + 40, 8));
+    let alt = d.size / ss - 1;
+    let esec = (num * esize).div_ceil(ss);
+    let last_usable = alt - esec - 1;
+    let align = (1 << 20) / ss;
+    let end = (last_usable + 1) / align * align - 1;
+    let behind = (0..num).any(|j| j != i && e[entry(j)..entry(j) + 16].iter().any(|&b| b != 0) && le(&e, entry(j) + 32, 8) > first);
+    if behind || end <= last {
+        return Ok(());
+    }
+    log(&format!("{}: {LABEL} grows to the end of the drive ({} MiB)", s.disk, ((end - first + 1) * ss) >> 20));
+    put(&mut e, entry(i) + 40, end, 8);
+    let sign = |h: &mut Vec<u8>| {
+        h[16..20].fill(0);
+        let crc = crc32(&h[..hsize]);
+        put(h, 16, crc as u64, 4);
+    };
+    put(&mut h, 32, alt, 8);
+    put(&mut h, 48, last_usable, 8);
+    put(&mut h, 88, crc32(&e) as u64, 4);
+    sign(&mut h);
+    let mut b = h.clone();
+    put(&mut b, 24, alt, 8);
+    put(&mut b, 32, 1, 8);
+    put(&mut b, 72, alt - esec, 8);
+    sign(&mut b);
+    let mut mbr = read(0, 512)?;
+    put(&mut mbr, 446 + 12, alt.min(u32::MAX as u64), 4);
+    let w = |buf: &[u8], at: u64| d.f.write_all_at(buf, at).map_err(|e| format!("{}: write: {e}", s.disk));
+    w(&e, (alt - esec) * ss)?;
+    w(&b, alt * ss)?;
+    w(&e, elba * ss)?;
+    w(&h, ss)?;
+    if mbr[446 + 4] == 0xee {
+        w(&mbr, 0)?;
+    }
+    d.f.sync_all().map_err(|e| format!("{}: fsync: {e}", s.disk))?;
+    if !d.block {
+        return Ok(());
+    }
+    if unsafe { ioctl(d.f.as_raw_fd(), BLKRRPART) } != 0 {
+        return Err(format!("{}: the kernel did not re-read the partition table", s.disk));
+    }
+    drop(d);
+    for _ in 0..10 {
+        if Path::new(&s.part).exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    Ok(())
+}
+
+/// The new deployment's kernel and stage-1 replace the installer on the FAT.
+/// Stage-1 finds a root labelled ps5root itself; cmdline.txt names any other.
+fn boot_files(root: &Path, fat: &str, label: &str) -> Res {
+    let deploy = fs::read_dir(root.join("ostree/deploy"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|os| fs::read_dir(os.path().join("deploy")).into_iter().flatten().flatten())
+        .map(|d| d.path())
+        .find(|p| p.is_dir())
+        .ok_or("no deployment in the new root")?;
+    let modules = deploy.join("usr/lib/modules");
+    let kernel = fs::read_dir(&modules)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|k| k.path().join("vmlinuz"))
+        .find(|k| k.exists())
+        .ok_or_else(|| format!("no kernel in {}", modules.display()))?;
+    let stage1 = deploy.join("usr/lib/ps5-boot/stage1.img");
+    log("FAT partition: the image's kernel and stage-1");
+    with_mounted(fat, |m| {
+        replace_files(m, &[(kernel, "bzImage"), (stage1, "initrd.img")])?;
+        if label != LABEL {
+            log(&format!("cmdline.txt: {}", set_root_arg(m, label)?));
+        }
+        Ok(())
+    })
+}
+
+pub fn install(s: &Drive, image: &str, r: &Root) -> Res {
+    let p = open(&s.part, "")?;
+    write_root(image, &s.part, p, r, true, |m| boot_files(m, &s.fat, &r.label))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    fn sfdisk(img: &Path, args: &[&str], input: &str) -> String {
+        let mut c = Command::new("sfdisk").args(args).arg(img).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        c.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        let o = c.wait_with_output().unwrap();
+        assert!(o.status.success());
+        String::from_utf8(o.stdout).unwrap()
+    }
+
+    #[test]
+    fn grows_to_the_end() {
+        let img = std::env::temp_dir().join(format!("ps5-grow-{}.img", std::process::id()));
+        fs::File::create(&img).unwrap().set_len(69 << 20).unwrap();
+        sfdisk(&img, &["--quiet"], "label: gpt\nstart=8192, size=131072, type=linux, name=ps5root\nstart=2048, size=6144, type=uefi, name=ps5boot\n");
+        fs::File::options().write(true).open(&img).unwrap().set_len(300 << 20).unwrap();
+        let s = Drive { disk: img.to_string_lossy().into(), part: String::new(), fat: String::new() };
+        grow(&s).unwrap();
+        sfdisk(&img, &["--verify"], "");
+        let dump = sfdisk(&img, &["--dump"], "");
+        let _ = fs::remove_file(&img);
+        // 300 MiB less 1 MiB for the backup GPT, from 4 MiB.
+        assert!(dump.contains("start=        8192, size=      604160,"), "{dump}");
+        assert!(dump.contains("last-lba: 614366"), "{dump}");
+    }
+}

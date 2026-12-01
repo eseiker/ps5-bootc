@@ -3,7 +3,10 @@ use crate::{disk, log, registry, sys};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-pub const ROOT_ARG: &str = "ps5boot.root=LABEL=ps5root-m2";
+/// The M.2 SSD's root: label= in ps5-install.txt, else ps5root-m2.
+fn root_arg() -> String {
+    format!("ps5boot.root=LABEL={}", conf_get(&conf(), "label").unwrap_or("ps5root-m2"))
+}
 
 pub fn data_dir() -> PathBuf {
     sys("/data/ps5-linux/")
@@ -13,7 +16,7 @@ fn write(name: &str, parts: &[&[u8]]) -> Result<(), String> {
     write_in(&data_dir(), name, parts)
 }
 
-fn write_in(dir: &Path, name: &str, parts: &[&[u8]]) -> Result<(), String> {
+pub fn write_in(dir: &Path, name: &str, parts: &[&[u8]]) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let (dst, tmp) = (dir.join(name), dir.join(format!("{name}.new")));
     let r = std::fs::write(&tmp, parts.concat())
@@ -28,7 +31,18 @@ fn write_in(dir: &Path, name: &str, parts: &[&[u8]]) -> Result<(), String> {
 /// The first line, with the M.2 SSD's root unless it names one.
 pub fn with_root(cmdline: &str) -> String {
     let line = cmdline.lines().next().unwrap_or("").trim();
-    if line.contains("ps5boot.root=") { format!("{line}\n") } else { format!("{line} {ROOT_ARG}\n").trim_start().to_string() }
+    if line.contains("ps5boot.root=") { format!("{line}\n") } else { format!("{line} {}\n", root_arg()).trim_start().to_string() }
+}
+
+/// The first line, booting the root label= has the installer make.
+fn with_label(cmdline: &str) -> String {
+    let line = cmdline.lines().next().unwrap_or("");
+    if conf_get(&conf(), "label").is_none() {
+        return with_root(line);
+    }
+    let root = root_arg();
+    let words: Vec<&str> = line.split_whitespace().filter(|a| !a.starts_with("ps5boot.root=")).chain([root.as_str()]).collect();
+    format!("{}\n", words.join(" "))
 }
 
 pub fn conf() -> Vec<String> {
@@ -46,7 +60,7 @@ fn install_conf() -> Result<(Vec<String>, String), String> {
     image.map(|i| (conf, i)).ok_or_else(|| "no image picked for the M.2 SSD (image= in ps5-install.txt)".into())
 }
 
-fn cpio(name: &str, data: &[u8]) -> Vec<u8> {
+pub fn cpio(name: &str, data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for (ino, mode, name, data) in [(1, 0o100600, name, data), (0, 0, "TRAILER!!!", &[][..])] {
         // ino, mode, uid, gid, nlink, mtime, filesize, 4 x dev, namesize, check
@@ -70,7 +84,7 @@ fn boot_ref(r: &str) -> String {
     }
 }
 
-fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
+pub fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
     let r = boot_ref(r);
     log(&format!("getting the boot files of {r}"));
     let files: HashMap<_, _> = registry::files(&r)?.into_iter().collect();
@@ -82,7 +96,7 @@ fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
     Ok(files)
 }
 
-fn settings(mut conf: Vec<String>) -> (String, Option<String>) {
+pub fn settings(mut conf: Vec<String>) -> (String, Option<String>) {
     let ssid = match conf.iter().find_map(|l| l.strip_prefix("wifi_ssid=")) {
         Some(s) => Some(s.to_string()),
         None => crate::wifi().map(|(s, psk)| {
@@ -125,6 +139,8 @@ pub fn refresh_settings() -> Result<(), String> {
     let (conf, _) = install_conf()?;
     let (settings, _) = settings(conf);
     write("initrd.img", &[&cpio("ps5-install.conf", settings.as_bytes()), rest])?;
+    let cmdline = std::fs::read_to_string(data_dir().join("cmdline.txt")).unwrap_or_default();
+    write("cmdline.txt", &[with_label(&cmdline).as_bytes()])?;
     log("installer settings from ps5-install.txt");
     Ok(())
 }
@@ -181,7 +197,8 @@ pub fn run(install: bool) -> Result<(), String> {
     write("bzImage", &[&files["bzImage"]])?;
     let old = std::fs::read_to_string(data_dir().join("cmdline.txt")).ok().filter(|s| !s.trim().is_empty());
     let new = files.get("cmdline.txt").map(|b| String::from_utf8_lossy(b).into_owned());
-    write("cmdline.txt", &[with_root(&old.or(new).unwrap_or_default()).as_bytes()])?;
+    let fit = if install { with_label } else { with_root };
+    write("cmdline.txt", &[fit(&old.or(new).unwrap_or_default()).as_bytes()])?;
     if let Some(v) = files.get("vram.txt").filter(|_| !data_dir().join("vram.txt").exists()) {
         write("vram.txt", &[v])?;
     }
@@ -202,7 +219,7 @@ pub fn run(install: bool) -> Result<(), String> {
 pub fn save_settings(args: &serde_json::Value) -> Result<(), String> {
     let path = data_dir().join("ps5-install.txt");
     let mut lines: Vec<String> = std::fs::read_to_string(&path).unwrap_or_default().lines().map(str::to_string).collect();
-    for key in ["image", "boot", "dryrun", "wifi_ssid", "wifi_psk"] {
+    for key in ["image", "boot", "dryrun", "wifi_ssid", "wifi_psk", "filesystem", "label"] {
         let v = match &args[key] {
             serde_json::Value::String(s) if key.starts_with("wifi") => s.clone(),
             serde_json::Value::String(s) if key == "image" => crate::images::normalize(s),
@@ -212,6 +229,12 @@ pub fn save_settings(args: &serde_json::Value) -> Result<(), String> {
         };
         if v.contains(['\n', '\r']) {
             return Err(format!("{key} has a line break"));
+        }
+        if key == "filesystem" && !["", "ext4", "btrfs", "xfs"].contains(&v.as_str()) {
+            return Err(format!("filesystem {v}: ext4, btrfs or xfs"));
+        }
+        if key == "label" && (v.len() > 12 || !v.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))) {
+            return Err(format!("label {v}: up to 12 letters, digits, -, _ or ."));
         }
         lines.retain(|l| l.split_once('=').is_none_or(|(k, _)| k.trim() != key));
         if !v.is_empty() {

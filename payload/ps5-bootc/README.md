@@ -14,7 +14,10 @@ older one that has no job running.
   registry) or typed in:
   - **USB drive**: writes the image's `ps5root` partition over the drive's,
     straight from ghcr.io, its first MiB last once the sha256 matches. The
-    FAT (with `cmdline.txt`) stays.
+    FAT (with `cmdline.txt`) stays. A btrfs or xfs root, which PS5 OS
+    cannot make, it empties instead and puts the newest kernel and
+    installer from `ps5-boot` on the FAT with `target=usb`: the next start
+    of Linux installs the image there.
   - **M.2 SSD**: puts the boot files into `/data/ps5-linux/`, where our
     loader looks when no USB drive has them. "Install an image" gets the kernel
     and the installer from `ghcr.io/eseiker/ps5-boot`; the next start of
@@ -26,10 +29,12 @@ older one that has no job running.
   `cmdline.txt` on the USB drive or in `/data/ps5-linux/`.
 
 The settings live in `/data/ps5-linux/ps5-install.txt` (`image=`, `boot=`,
-`dryrun=1`, `wifi_ssid=`, `wifi_psk=`).
+`dryrun=1`, `wifi_ssid=`, `wifi_psk=`, `filesystem=`, `label=`). The M.2
+SSD's root gets `label=`, and `/data/ps5-linux/cmdline.txt` boots it.
 
-It only opens `/dev/daNpM` nodes with the ext4 label `ps5root`, never
-whole disks, the internal SSD or the flash.
+It only opens `/dev/daNpM` nodes with an ext4, btrfs or xfs file system
+labelled `ps5root` (or one it emptied for the installer), never whole
+disks, the internal SSD or the flash.
 
 ## Build
 

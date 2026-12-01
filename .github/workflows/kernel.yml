@@ -112,7 +112,7 @@ jobs:
         run: |
           # Rootful, for the push step. sudo-rs drops -E: pass by name.
           sudo env "PATH=$PATH" PATCHES_REF="$PATCHES_REF" OGC_TAG="$OGC_TAG" KERNEL_IMAGE="$KERNEL_IMAGE" \
-            IMAGE_SOURCE="$IMAGE_SOURCE" RPM_RELEASE="$RPM_RELEASE" \
+            IMAGE_SOURCE="$IMAGE_SOURCE" RPM_RELEASE="$RPM_RELEASE" PS5_BOOTC_REPO="$GITHUB_REPOSITORY" \
             bash kernel/build.sh work/kernel
           sudo chown -R "$(id -u):$(id -g)" work
 

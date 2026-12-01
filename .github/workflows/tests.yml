@@ -81,9 +81,9 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
-      - name: M.2 installer on files
+      - name: M.2 and USB drive installer on files and loop devices
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs fdisk zstd >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs fdisk zstd dosfstools mtools >/dev/null
           cargo test --locked -- --include-ignored
         working-directory: install
         env:

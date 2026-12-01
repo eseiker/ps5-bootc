@@ -109,6 +109,29 @@ pub fn find(image: &str) -> Result<Blob, String> {
     layers(image, true)?.into_iter().next().ok_or_else(|| format!("{image} is not a disk image"))
 }
 
+/// owner/name on GitHub: PS5_BOOTC_REPO at build time (CI sets it, so a fork
+/// uses its own), else Cargo.toml's repository.
+pub fn repo() -> (String, String) {
+    let r = option_env!("PS5_BOOTC_REPO").unwrap_or(env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://github.com/"));
+    let (owner, name) = r.split_once('/').unwrap_or((r, ""));
+    (owner.to_lowercase(), name.to_string())
+}
+
+/// ghcr.io/<owner>/ps5-<name>
+pub fn ghcr(name: &str) -> String {
+    format!("ghcr.io/{}/ps5-{name}", repo().0)
+}
+
+/// What ps5-m2-install runs bootc install in (install/runtime).
+pub fn runtime() -> String {
+    ghcr("install-runtime:latest")
+}
+
+/// The first layer of an artifact named as it is, not as a disk image.
+pub fn find_layer(image: &str) -> Result<Blob, String> {
+    layers(image, false)?.into_iter().next().ok_or_else(|| format!("{image} has no layers"))
+}
+
 pub fn files(image: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
     layers(image, false)?
         .into_iter()

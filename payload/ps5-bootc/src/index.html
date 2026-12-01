@@ -76,6 +76,9 @@
     <select id="image" onchange="chosen[target] = imageValue(); otherBox()"></select>
     <input id="image-other" placeholder="ghcr.io/owner/ps5-name:tag" oninput="chosen[target] = imageValue()">
   </label>
+  <label id="fs-box">File system
+    <select id="filesystem" onchange="texts()"><option>ext4</option><option>btrfs</option><option>xfs</option></select>
+  </label>
 
   <div id="t-usb">
     <div class="dim note" id="usb-info"></div>
@@ -95,6 +98,7 @@
       <label><input type="checkbox" id="dryrun">Dry run: only try the network and ghcr.io, write nothing</label>
       <label>Wi-Fi name <input id="wifi-ssid" autocomplete="off"></label>
       <label>Wi-Fi password <input id="wifi-psk" type="password" autocomplete="off"></label>
+      <label>Root label <input id="label" placeholder="ps5root-m2" autocomplete="off"></label>
       <div class="dim note" id="wifi-info"></div>
       <button onclick="saveInstaller()">Save</button>
     </section>
@@ -225,7 +229,7 @@
     document.getElementsByName('m2').forEach(function (r) { r.checked = r.value == m; });
     $('c-install').className = 'choice' + (m == 'install' ? ' on' : '');
     $('c-keep').className = 'choice' + (m == 'keep' ? ' on' : '');
-    $('image-box').hidden = target == 'm2' && m == 'keep';
+    $('image-box').hidden = $('fs-box').hidden = target == 'm2' && m == 'keep';
     texts();
   }
   function texts() {
@@ -233,6 +237,7 @@
     $('usb-info').textContent = s.usb
       ? s.usb.dev + ', ' + s.usb.mib + ' MiB, now ' + (s.usb.image ? short(s.usb.image) : 'unknown (' + s.usb.image_error + ')') + '. Writes the image over the Linux on the USB drive; its boot files and cmdline.txt stay.'
       : 'No USB drive with Linux on it (' + s.usb_error + '). Write a disk image to one on a computer first, or install to the M.2 SSD.';
+    if (s.usb && v('filesystem') != 'ext4') $('usb-info').textContent += ' PS5 OS cannot make ' + v('filesystem') + ': it empties the root, and the next start of Linux installs the image (needs ethernet or a Wi-Fi).';
     var net = i.wifi_ssid ? 'the Wi-Fi ' + i.wifi_ssid : s.wifi ? 'the Wi-Fi ' + s.wifi + ' (from the PS5 settings)' : null;
     $('m2-info').textContent = mode == 'keep' ? ''
       : 'The installer needs ethernet' + (net ? ' or ' + net : '; or set a Wi-Fi under Advanced') + '.'
@@ -244,20 +249,21 @@
 
   function reinstall() {
     var image = imageValue() || (s.usb && s.usb.image);
-    if (confirm('ERASE Linux on ' + s.usb.dev + ' and install ' + image + '?')) run('reinstall', { image: imageValue() });
+    var fs = v('filesystem');
+    if (confirm('ERASE Linux on ' + s.usb.dev + ' and install ' + image + ' as ' + fs + '?')) run('reinstall', { image: imageValue(), filesystem: fs });
   }
   function dataBoot() {
     if (mode == 'keep') return run('data-boot', { install: false });
     var image = imageValue();
     if (!image) return alert('Pick an image.');
-    post('/api/settings', { image: image }).then(function (j) {
+    post('/api/settings', { image: image, filesystem: v('filesystem') }).then(function (j) {
       if (j.error) return;
       if (s.installer) status(); else run('data-boot', { install: true });
     });
   }
   function saveInstaller() {
     var ssid = v('wifi-ssid'), psk = v('wifi-psk');
-    post('/api/settings', { dryrun: $('dryrun').checked, wifi_ssid: ssid, wifi_psk: psk || (ssid ? null : '') }).then(function () { $('wifi-psk').value = ''; status(); });
+    post('/api/settings', { dryrun: $('dryrun').checked, wifi_ssid: ssid, wifi_psk: psk || (ssid ? null : ''), label: v('label').trim() }).then(function () { $('wifi-psk').value = ''; status(); });
   }
   function bootFiles() {
     post('/api/settings', { boot: v('boot-ref') }).then(function (j) { if (!j.error) run('boot-files', { ref: v('boot-ref') }); });
@@ -287,6 +293,8 @@
       chosen.m2 = i.image || DEFAULT;
       $('dryrun').checked = i.dryrun;
       $('wifi-ssid').value = i.wifi_ssid || '';
+      $('filesystem').value = i.filesystem || 'ext4';
+      $('label').value = i.label || '';
       $('boot-ref').value = i.boot || '';
       if (s.fat && !has('cmdline.txt')) $('which').value = 'usb/cmdline.txt';
       loadCmdline();

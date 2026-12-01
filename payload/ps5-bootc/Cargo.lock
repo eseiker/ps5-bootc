@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-bootc"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "ps5",
  "ps5-image",
@@ -296,7 +296,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-image"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ruzstd",
  "serde_json",

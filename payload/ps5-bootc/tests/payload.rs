@@ -227,6 +227,25 @@ fn payload() {
     assert!(log(&w).contains("does not fit"));
     assert!(read(&dev) == small);
 
+    eprintln!("=== btrfs: the installer in stage-1 makes it at the next start ===");
+    let mut btrfs = vec![0; 128 * MIB];
+    btrfs[0x10040..0x10048].copy_from_slice(b"_BHRfS_M");
+    btrfs[0x1012b..0x10132].copy_from_slice(b"ps5root");
+    usb(&btrfs);
+    assert_eq!(json("status")["usb"]["fs"], "btrfs");
+    assert!(job(&w, "reinstall", r#"{"image":"ghcr.io/eseiker/ps5-bazzite:latest","filesystem":"btrfs"}"#));
+    let now = read(&dev);
+    assert!(now.starts_with(b"ps5-bootc: ") && now[64..MIB].iter().all(|&b| b == 0) && now[MIB..] == btrfs[MIB..]);
+    assert_eq!(json("status")["usb"]["fs"], "pending");
+    assert!(read(&p("fs/mnt/usb0/bzImage")) == read(&p("in/bzImage")));
+    let initrd = read(&p("fs/mnt/usb0/initrd.img"));
+    let conf = String::from_utf8_lossy(&initrd[..512]);
+    assert!(conf.contains("image=ghcr.io/eseiker/ps5-bazzite:latest\nfilesystem=btrfs\ntarget=usb\n"), "{conf}");
+    assert!(initrd.ends_with(&read(&p("in/install.img"))));
+    assert!(!job(&w, "reinstall", r#"{"filesystem":"zfs"}"#));
+    fs::remove_file(p("fs/mnt/usb0/initrd.img")).unwrap();
+    usb(&orig);
+
     eprintln!("=== the USB drive's root ===");
     fs::write(p("fs/mnt/usb0/cmdline.txt"), "root=x\n").unwrap();
     assert!(json("status")["usb_root"].is_null());
@@ -283,6 +302,20 @@ fn payload() {
     assert_eq!(conf.lines().filter(|l| l.starts_with("time=")).count(), 1);
     let bad = ureq::post(format!("{API}settings")).header("Content-Type", "application/json").send(r#"{"wifi_ssid":"a\nb"}"#);
     assert!(matches!(bad, Err(ureq::Error::StatusCode(400))));
+
+    eprintln!("=== a file system and a label of its own ===");
+    post("settings", r#"{"filesystem":"btrfs","label":"ps5games"}"#);
+    assert_eq!(json("status")["install"]["label"], "ps5games");
+    assert!(!job(&w, "linux", "{}"));
+    let conf = settings("boot/install.img");
+    assert!(has(&conf, "filesystem=btrfs") && has(&conf, "label=ps5games"), "{conf}");
+    assert_eq!(data_cmdline().trim_end(), "mine ps5boot.root=LABEL=ps5games");
+    for bad in [r#"{"filesystem":"zfs"}"#, r#"{"label":"a b"}"#, r#"{"label":"much-too-long-a-label"}"#] {
+        let r = ureq::post(format!("{API}settings")).header("Content-Type", "application/json").send(bad);
+        assert!(matches!(r, Err(ureq::Error::StatusCode(400))), "{bad}");
+    }
+    post("settings", r#"{"filesystem":"","label":""}"#);
+    fs::write(p("fs/data/ps5-linux/cmdline.txt"), "ps5boot.root=LABEL=other mine\n").unwrap();
 
     eprintln!("=== updating the boot files: the USB drive and /data ===");
     let mut bz2 = read(&p("in/bzImage"));

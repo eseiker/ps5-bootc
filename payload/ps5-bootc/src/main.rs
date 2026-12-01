@@ -24,17 +24,7 @@ const VERSION: &str = match option_env!("PS5_BOOTC_VERSION") {
 };
 const LOADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps5-linux-loader.elf"));
 
-/// owner/name on GitHub; CI sets PS5_BOOTC_REPO, so a fork uses its own.
-fn repo() -> (String, String) {
-    let r = option_env!("PS5_BOOTC_REPO").unwrap_or(env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://github.com/"));
-    let (owner, name) = r.split_once('/').unwrap_or((r, ""));
-    (owner.to_lowercase(), name.to_string())
-}
-
-/// ghcr.io/<owner>/ps5-<name>
-pub fn ghcr(name: &str) -> String {
-    format!("ghcr.io/{}/ps5-{name}", repo().0)
-}
+pub use registry::{ghcr, repo};
 
 /// A file on the GitHub Pages site, or under PS5_BOOTC_SITE.
 pub fn site(file: &str) -> String {
@@ -257,7 +247,9 @@ fn handle(mut req: Request) {
             None => json_reply(404, json!({ "error": "no such file" })),
         },
         (Method::Post, "/api/file") => save_file(&arg("name"), args["text"].as_str().unwrap_or("")),
-        (Method::Post, "/api/reinstall") => start("reinstall", move || disk::reinstall(&images::normalize(args["image"].as_str().unwrap_or("")))),
+        (Method::Post, "/api/reinstall") => start("reinstall", move || {
+            disk::reinstall(&images::normalize(args["image"].as_str().unwrap_or("")), args["filesystem"].as_str().unwrap_or(""))
+        }),
         (Method::Post, "/api/settings") => match databoot::save_settings(&args) {
             Ok(()) => json_reply(200, json!({})),
             Err(e) => json_reply(400, json!({ "error": e })),
@@ -320,7 +312,7 @@ fn save_file(name: &str, text: &str) -> Resp {
 fn status() -> Value {
     let usb = disk::find_root().map(|r| {
         let image = disk::usb_image(&r);
-        json!({ "dev": r.dev, "mib": r.size >> 20, "image": image.as_ref().ok(), "image_error": image.err() })
+        json!({ "dev": r.dev, "mib": r.size >> 20, "fs": r.fs, "image": image.as_ref().ok(), "image_error": image.err() })
     });
     let data: Vec<String> = std::fs::read_dir(databoot::data_dir())
         .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
@@ -343,6 +335,8 @@ fn status() -> Value {
             "dryrun": databoot::conf_get(&conf, "dryrun").is_some_and(|d| d != "0"),
             "wifi_ssid": databoot::conf_get(&conf, "wifi_ssid"),
             "wifi_psk": databoot::conf_get(&conf, "wifi_psk").is_some(),
+            "filesystem": databoot::conf_get(&conf, "filesystem"),
+            "label": databoot::conf_get(&conf, "label"),
         },
         "usb_root": disk::fat_dir()
             .and_then(|d| std::fs::read_to_string(d.join("cmdline.txt")).ok())

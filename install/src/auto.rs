@@ -1,6 +1,7 @@
-//! The USB-less installer stage-1 runs (README). Exit 2: no network, stage-1 reboots.
-use crate::{LABEL, Res, disk_path, env, init, install, log, sysfs};
-use ps5_image::registry::find;
+//! The installer stage-1 runs (README): the M.2 SSD, or with target=usb
+//! the USB drive. Exit 2: no network, stage-1 reboots.
+use crate::{LABEL, Res, Root, disk_path, env, init, install, log, sysfs, usb};
+use ps5_image::registry::{find, find_layer};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -35,24 +36,35 @@ fn wait_for(secs: u32, there: impl Fn() -> bool) -> bool {
 }
 
 pub fn run(root: &str) -> Res {
-    // Booted from /data: no FAT to put a kernel on.
-    unsafe { std::env::set_var("PS5_M2_EFI", "none") };
     if let Ok(f) = File::create(LOG) {
         let _ = crate::LOG_FILE.set(f);
     }
     let path = env("PS5_M2_CONF").unwrap_or_else(|| CONF.into());
     let conf = fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
     let dry = get(&conf, "dryrun").is_some_and(|d| d != "0");
+    let usb = get(&conf, "target").as_deref() == Some("usb");
+    let label = get(&conf, "label").unwrap_or_else(|| if usb { usb::LABEL } else { LABEL }.into());
+    let r = Root::new(get(&conf, "filesystem").as_deref().unwrap_or("ext4"), &label, get(&conf, "runtime"))?;
+    let (fs, runtime) = (r.fs, &r.runtime);
     if dry {
         log("dryrun: the network and ghcr.io only; nothing is written");
-    } else if root != format!("LABEL={LABEL}") {
-        return Err(format!("ps5boot.root is {root}, not LABEL={LABEL}; not installing"));
+    } else if root != format!("LABEL={label}") && root != format!("PARTLABEL={}", if usb { usb::LABEL } else { LABEL }) {
+        return Err(format!("ps5boot.root is {root}, not LABEL={label}; not installing"));
+    }
+    if !usb {
+        // Booted from /data: no FAT to put a kernel on.
+        unsafe { std::env::set_var("PS5_M2_EFI", "none") };
     }
     let image = get(&conf, "image").ok_or("no image= in ps5-install.txt")?;
     load_modules();
-    if !dry {
-        prepare_disk(&image)?;
-    }
+    let target = match (dry, usb) {
+        (true, _) => None,
+        (false, true) => Some(prepare_usb()?),
+        (false, false) => {
+            prepare_disk(&image)?;
+            None
+        }
+    };
     if let Some(t) = get(&conf, "time").filter(|t| t.parse().is_ok_and(|t: u64| now() < t)) {
         if let Ok(o) = Command::new("date").args(["-u", "-s", &format!("@{t}")]).output() {
             log(&format!("clock set to {}", String::from_utf8_lossy(&o.stdout).trim()));
@@ -67,14 +79,31 @@ pub fn run(root: &str) -> Res {
         log(&format!("progress: http://{}:{PORT}/", addr.as_deref().unwrap_or("?")));
     }
     if dry {
-        if let Err(e) = find(&image) {
+        let found = find(&image).and_then(|_| if fs == "ext4" { Ok(()) } else { find_layer(runtime).map(|_| ()) });
+        if let Err(e) = found {
             offline(&format!("dryrun: could not look {image} up on ghcr.io: {e}"));
         }
         let via = wifi.filter(|w| *w == up).and(ssid).map_or(String::new(), |s| format!("the Wi-Fi {s} and "));
         log(&format!("dryrun: {via}ghcr.io work. Remove dryrun= and get the boot files again to install"));
         return Ok(());
     }
-    install(Some(&image), true, false).map_err(|e| format!("{e}; install failed, start the loader again to retry"))
+    let r = match &target {
+        Some(s) => usb::install(s, &image, &r),
+        None => install(Some(&image), true, false, &r),
+    };
+    r.map_err(|e| format!("{e}; install failed, start the loader again to retry"))
+}
+
+/// Only a USB drive the payload emptied, or one an earlier run left unlabelled.
+fn prepare_usb() -> Res<usb::Drive> {
+    let s = usb::find()?;
+    let (t, l) = blkid(&s.part)?;
+    if !unfinished(&t, &l) {
+        return Err(format!("{} has a {t} file system labelled '{l}'; not touching it", s.part));
+    }
+    log(&format!("installing to {}", s.part));
+    usb::grow(&s)?;
+    Ok(s)
 }
 
 fn me() -> std::path::PathBuf {
@@ -136,13 +165,24 @@ fn prepare_disk(image: &str) -> Res {
         wait_for(10, || Path::new(&part).exists());
         return Ok(());
     }
-    let out = Command::new("blkid").arg(&part).output().map_err(|e| format!("blkid: {e}"))?;
-    let out = String::from_utf8_lossy(&out.stdout);
-    match (tag(&out, "TYPE").as_str(), tag(&out, "LABEL").as_str()) {
-        ("", "") | ("ext4", "ps5root") => log(&format!("{part} holds an install that did not finish; installing again")),
-        (t, l) => return Err(format!("{part} has a {} filesystem labelled '{l}'; not touching it", if t.is_empty() { "?" } else { t })),
+    match blkid(&part)? {
+        (t, l) if unfinished(&t, &l) || (t == "ext4" && l == usb::LABEL) => log(&format!("{part} holds an install that did not finish; installing again")),
+        (t, l) => return Err(format!("{part} has a {t} file system labelled '{l}'; not touching it")),
     }
     Ok(())
+}
+
+/// Nothing there, or a root without its label yet.
+fn unfinished(t: &str, l: &str) -> bool {
+    l.is_empty() && ["?", "ext4", "btrfs", "xfs"].contains(&t)
+}
+
+/// (TYPE, LABEL), "?" for no TYPE.
+fn blkid(part: &str) -> Res<(String, String)> {
+    let out = Command::new("blkid").arg(part).output().map_err(|e| format!("blkid: {e}"))?;
+    let out = String::from_utf8_lossy(&out.stdout);
+    let t = tag(&out, "TYPE");
+    Ok((if t.is_empty() { "?".into() } else { t }, tag(&out, "LABEL")))
 }
 
 /// SSID in hex: any bytes. 64 hex digits: the key itself.

@@ -1,18 +1,26 @@
 [package]
 name = "ps5-image"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "Apache-2.0"
+repository = "https://github.com/eseiker/ps5-bootc"
 publish = false
 
 [[bin]]
 name = "ps5-m2-install"
 path = "src/main.rs"
+required-features = ["installer"]
+
+# The payload uses the library alone.
+[features]
+default = ["installer"]
+installer = ["dep:tar"]
 
 [dependencies]
 ruzstd = "0.9.1"
 serde_json = "1"
 sha2 = "0.10"
+tar = { version = "0.4", default-features = false, optional = true }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [profile.release]

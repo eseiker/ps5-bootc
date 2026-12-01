@@ -9,7 +9,12 @@ use std::path::PathBuf;
 pub struct Root {
     pub dev: PathBuf,
     pub size: u64,
+    /// ext4, btrfs, xfs, or "pending": Linux installs it at the next start.
+    pub fs: &'static str,
 }
+
+/// What reinstall() leaves on the root for the installer in stage-1: no file system.
+const PENDING: &[u8] = b"ps5-bootc: Linux installs the root here at its next start\n";
 
 #[cfg(target_vendor = "sie")]
 fn media_size(f: &File) -> Option<u64> {
@@ -27,9 +32,27 @@ fn media_size(f: &File) -> Option<u64> {
     f.metadata().ok().map(|m| m.len())
 }
 
-fn is_ps5root(sb: &[u8]) -> bool {
-    let s = &sb[1024..];
-    s[0x38] == 0x53 && s[0x39] == 0xef && s[0x78..0x88].split(|&b| b == 0).next() == Some(b"ps5root")
+/// The file system and its label, from the first 68 KiB.
+fn fs_label(b: &[u8]) -> Option<(&'static str, &[u8])> {
+    fn cut(l: &[u8]) -> &[u8] {
+        l.split(|&c| c == 0).next().unwrap_or_default()
+    }
+    if b[1024 + 0x38..1024 + 0x3a] == [0x53, 0xef] {
+        Some(("ext4", cut(&b[1024 + 0x78..1024 + 0x88])))
+    } else if &b[0x10040..0x10048] == b"_BHRfS_M" {
+        Some(("btrfs", cut(&b[0x1012b..0x1022b])))
+    } else if &b[..4] == b"XFSB" {
+        Some(("xfs", cut(&b[0x6c..0x78])))
+    } else {
+        None
+    }
+}
+
+fn ps5root(sb: &[u8]) -> Option<&'static str> {
+    if sb.starts_with(PENDING) {
+        return Some("pending");
+    }
+    fs_label(sb).filter(|(_, l)| *l == b"ps5root").map(|(fs, _)| fs)
 }
 
 pub fn find_root() -> Result<Root, String> {
@@ -38,12 +61,10 @@ pub fn find_root() -> Result<Root, String> {
         for p in 1..=8 {
             let dev = sys(&format!("/dev/da{d}p{p}"));
             let Ok(f) = File::open(&dev) else { continue };
-            let mut sb = [0u8; 4096];
-            if f.read_exact_at(&mut sb, 0).is_err() || !is_ps5root(&sb) {
-                continue;
-            }
+            let mut sb = vec![0u8; 0x11000];
+            let Some(fs) = f.read_exact_at(&mut sb, 0).ok().and_then(|_| ps5root(&sb)) else { continue };
             let size = media_size(&f).ok_or_else(|| format!("{}: no media size", dev.display()))?;
-            found.push(Root { dev, size });
+            found.push(Root { dev, size, fs });
         }
     }
     match found.len() {
@@ -73,7 +94,7 @@ pub fn usb_image(root: &Root) -> Result<String, String> {
     })
 }
 
-pub fn reinstall(image: &str) -> Result<(), String> {
+pub fn reinstall(image: &str, fs: &str) -> Result<(), String> {
     let root = find_root()?;
     let dev = root.dev.display().to_string();
     let image = match image {
@@ -87,6 +108,11 @@ pub fn reinstall(image: &str) -> Result<(), String> {
         if let Err(e) = saved {
             log(&format!("cannot save {LAST}: {e}"));
         }
+    }
+    match fs {
+        "" | "ext4" => {}
+        "btrfs" | "xfs" => return in_linux(&root, &image, fs),
+        _ => return Err(format!("filesystem {fs}: ext4, btrfs or xfs")),
     }
     let mut img = Image::new(&blob);
     let mut gpt = vec![0; 1 << 20];
@@ -107,5 +133,29 @@ pub fn reinstall(image: &str) -> Result<(), String> {
         return Err(format!("{dev}: the first MiB reads back differently"));
     }
     crate::toast(&format!("{image} is installed. Start Linux to boot it."));
+    Ok(())
+}
+
+/// PS5 OS cannot make these: the installer in stage-1 does, at the next start.
+fn in_linux(root: &Root, image: &str, fs: &str) -> Result<(), String> {
+    let dir = fat_dir().ok_or("the USB drive's FAT partition is not mounted")?;
+    crate::registry::find_layer(&crate::registry::runtime())?;
+    let files = crate::databoot::boot_files("")?;
+    let cmdline = std::fs::read_to_string(dir.join("cmdline.txt")).unwrap_or_default();
+    if let Some(r) = cmdline.split_whitespace().find(|a| a.starts_with("ps5boot.root=") && *a != "ps5boot.root=LABEL=ps5root") {
+        log(&format!("cmdline.txt has {r}: after the install, Linux starts from there, not from the USB drive"));
+    }
+    let conf = vec![format!("image={image}"), format!("filesystem={fs}"), "target=usb".into()];
+    let (settings, ssid) = crate::databoot::settings(conf);
+    let conf = crate::databoot::cpio("ps5-install.conf", settings.as_bytes());
+    crate::databoot::write_in(&dir, "bzImage", &[&files["bzImage"]])?;
+    crate::databoot::write_in(&dir, "initrd.img", &[&conf, &files["install.img"]])?;
+    let f = OpenOptions::new().read(true).write(true).open(&root.dev).map_err(|e| format!("{}: {e}", root.dev.display()))?;
+    let mut head = PENDING.to_vec();
+    head.resize(1 << 20, 0);
+    f.write_all_at(&head, 0).and_then(|_| f.sync_all()).map_err(|e| format!("{}: {e}", root.dev.display()))?;
+    let net = ssid.map_or(String::new(), |s| format!(" or in reach of the Wi-Fi {s}"));
+    log(&format!("Start Linux with the ethernet cable in{net}: it installs {image} on the USB drive as {fs}, then boots it."));
+    crate::toast(&format!("Start Linux to install {image} on the USB drive as {fs}."));
     Ok(())
 }
