@@ -20,7 +20,11 @@ ones naming a `uki`) and unified kernel images in `EFI/Linux`, in
 systemd-boot's order, so it also boots an ESP that bootc's composefs
 backend filled for systemd-boot; a UKI is split into kernel and initrd
 for the kexec. An entry without `root=` gets the first root (x86-64)
-partition of its disk, as systemd's gpt-auto would find it.
+partition of its disk, as systemd's gpt-auto would find it. While it
+lists entries it mounts file systems read-only without replaying their
+journals. The generic `kboot` binary also boots PCs in QEMU (`tests/kboot-qemu.sh`):
+as a UKI the UEFI firmware starts from an ESP, and through SYSLINUX
+under BIOS.
 
 Stage-1 shows a boot menu on the TV: every root's entries, the default
 one highlighted, booting it after 8 s without input. Any input stops the
