@@ -38,7 +38,7 @@ if [ -z "${STAGING:-}" ]; then
     echo "=== linux $LINUX_TAG ==="
     rm -rf "$W/linux"
     git clone -q --depth 1 --branch "$LINUX_TAG" "$LINUX_REPO" "$W/linux"
-    for p in "$W"/patches/*.patch; do
+    for p in "$W"/patches/*.patch "$HERE"/patches/*.patch; do
         echo "applying $(basename "$p")"
         git -C "$W/linux" apply --exclude=Makefile "$p"
     done
