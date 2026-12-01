@@ -1,5 +1,6 @@
 #[cfg(feature = "registry")]
 pub mod registry;
+pub mod kmod;
 pub mod root;
 
 use std::sync::OnceLock;

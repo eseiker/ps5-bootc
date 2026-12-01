@@ -3,7 +3,7 @@ name: tests
 on:
   push:
     branches: [main]
-    paths: ["kernel/**", "stage1/**", "disk/**", "build/rootfs/usr/libexec/ps5/ps5-grow-root", "install/**", "payload/**", "tests/**", ".github/workflows/tests.yml"]
+    paths: ["kernel/**", "stage1/**", "ps5boot/**", "disk/**", "build/rootfs/usr/libexec/ps5/ps5-grow-root", "install/**", "payload/**", "tests/**", ".github/workflows/tests.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -16,7 +16,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: kernel/*|stage1/*|disk/*|build/rootfs/usr/libexec/ps5/ps5-grow-root|install/*|payload/*|tests/*|.github/workflows/tests.yml
+      paths: kernel/*|stage1/*|ps5boot/*|disk/*|build/rootfs/usr/libexec/ps5/ps5-grow-root|install/*|payload/*|tests/*|.github/workflows/tests.yml
 
   kernel-pin:
     needs: changes

@@ -1,0 +1,29 @@
+#!/bin/sh
+# boot-efi.mount for the FAT stage-1 started from: ps5boot.efi= (UUID=,
+# PARTUUID=). None when it started from /data.
+efi=
+for a in $(cat /proc/cmdline); do
+    case "$a" in ps5boot.efi=*) efi="${a#ps5boot.efi=}" ;; esac
+done
+case "$efi" in
+    UUID=*) what="/dev/disk/by-uuid/${efi#UUID=}" ;;
+    PARTUUID=*) what="/dev/disk/by-partuuid/${efi#PARTUUID=}" ;;
+    /dev/*) what="$efi" ;;
+    *) exit 0 ;;
+esac
+cat > "$1/boot-efi.mount" <<UNIT
+# The loader's FAT partition, where the PS5 helpers look for its dumps.
+[Unit]
+Description=PS5 boot partition
+
+[Mount]
+What=$what
+Where=/boot/efi
+Type=vfat
+Options=umask=0077,shortname=winnt,nofail
+UNIT
+dev="$(systemd-escape --path --suffix=device "$what")"
+mkdir -p "$1/$dev.d"
+printf '[Unit]\nJobRunningTimeoutSec=30s\n' > "$1/$dev.d/10-ps5.conf"
+mkdir -p "$1/local-fs.target.wants"
+ln -sf ../boot-efi.mount "$1/local-fs.target.wants/boot-efi.mount"

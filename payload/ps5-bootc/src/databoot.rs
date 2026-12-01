@@ -53,17 +53,22 @@ pub fn write_in(dir: &Path, name: &str, parts: &[&[u8]]) -> Result<(), String> {
     r.map_err(|e| format!("{}: {e}", dst.display()))
 }
 
-/// The first line, with the M.2 SSD's root unless it names one.
+/// The loader reads one line: every word on it.
+pub fn one_line(cmdline: &str) -> String {
+    cmdline.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// One line, with the M.2 SSD's root unless it names one.
 pub fn with_root(cmdline: &str) -> String {
-    let line = cmdline.lines().next().unwrap_or("").trim();
+    let line = one_line(cmdline);
     if line.contains("ps5boot.root=") { format!("{line}\n") } else { format!("{line} {}\n", root_arg()).trim_start().to_string() }
 }
 
-/// The first line, booting the root label= has the installer make.
+/// One line, booting the root label= has the installer make.
 fn with_label(cmdline: &str) -> String {
-    let line = cmdline.lines().next().unwrap_or("");
+    let line = one_line(cmdline);
     if conf_get(&conf(), "label").is_none() {
-        return with_root(line);
+        return with_root(&line);
     }
     let root = root_arg();
     let words: Vec<&str> = line.split_whitespace().filter(|a| !a.starts_with("ps5boot.root=")).chain([root.as_str()]).collect();

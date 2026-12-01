@@ -423,6 +423,9 @@ fn payload() {
     eprintln!("=== saving /data's cmdline.txt without a root adds the M.2's ===");
     post("file?name=data/cmdline.txt", &text("quiet"));
     assert_eq!(data_cmdline().trim_end(), "quiet ps5boot.root=LABEL=ps5root-m2");
+    eprintln!("=== a word on a second line joins the first: the loader reads one ===");
+    post("file?name=data/cmdline.txt", &text("quiet\nps5boot.unbind\n"));
+    assert_eq!(data_cmdline(), "quiet ps5boot.unbind ps5boot.root=LABEL=ps5root-m2\n");
     post("file?name=data/cmdline.txt", &text(""));
     assert_eq!(data_cmdline().trim_end(), "ps5boot.root=LABEL=ps5root-m2");
     eprintln!("{}", log(&w));
