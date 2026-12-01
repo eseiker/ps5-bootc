@@ -1,12 +1,12 @@
 #!/bin/bash
 # ps5-bootc-install install on a loop disk, through the runtime from ghcr.io:
-# btrfs on ostree, then (with a third image, one with systemd-boot) ext4 on
+# ostree: btrfs on ostree. composefs (an image with systemd-boot): ext4 on
 # composefs to an M.2 SSD's layout, whose entries go to init's ESP.
-# Usage: sudo env PS5_BOOTC_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-bootc-install> <image> [<composefs image>]
+# Usage: sudo env PS5_BOOTC_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-bootc-install> ostree|composefs <image>
 set -euo pipefail
 BIN="$(realpath "$1")"
-IMAGE="$2"
-CFS_IMAGE="${3:-}"
+BACKEND="$2"
+IMAGE="$3"
 W="$(mktemp -d)"
 LOOP=
 cleanup() {
@@ -27,28 +27,28 @@ disk() {
 }
 
 mkdir "$W/m"
-disk $'label: gpt\ntype=linux, name=ps5root-m2'
-PS5_BOOTC_INSTALL_PART="${LOOP}p1" PS5_BOOTC_INSTALL_EFI=none "$BIN" install --filesystem btrfs --label ps5btrfs --yes "$IMAGE"
-[ "$(blkid -o value -s TYPE "${LOOP}p1")" = btrfs ]
-[ "$(blkid -o value -s LABEL "${LOOP}p1")" = ps5btrfs ]
-mount "${LOOP}p1" "$W/m"
-entry="$(cat "$W"/m/boot/loader/entries/*.conf)"
-echo "$entry"
-grep -q '^options .*root=LABEL=ps5btrfs ' <<<"$entry"
-grep -q '^options .*rootflags=compress=zstd:1' <<<"$entry"
-[ -d "$W/m/boot/efi" ]
-deploy="$(echo "$W"/m/ostree/deploy/*/deploy/*.0)"
-ls "$deploy"/usr/lib/modules/*/vmlinuz "$deploy/usr/lib/ps5-boot/stage1.img"
-getfattr -n security.selinux "$deploy/usr/bin/bash" | grep -q system_u
-umount "$W/m"
-[ ! -e /run/ps5-install-runtime ]
-echo "=== bootc install to btrfs ok ==="
+if [ "$BACKEND" = ostree ]; then
+    disk $'label: gpt\ntype=linux, name=ps5root-m2'
+    PS5_BOOTC_INSTALL_PART="${LOOP}p1" PS5_BOOTC_INSTALL_EFI=none "$BIN" install --filesystem btrfs --label ps5btrfs --yes "$IMAGE"
+    [ "$(blkid -o value -s TYPE "${LOOP}p1")" = btrfs ]
+    [ "$(blkid -o value -s LABEL "${LOOP}p1")" = ps5btrfs ]
+    mount "${LOOP}p1" "$W/m"
+    entry="$(cat "$W"/m/boot/loader/entries/*.conf)"
+    echo "$entry"
+    grep -q '^options .*root=LABEL=ps5btrfs ' <<<"$entry"
+    grep -q '^options .*rootflags=compress=zstd:1' <<<"$entry"
+    [ -d "$W/m/boot/efi" ]
+    deploy="$(echo "$W"/m/ostree/deploy/*/deploy/*.0)"
+    ls "$deploy"/usr/lib/modules/*/vmlinuz "$deploy/usr/lib/ps5-boot/stage1.img"
+    getfattr -n security.selinux "$deploy/usr/bin/bash" | grep -q system_u
+    umount "$W/m"
+    [ ! -e /run/ps5-install-runtime ]
+    echo "=== bootc install to btrfs ok ==="
+    exit 0
+fi
 
-[ -n "$CFS_IMAGE" ] || exit 0
 # PS5 OS's first 32 MiB, then init's GPT at LBA 65537, which only the PS5
 # kernel reads: addpart stands in for it, libblkid sees no partition table.
-losetup -d "$LOOP"
-rm -f "$W/disk.img"
 truncate -s 40G "$W/disk.img"
 printf 'PS5 OS' | dd of="$W/disk.img" conv=notrunc status=none
 LOOP="$(losetup -P --show -f "$W/disk.img")"
@@ -63,7 +63,7 @@ done
 udevadm settle 2>/dev/null || sleep 1
 [ -z "$(blkid -p -o value -s PTTYPE "$LOOP")" ]
 "$BIN" udev "$(basename "$LOOP")p2" | tee /dev/stderr | grep -qx 'ID_PART_ENTRY_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
-PS5_BOOTC_INSTALL_DISK="$LOOP" PS5_BOOTC_INSTALL_EFI=none "$BIN" install --backend composefs --label ps5cfs --yes "$CFS_IMAGE"
+PS5_BOOTC_INSTALL_DISK="$LOOP" PS5_BOOTC_INSTALL_EFI=none "$BIN" install --backend composefs --label ps5cfs --yes "$IMAGE"
 [ "$(blkid -o value -s TYPE "${LOOP}p1")" = ext4 ]
 [ "$(blkid -o value -s LABEL "${LOOP}p1")" = ps5cfs ]
 [ "$(blkid -o value -s TYPE "${LOOP}p2")" = vfat ]
