@@ -174,17 +174,13 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq btrfs-progs attr dosfstools >/dev/null
           PS5_BOOTC_REPO="$GITHUB_REPOSITORY" cargo build --quiet --release --locked -p ps5-bootc-install
-          owner="${GITHUB_REPOSITORY_OWNER,,}"
-          image="ghcr.io/$owner/ps5-fedora-base:latest"
-          if [ "$BACKEND" = composefs ]; then
-            # A small bootc image with systemd-boot, which the composefs backend installs.
-            image="ghcr.io/$owner/ps5-install-test:fedora-bootc-45-systemd-boot"
-            if ! skopeo inspect --raw "docker://$image" >/dev/null 2>&1; then
-              printf 'FROM quay.io/fedora/fedora-bootc:45\nRUN dnf -y install systemd-boot-unsigned && dnf clean all\n' |
-                sudo podman build -q -t "$image" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -f - .
-              echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
-              sudo podman push "$image"
-            fi
+          # A small bootc image with systemd-boot, which the composefs backend installs.
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-install-test:fedora-bootc-45-systemd-boot"
+          if ! skopeo inspect --raw "docker://$image" >/dev/null 2>&1; then
+            printf 'FROM quay.io/fedora/fedora-bootc:45\nRUN dnf -y install systemd-boot-unsigned && dnf clean all\n' |
+              sudo podman build -q -t "$image" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -f - .
+            echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+            sudo podman push "$image"
           fi
           sudo env PS5_BOOTC_INSTALL_RUNTIME="$RUNTIME" bash tests/bootc-test.sh target/release/ps5-bootc-install "$BACKEND" "$image"
 
