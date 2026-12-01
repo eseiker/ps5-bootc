@@ -152,7 +152,7 @@ fn in_linux(root: &Root, image: &str, fs: &str) -> Result<(), String> {
     }
     let conf = vec![format!("image={image}"), format!("filesystem={fs}"), "target=usb".into()];
     let (settings, ssid) = crate::databoot::settings(conf);
-    let conf = crate::databoot::cpio("ps5-install.conf", settings.as_bytes());
+    let conf = crate::databoot::cpio(crate::databoot::INITRD_CONF, settings.as_bytes());
     crate::databoot::write_in(&dir, "bzImage", &[&files["bzImage"]])?;
     crate::databoot::write_in(&dir, "initrd.img", &[&conf, &files["install.img"]])?;
     let f = OpenOptions::new().read(true).write(true).open(&root.dev).map_err(|e| format!("{}: {e}", root.dev.display()))?;

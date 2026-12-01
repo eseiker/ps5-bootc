@@ -41,7 +41,8 @@ line. Reboots kexec into stage-1, so they stay in Linux; `sudo systemctl
 reboot ps5` is a firmware reboot, back to the PS5 OS.
 
 The loader (`ps5-linux-loader.elf`) is built daily from upstream main,
-with `payload/loader`'s patches (look in `/data/ps5-linux/`, pass the
+with `payload/loader`'s patches (look in `/data/ps5-linux/` or the payload's
+`data_dir=`, pass the
 Bluetooth pairings and Wi-Fi/GPU firmware on). The `ps5-bootc` payload
 has it built in and starts it from a web UI in the PS5 browser (also at
 `http://<PS5>:8085/`), which also reinstalls the USB drive, sets up booting
@@ -101,11 +102,11 @@ runs) can make the root btrfs or xfs instead, as `bootc install` does:
 it gets a small runtime (`ghcr.io/<owner>/ps5-install-runtime`: Fedora,
 bootc, mkfs) into RAM and runs `bootc install to-filesystem` there, which
 pulls the image itself straight onto the disk. btrfs gets
-`compress=zstd:1`. `runtime=` in `ps5-install.txt` (or `PS5_M2_RUNTIME`)
+`compress=zstd:1`. `runtime=` in the payload's `/data/ps5-bootc.conf` (or `PS5_M2_RUNTIME`)
 picks another runtime, e.g. a pull request's `:pr-<n>`.
 
 The root's label is `ps5root` on the USB drive and `ps5root-m2` on the SSD
-unless `--label` or `label=` in `ps5-install.txt` names another (up to 16
+unless `--label` or `label=` in `/data/ps5-bootc.conf` names another (up to 16
 characters on ext4, 12 on xfs); the installer then points `ps5boot.root=`
 in `cmdline.txt` at it.
 
@@ -124,7 +125,8 @@ The root can live on the M.2 SSD; stage-1 finds it by
 
 Then in the `ps5-bootc` payload, Install Linux → M.2 SSD → "Keep the Linux
 on the M.2 SSD" puts the kernel and stage-1 from `ghcr.io/eseiker/ps5-boot`
-into `/data/ps5-linux/`, where our loader looks when no USB drive has them, and
+into `/data/ps5-linux/` (Advanced → "Folder without a USB drive" picks another
+under `/data`), where our loader looks when no USB drive has them, and
 the USB drive can come out.
 
 ### With nothing but the PS5

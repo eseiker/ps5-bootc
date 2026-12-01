@@ -265,7 +265,12 @@ fn payload() {
     fs::remove_dir_all(p("fs/mnt/usb0")).unwrap();
     let install = r#"{"install":true}"#;
     assert!(!job(&w, "data-boot", install));
-    post("file?name=data/ps5-install.txt", &text("# ps5-install\nimage=ghcr.io/x/old\nmine=1"));
+    eprintln!("=== the old ps5-install.txt moves to /data/ps5-bootc.conf ===");
+    fs::create_dir_all(p("fs/data/ps5-linux")).unwrap();
+    fs::write(p("fs/data/ps5-linux/ps5-install.txt"), "# ps5-install\nimage=ghcr.io/x/old\nmine=1\n").unwrap();
+    assert_eq!(json("status")["install"]["image"], "ghcr.io/x/old");
+    assert!(!p("fs/data/ps5-linux/ps5-install.txt").exists());
+    assert!(get("file?name=ps5-bootc.conf").unwrap().contains("mine=1"));
     post("settings", r#"{"image":"ps5-aurora","wifi_ssid":"net","wifi_psk":"secret"}"#);
     assert_eq!(json("status")["install"]["image"], "ghcr.io/eseiker/ps5-aurora");
     post("settings", r#"{"image":" ghcr.io/x/y:t "}"#);
@@ -282,7 +287,7 @@ fn payload() {
         let (initrd, inst) = (read(&p("fs/data/ps5-linux/initrd.img")), read(&p(installer)));
         let (front, back) = initrd.split_at(initrd.len() - inst.len());
         assert!(back == inst, "the installer is not at the end of initrd.img");
-        cpio_file(&w, front, "ps5-install.conf")
+        cpio_file(&w, front, "ps5-bootc-install.conf")
     };
     let conf = settings("in/install.img");
     eprintln!("{conf}");
@@ -300,11 +305,11 @@ fn payload() {
     assert_eq!(data_cmdline().trim_end(), "ps5boot.root=LABEL=other mine");
     assert_eq!(fs::read_to_string(p("fs/data/ps5-linux/vram.txt")).unwrap(), "0x10\n");
 
-    eprintln!("=== Start Linux: the settings from ps5-install.txt as it is now ===");
+    eprintln!("=== Start Linux: the settings as they are now ===");
     post("settings", r#"{"dryrun":true,"boot":"pr-7","wifi_ssid":"","wifi_psk":""}"#);
     assert_eq!(json("status")["install"]["dryrun"], true);
     assert!(!job(&w, "linux", "{}"));
-    assert!(log(&w).contains("installer settings from ps5-install.txt"));
+    assert!(log(&w).contains("installer settings from /data/ps5-bootc.conf"));
     let conf = settings("boot/install.img");
     assert!(has(&conf, "dryrun=1") && !conf.contains("wifi_psk"));
     assert_eq!(conf.lines().filter(|l| l.starts_with("time=")).count(), 1);
@@ -323,6 +328,33 @@ fn payload() {
         assert!(matches!(r, Err(ureq::Error::StatusCode(400))), "{bad}");
     }
     post("settings", r#"{"filesystem":"","label":""}"#);
+
+    eprintln!("=== another folder for the boot files, and the loader looks there ===");
+    for bad in [r#"{"data_dir":"/tmp/x"}"#, r#"{"data_dir":"/data/../x"}"#, r#"{"data_dir":"/data/a b"}"#] {
+        let r = ureq::post(format!("{API}settings")).header("Content-Type", "application/json").send(bad);
+        assert!(matches!(r, Err(ureq::Error::StatusCode(400))), "{bad}");
+    }
+    post("settings", r#"{"data_dir":"/data/linux2"}"#);
+    assert_eq!(json("status")["data_dir"], "/data/linux2/");
+    assert!(job(&w, "data-boot", "{}"));
+    assert!(read(&p("boot/bzImage")) == read(&p("fs/data/linux2/bzImage")));
+    let mut elf = b"\x7fELF".to_vec();
+    elf.extend(random(100));
+    elf.extend(b"PS5BOOTC_DATA_DIR=/data/ps5-linux/");
+    elf.resize(elf.len() + 192 - 34, 0);
+    elf.extend(b"rest");
+    reg.with(|s| s.loader = elf.clone());
+    let loader = std::net::TcpListener::bind("127.0.0.1:9021").unwrap();
+    assert!(job(&w, "linux", "{}"));
+    let mut sent = Vec::new();
+    loader.accept().unwrap().0.read_to_end(&mut sent).unwrap();
+    assert_eq!(sent.len(), elf.len());
+    assert!(sent.windows(32).any(|w| w == b"PS5BOOTC_DATA_DIR=/data/linux2/\0"));
+    assert!(sent.ends_with(b"\0rest") && !sent.windows(10).any(|w| w == b"ps5-linux/"));
+    reg.with(|s| s.loader.clear());
+    drop(loader);
+    post("settings", r#"{"data_dir":""}"#);
+    assert_eq!(json("status")["data_dir"], "/data/ps5-linux/");
     fs::write(p("fs/data/ps5-linux/cmdline.txt"), "ps5boot.root=LABEL=other mine\n").unwrap();
 
     eprintln!("=== updating the boot files: the USB drive and /data ===");
@@ -374,7 +406,7 @@ fn payload() {
     drop(payload);
     fs::remove_dir_all(p("fs/data")).unwrap();
     let _payload = serve(&w, None);
-    post("file?name=data/ps5-install.txt", &text(&format!("image=ghcr.io/x/y\nboot={boot}")));
+    post("file?name=ps5-bootc.conf", &text(&format!("image=ghcr.io/x/y\nboot={boot}")));
     let ok = job(&w, "data-boot", install);
     eprintln!("{}", log(&w));
     assert!(ok);

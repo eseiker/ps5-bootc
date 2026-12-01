@@ -1,14 +1,21 @@
 diff --git a/source/loader.c b/source/loader.c
-index 4f5d799..82b69ee 100644
+index 4f5d799..93bc079 100644
 --- a/source/loader.c
 +++ b/source/loader.c
-@@ -16,6 +16,9 @@ const char *file_paths[] = {
+@@ -12,10 +12,16 @@
+ #include <sys/mman.h>
+ #include <sys/stat.h>
+ 
++// ps5-bootc: without a USB drive, boot from the console's own storage.
++// Stage-1 there finds the root on the M.2 SSD. The ps5-bootc payload puts
++// its data_dir= after the marker before it sends the loader.
++char ps5bootc_data_dir[192] = "PS5BOOTC_DATA_DIR=/data/ps5-linux/";
++
+ const char *file_paths[] = {
      "/mnt/usb0/",           "/mnt/usb1/",           "/mnt/usb2/",
      "/mnt/usb3/",           "/mnt/usb0/PS5/Linux/", "/mnt/usb1/PS5/Linux/",
      "/mnt/usb2/PS5/Linux/", "/mnt/usb3/PS5/Linux/",
-+    // ps5-bootc: without a USB drive, boot from the console's own storage.
-+    // Stage-1 there finds the root on the M.2 SSD.
-+    "/data/ps5-linux/",
++    ps5bootc_data_dir + sizeof("PS5BOOTC_DATA_DIR=") - 1,
  };
  
  long find_and_get_size_of_file(const char *filename, char *found_path);

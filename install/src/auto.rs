@@ -10,7 +10,8 @@ use std::process::{Command, Stdio, exit};
 use std::thread::sleep;
 use std::time::Duration;
 
-const CONF: &str = "/ps5-install.conf";
+/// The payload's settings; the second from payloads before 0.2.8.
+const CONF: [&str; 2] = ["/ps5-bootc-install.conf", "/ps5-install.conf"];
 const MODULES: &str = "/installer";
 pub const LOG: &str = "/tmp/ps5-install.log";
 const WPA_LOG: &str = "/tmp/wpa.log";
@@ -39,7 +40,7 @@ pub fn run(root: &str) -> Res {
     if let Ok(f) = File::create(LOG) {
         let _ = crate::LOG_FILE.set(f);
     }
-    let path = env("PS5_M2_CONF").unwrap_or_else(|| CONF.into());
+    let path = env("PS5_M2_CONF").unwrap_or_else(|| CONF.into_iter().find(|c| Path::new(c).exists()).unwrap_or(CONF[0]).into());
     let conf = fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
     let dry = get(&conf, "dryrun").is_some_and(|d| d != "0");
     let usb = get(&conf, "target").as_deref() == Some("usb");
@@ -55,7 +56,7 @@ pub fn run(root: &str) -> Res {
         // Booted from /data: no FAT to put a kernel on.
         unsafe { std::env::set_var("PS5_M2_EFI", "none") };
     }
-    let image = get(&conf, "image").ok_or("no image= in ps5-install.txt")?;
+    let image = get(&conf, "image").ok_or("no image= in the installer settings")?;
     load_modules();
     let target = match (dry, usb) {
         (true, _) => None,

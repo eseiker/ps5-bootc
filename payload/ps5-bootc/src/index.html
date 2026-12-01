@@ -53,7 +53,7 @@
   <div class="dim">Boot order:</div>
   <ol>
     <li id="o-usb"><b>USB drive</b> <span class="dim"></span></li>
-    <li id="o-data"><b>/data/ps5-linux</b> <span class="dim"></span></li>
+    <li id="o-data"><b class="data-dir"></b> <span class="dim"></span></li>
   </ol>
   <button id="linux" onclick="startLinux()">Start Linux</button>
 </section>
@@ -104,14 +104,17 @@
     </section>
     <section>
       <h2>Boot files</h2>
-      <div class="dim note">Kernel, stage-1 and installer from <span id="boot-repo"></span>: latest is from main, pr-N from a pull request. Updating writes them to the USB drive and /data/ps5-linux; cmdline.txt and vram.txt stay.</div>
+      <div class="dim note">Kernel, stage-1 and installer from <span id="boot-repo"></span>: latest is from main, pr-N from a pull request. Updating writes them to the USB drive and <span class="data-dir"></span>; cmdline.txt and vram.txt stay.</div>
       <label>Tag <input id="boot-ref" placeholder="latest"></label>
       <button id="boot-files" onclick="bootFiles()">Update boot files</button>
+      <label>Folder without a USB drive <input id="data-dir" placeholder="/data/ps5-linux/" autocomplete="off"></label>
+      <div class="dim note">Under /data. The files already there stay: get the boot files again after a change.</div>
+      <button onclick="saveDataDir()">Save folder</button>
     </section>
     <section>
       <h2>Kernel command line</h2>
       <select id="which" onchange="loadCmdline()">
-        <option value="data/cmdline.txt">/data/ps5-linux/cmdline.txt</option>
+        <option value="data/cmdline.txt"></option>
         <option value="usb/cmdline.txt">cmdline.txt on the USB drive</option>
       </select>
       <textarea id="cmdline"></textarea>
@@ -241,7 +244,7 @@
     var net = i.wifi_ssid ? 'the Wi-Fi ' + i.wifi_ssid : s.wifi ? 'the Wi-Fi ' + s.wifi + ' (from the PS5 settings)' : null;
     $('m2-info').textContent = mode == 'keep' ? ''
       : 'The installer needs ethernet' + (net ? ' or ' + net : '; or set a Wi-Fi under Advanced') + '.'
-        + (s.installer ? ' The installer is in /data/ps5-linux already: saving changes the image it installs.' : '')
+        + (s.installer ? ' The installer is in ' + s.data_dir + ' already: saving changes the image it installs.' : '')
         + (i.dryrun ? ' Dry run is on (Advanced): it writes nothing.' : '');
     $('data-boot').textContent = mode == 'keep' ? 'Get the boot files' : s.installer ? 'Save' : 'Get the installer';
     $('wifi-info').textContent = 'No name: ' + (s.wifi ? 'the PS5\'s Wi-Fi ' + s.wifi : 'ethernet only') + '. Takes effect when Linux starts.' + (i.wifi_psk ? ' A password is saved; leave it empty to keep it.' : '');
@@ -265,6 +268,9 @@
     var ssid = v('wifi-ssid'), psk = v('wifi-psk');
     post('/api/settings', { dryrun: $('dryrun').checked, wifi_ssid: ssid, wifi_psk: psk || (ssid ? null : ''), label: v('label').trim() }).then(function () { $('wifi-psk').value = ''; status(); });
   }
+  function saveDataDir() {
+    post('/api/settings', { data_dir: v('data-dir').trim() }).then(function () { status(); loadCmdline(); });
+  }
   function bootFiles() {
     post('/api/settings', { boot: v('boot-ref') }).then(function (j) { if (!j.error) run('boot-files', { ref: v('boot-ref') }); });
   }
@@ -287,6 +293,8 @@
     $('o-data').lastElementChild.textContent = !has('bzImage') ? '· empty'
       : '· ' + (s.installer ? 'installs ' + short(i.image) + (i.dryrun ? ' (dry run)' : '') : 'M.2 SSD');
     $('which').options[1].disabled = !s.fat;
+    $('which').options[0].textContent = s.data_dir + 'cmdline.txt';
+    document.querySelectorAll('.data-dir').forEach(function (e) { e.textContent = s.data_dir; });
     if (first) {
       $('boot-repo').textContent = PREFIX + 'boot';
       chosen.usb = (s.usb && s.usb.image) || DEFAULT;
@@ -296,6 +304,7 @@
       $('filesystem').value = i.filesystem || 'ext4';
       $('label').value = i.label || '';
       $('boot-ref').value = i.boot || '';
+      $('data-dir').value = s.data_dir == '/data/ps5-linux/' ? '' : s.data_dir;
       if (s.fat && !has('cmdline.txt')) $('which').value = 'usb/cmdline.txt';
       loadCmdline();
       mode = s.installer || !has('bzImage') ? 'install' : 'keep';

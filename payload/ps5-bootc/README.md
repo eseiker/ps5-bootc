@@ -6,9 +6,10 @@ ps5-payload-manager: it opens its page in the PS5 browser, also at
 older one that has no job running.
 
 - **Start Linux** shows what boots: the USB drive when it has the boot files,
-  else `/data/ps5-linux/`. It sends ps5-linux-loader, built in, to the ELF
-  loader on port 9021, after writing the installer's settings into
-  `/data/ps5-linux/initrd.img` if it has the installer.
+  else `/data/ps5-linux/` (`data_dir=`). It sends ps5-linux-loader, built in,
+  to the ELF loader on port 9021, with `data_dir=` put after the loader's
+  `PS5BOOTC_DATA_DIR=` marker, after writing the installer's settings into
+  `initrd.img` there if it has the installer.
 - **Install Linux**, the image picked from those on ghcr.io
   (names from `.github/images.json`, published on Pages; tags from the
   registry) or typed in:
@@ -18,19 +19,22 @@ older one that has no job running.
     cannot make, it empties instead and puts the newest kernel and
     installer from `ps5-boot` on the FAT with `target=usb`: the next start
     of Linux installs the image there.
-  - **M.2 SSD**: puts the boot files into `/data/ps5-linux/`, where our
+  - **M.2 SSD**: puts the boot files into `data_dir=`, where our
     loader looks when no USB drive has them. "Install an image" gets the kernel
     and the installer from `ghcr.io/eseiker/ps5-boot`; the next start of
     Linux installs the image to an M.2 SSD that has no Linux yet. "Keep the
     Linux on the M.2 SSD" gets the kernel and stage-1 alone.
 - **Advanced**: the installer's dry run and Wi-Fi (else the one PS5 OS
   uses), the `ps5-boot` tag (`latest`, `pr-<n>` or a full ref) and updating
-  the boot files on the USB drive and in `/data/ps5-linux/` to it, and
-  `cmdline.txt` on the USB drive or in `/data/ps5-linux/`.
+  the boot files on the USB drive and in `data_dir=` to it, the folder
+  itself, and `cmdline.txt` on the USB drive or in `data_dir=`.
 
-The settings live in `/data/ps5-linux/ps5-install.txt` (`image=`, `boot=`,
-`dryrun=1`, `wifi_ssid=`, `wifi_psk=`, `filesystem=`, `label=`). The M.2
-SSD's root gets `label=`, and `/data/ps5-linux/cmdline.txt` boots it.
+The settings live in `/data/ps5-bootc.conf` (`image=`, `boot=`, `dryrun=1`,
+`wifi_ssid=`, `wifi_psk=`, `filesystem=`, `label=`, `data_dir=`); an old
+`/data/ps5-linux/ps5-install.txt` moves there once. `data_dir=` defaults to
+`/data/ps5-linux/` and must be under `/data/`. The installer gets them as
+`/ps5-bootc-install.conf` at the front of `initrd.img`. The M.2 SSD's root
+gets `label=`, and `cmdline.txt` in `data_dir=` boots it.
 
 It only writes `/dev/daNpM` nodes with an ext4, btrfs or xfs file system
 labelled `ps5root` (or one it emptied for the installer), or else the GPT

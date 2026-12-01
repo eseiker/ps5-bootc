@@ -282,7 +282,11 @@ fn handle(mut req: Request) {
 
 fn file_path(name: &str) -> Option<PathBuf> {
     match name {
-        "data/cmdline.txt" | "data/ps5-install.txt" => Some(databoot::data_dir().join(&name[5..])),
+        "data/cmdline.txt" => Some(databoot::data_dir().join("cmdline.txt")),
+        "ps5-bootc.conf" => {
+            databoot::conf();
+            Some(databoot::conf_path())
+        }
         "usb/cmdline.txt" => disk::fat_dir().map(|d| d.join("cmdline.txt")),
         _ => None,
     }
@@ -328,6 +332,7 @@ fn status() -> Value {
         "usb_error": usb.err(),
         "fat": disk::fat_dir(),
         "data": data,
+        "data_dir": databoot::data_dir_str(),
         "installer": databoot::has_installer(),
         "install": {
             "image": databoot::conf_get(&conf, "image"),
@@ -373,6 +378,25 @@ fn start(name: &'static str, f: impl FnOnce() -> Result<(), String> + Send + 'st
     json_reply(200, json!({ "started": name }))
 }
 
+/// The loader looks in the path after its marker when no USB drive has the boot files.
+pub fn with_data_dir(mut elf: Vec<u8>, dir: &str) -> Vec<u8> {
+    const MARK: &[u8] = b"PS5BOOTC_DATA_DIR=";
+    let Some(at) = elf.windows(MARK.len()).position(|w| w == MARK).map(|p| p + MARK.len()) else {
+        if dir != databoot::DATA_DIR {
+            log(&format!("this loader always looks in {}, not {dir}", databoot::DATA_DIR));
+        }
+        return elf;
+    };
+    let end = (at + 192 - MARK.len()).min(elf.len());
+    if dir.len() >= end - at {
+        log(&format!("{dir} does not fit the loader"));
+        return elf;
+    }
+    elf[at..end].fill(0);
+    elf[at..at + dir.len()].copy_from_slice(dir.as_bytes());
+    elf
+}
+
 fn start_linux() -> Result<(), String> {
     if let Err(e) = databoot::refresh_settings() {
         log(&format!("installer settings left as they were: {e}"));
@@ -381,6 +405,7 @@ fn start_linux() -> Result<(), String> {
     if !elf.starts_with(b"\x7fELF") {
         return Err("ps5-linux-loader is not an ELF file".into());
     }
+    let elf = with_data_dir(elf, &databoot::data_dir_str());
     let mut sock = None;
     for _ in 0..20 {
         match TcpStream::connect("127.0.0.1:9021") {

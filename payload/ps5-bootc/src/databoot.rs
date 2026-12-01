@@ -1,15 +1,40 @@
-//! /data/ps5-linux/: where our loader looks when no USB drive has the boot files.
+//! data_dir= (/data/ps5-linux/): where our loader looks when no USB drive has the boot files.
 use crate::{disk, log, registry, sys};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// The M.2 SSD's root: label= in ps5-install.txt, else ps5root-m2.
+pub const DATA_DIR: &str = "/data/ps5-linux/";
+/// The installer's settings inside initrd.img; stage-1 also reads the old name.
+pub const INITRD_CONF: &str = "ps5-bootc-install.conf";
+const OLD_INITRD_CONF: &[u8] = b"ps5-install.conf";
+
+/// The M.2 SSD's root: label= in the settings, else ps5root-m2.
 fn root_arg() -> String {
     format!("ps5boot.root=LABEL={}", conf_get(&conf(), "label").unwrap_or("ps5root-m2"))
 }
 
+/// The settings: /data/ps5-bootc.conf.
+pub fn conf_path() -> PathBuf {
+    sys("/data/ps5-bootc.conf")
+}
+
+/// What the loader can take: under /data/, at most 173 bytes (its buffer), plain characters.
+pub fn valid_data_dir(d: &str) -> bool {
+    d.starts_with("/data/")
+        && d.len() < 173
+        && !d.split('/').any(|c| c == ".." || c == ".")
+        && d.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_./".contains(&c))
+}
+
+/// data_dir= in the settings, with a slash at the end.
+pub fn data_dir_str() -> String {
+    let conf = conf();
+    let d = conf_get(&conf, "data_dir").filter(|d| valid_data_dir(d)).unwrap_or(DATA_DIR);
+    format!("{}/", d.trim_end_matches('/'))
+}
+
 pub fn data_dir() -> PathBuf {
-    sys("/data/ps5-linux/")
+    sys(&data_dir_str())
 }
 
 fn write(name: &str, parts: &[&[u8]]) -> Result<(), String> {
@@ -46,7 +71,15 @@ fn with_label(cmdline: &str) -> String {
 }
 
 pub fn conf() -> Vec<String> {
-    let text = std::fs::read_to_string(data_dir().join("ps5-install.txt")).unwrap_or_default();
+    let path = conf_path();
+    let old = sys(DATA_DIR).join("ps5-install.txt");
+    if !path.exists() && old.exists() {
+        match std::fs::rename(&old, &path) {
+            Ok(()) => log(&format!("moved {} to {}", old.display(), path.display())),
+            Err(e) => log(&format!("{}: {e}", old.display())),
+        }
+    }
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
     text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && l.contains('=')).map(str::to_string).collect()
 }
 
@@ -57,7 +90,7 @@ pub fn conf_get<'a>(conf: &'a [String], key: &str) -> Option<&'a str> {
 fn install_conf() -> Result<(Vec<String>, String), String> {
     let conf = conf();
     let image = conf_get(&conf, "image").map(str::to_string);
-    image.map(|i| (conf, i)).ok_or_else(|| "no image picked for the M.2 SSD (image= in ps5-install.txt)".into())
+    image.map(|i| (conf, i)).ok_or_else(|| "no image picked for the M.2 SSD (image= in /data/ps5-bootc.conf)".into())
 }
 
 pub fn cpio(name: &str, data: &[u8]) -> Vec<u8> {
@@ -121,7 +154,7 @@ fn after_settings(b: &[u8]) -> Option<&[u8]> {
         let h = b.get(p..p + 110).filter(|h| h.starts_with(b"070701"))?;
         let (size, namesize) = (hex(h, 6)?, hex(h, 11)?);
         let name = b.get(p + 110..p + 109 + namesize)?;
-        if p == 0 && name != b"ps5-install.conf" {
+        if p == 0 && name != INITRD_CONF.as_bytes() && name != OLD_INITRD_CONF {
             return None;
         }
         p = (p + 110 + namesize).next_multiple_of(4) + size;
@@ -138,10 +171,10 @@ pub fn refresh_settings() -> Result<(), String> {
     let Some(rest) = after_settings(&initrd) else { return Ok(()) };
     let (conf, _) = install_conf()?;
     let (settings, _) = settings(conf);
-    write("initrd.img", &[&cpio("ps5-install.conf", settings.as_bytes()), rest])?;
+    write("initrd.img", &[&cpio(INITRD_CONF, settings.as_bytes()), rest])?;
     let cmdline = std::fs::read_to_string(data_dir().join("cmdline.txt")).unwrap_or_default();
     write("cmdline.txt", &[with_label(&cmdline).as_bytes()])?;
-    log("installer settings from ps5-install.txt");
+    log("installer settings from /data/ps5-bootc.conf");
     Ok(())
 }
 
@@ -161,7 +194,7 @@ pub fn update(r: &str) -> Result<(), String> {
         match after_settings(&old) {
             Some(_) => {
                 let (settings, _) = settings(install_conf()?.0);
-                write("initrd.img", &[&cpio("ps5-install.conf", settings.as_bytes()), &files["install.img"]])?;
+                write("initrd.img", &[&cpio(INITRD_CONF, settings.as_bytes()), &files["install.img"]])?;
             }
             None => write("initrd.img", &[&files["initrd.img"]])?,
         }
@@ -169,7 +202,7 @@ pub fn update(r: &str) -> Result<(), String> {
         places += 1;
     }
     if places == 0 {
-        return Err("no USB drive and nothing in /data/ps5-linux to update".into());
+        return Err(format!("no USB drive and nothing in {} to update", data_dir_str()));
     }
     crate::toast("Boot files updated.");
     Ok(())
@@ -179,7 +212,7 @@ pub fn has_installer() -> bool {
     std::fs::read(data_dir().join("initrd.img")).is_ok_and(|b| after_settings(&b).is_some())
 }
 
-/// The boot files from ps5-boot; `install`: with the installer for the image= in ps5-install.txt.
+/// The boot files from ps5-boot; `install`: with the installer for image= in the settings.
 pub fn run(install: bool) -> Result<(), String> {
     let conf = conf();
     let files = boot_files(conf_get(&conf, "boot").unwrap_or(""))?;
@@ -188,7 +221,7 @@ pub fn run(install: bool) -> Result<(), String> {
         let (conf, image) = install_conf()?;
         let text;
         (text, ssid) = settings(conf);
-        write("initrd.img", &[&cpio("ps5-install.conf", text.as_bytes()), &files["install.img"]])?;
+        write("initrd.img", &[&cpio(INITRD_CONF, text.as_bytes()), &files["install.img"]])?;
         Some(image)
     } else {
         write("initrd.img", &[&files["initrd.img"]])?;
@@ -208,8 +241,9 @@ pub fn run(install: bool) -> Result<(), String> {
     };
     let net = ssid.map_or(String::new(), |s| format!(" or in reach of the Wi-Fi {s}"));
     log(&format!(
-        "The boot files and the installer for {image} are in /data/ps5-linux. Start Linux with the ethernet cable in{net}: \
-         if the M.2 SSD has no Linux yet, it ERASES the SSD, installs the image and boots it."
+        "The boot files and the installer for {image} are in {}. Start Linux with the ethernet cable in{net}: \
+         if the M.2 SSD has no Linux yet, it ERASES the SSD, installs the image and boots it.",
+        data_dir_str()
     ));
     crate::toast("Boot files ready. Start Linux to install to the M.2 SSD.");
     Ok(())
@@ -217,9 +251,10 @@ pub fn run(install: bool) -> Result<(), String> {
 
 /// The installer's settings from the page; a key it leaves out stays as it is.
 pub fn save_settings(args: &serde_json::Value) -> Result<(), String> {
-    let path = data_dir().join("ps5-install.txt");
+    conf();
+    let path = conf_path();
     let mut lines: Vec<String> = std::fs::read_to_string(&path).unwrap_or_default().lines().map(str::to_string).collect();
-    for key in ["image", "boot", "dryrun", "wifi_ssid", "wifi_psk", "filesystem", "label"] {
+    for key in ["image", "boot", "dryrun", "wifi_ssid", "wifi_psk", "filesystem", "label", "data_dir"] {
         let v = match &args[key] {
             serde_json::Value::String(s) if key.starts_with("wifi") => s.clone(),
             serde_json::Value::String(s) if key == "image" => crate::images::normalize(s),
@@ -236,12 +271,16 @@ pub fn save_settings(args: &serde_json::Value) -> Result<(), String> {
         if key == "label" && (v.len() > 12 || !v.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))) {
             return Err(format!("label {v}: up to 12 letters, digits, -, _ or ."));
         }
+        if key == "data_dir" && !v.is_empty() && !valid_data_dir(&v) {
+            return Err(format!("folder {v}: under /data/, letters, digits, -, _, . or /"));
+        }
         lines.retain(|l| l.split_once('=').is_none_or(|(k, _)| k.trim() != key));
         if !v.is_empty() {
             lines.push(format!("{key}={v}"));
         }
     }
-    write("ps5-install.txt", &[lines.iter().map(|l| format!("{l}\n")).collect::<String>().as_bytes()])?;
+    let dir = path.parent().unwrap_or(Path::new("/"));
+    write_in(dir, "ps5-bootc.conf", &[lines.iter().map(|l| format!("{l}\n")).collect::<String>().as_bytes()])?;
     log(&format!("saved {}", path.display()));
     Ok(())
 }
