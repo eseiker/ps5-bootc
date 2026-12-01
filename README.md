@@ -19,7 +19,8 @@ Rust), which finds the root, picks a BLS entry and kexecs into it.
 Stage-1 shows a boot menu on the TV: every root's entries, the default
 one highlighted, booting it after 8 s without input. Any input stops the
 countdown; Up/Down (keyboard or d-pad) choose, Enter, cross or options
-boot, `c` on a keyboard opens a shell. Input: USB keyboards, a DualSense
+boot, `c` on a keyboard opens a shell; the last item reboots into the
+PS5 OS. Input: USB keyboards, a DualSense
 by cable, or by Bluetooth (press its PS button) when it is paired in the
 PS5 OS or in Linux. For it stage-1 loads amdgpu, so starts take a few
 seconds longer. There is no menu with `ps5boot.entry=` (also the
@@ -46,6 +47,7 @@ The FAT is mounted at `/boot/efi`; updates never touch it. In
   the SSD. New partitions (disk images, `ps5-m2-install init`) are root
   (x86-64).
 - Any other argument is added to the deployment's, for one-off arguments.
+  Lasting ones belong in `build/rootfs/usr/lib/bootc/kargs.d/10-ps5.toml`.
 
 At each start stage-1 writes every root's entries (on the USB drive and
 the M.2 SSD) to `ps5boot-entries.txt` next to the boot files on the FAT.
@@ -53,13 +55,17 @@ The payload's Start Linux offers them, and its pick goes to the loader as
 `ps5boot.root=` and `ps5boot.entry=` for that start only; `cmdline.txt`
 stays. Without a USB drive there is no list, only the default and its
 rollback.
-  Lasting ones belong in `build/rootfs/usr/lib/bootc/kargs.d/10-ps5.toml`.
 - `ps5boot.menu=` sets the menu's countdown in seconds; `0`: no menu.
 - `ps5boot.shell` opens a shell in stage-1 (serial console only).
+- `ps5boot.hop=0`: after the menu, kexec the entry directly instead of
+  through its deployment's stage-1 (for finding why the console then has
+  no picture).
 
 Keep the file: without it the loader falls back to its built-in command
 line. Reboots kexec into stage-1, so they stay in Linux; `sudo systemctl
-reboot ps5` is a firmware reboot, back to the PS5 OS.
+reboot ps5` is a firmware reboot, back to the PS5 OS. `entry=`, `root=`
+and `menu=` after `systemctl reboot` count as `ps5boot.` ones for that
+start, e.g. `sudo systemctl reboot entry=2` boots the rollback.
 
 The loader (`ps5-linux-loader.elf`) is built daily from upstream main,
 with `payload/loader`'s patches (look in `/data/ps5-linux/` or the payload's
