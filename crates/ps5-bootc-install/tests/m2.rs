@@ -84,7 +84,7 @@ fn blkid(w: &Work, tag: &str, img: &str) -> String {
 #[test]
 #[ignore = "needs root"]
 fn m2() {
-    let w = Work::new("ps5-m2-test");
+    let w = Work::new("ps5-bootc-install-test");
     let p = |rel: &str| w.p(rel);
 
     eprintln!("=== init refuses a drive PS5 OS never formatted ===");
