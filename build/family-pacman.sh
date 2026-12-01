@@ -56,8 +56,8 @@ relink_bootc() {
 ensure_first_user_setup() {
     # Disk images come from `bootc install`, which writes no user, and
     # arch-bootc has no installer that would. A desktop with its own
-    # first-boot setup asks for one; elsewhere ps5-first-user does, on
-    # the console. Same choice as in family-rpm.sh.
+    # first-boot setup asks for one; elsewhere systemd-homed does, on the
+    # console. Same choice as in family-rpm.sh.
     pacman -Q gdm gnome-initial-setup plasma-setup 2>/dev/null || true
     if pacman -Q gdm gnome-initial-setup >/dev/null 2>&1; then
         echo "first user: GDM runs gnome-initial-setup"
@@ -68,14 +68,14 @@ ensure_first_user_setup() {
         echo "first user: plasma-setup"
         return
     fi
-    echo "first user: ps5-first-user on the console"
+    echo "first user: systemd-homed on the console"
     # The first user is an admin through wheel, and Arch's base has no sudo.
     upgrade_base
     pacman -S --noconfirm --needed sudo
     echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/10-ps5-wheel
     chmod 0440 /etc/sudoers.d/10-ps5-wheel
     visudo -cf /etc/sudoers.d/10-ps5-wheel
-    install_first_user_prompt
+    use_homed_firstboot wheel
 }
 
 ps5_kver() {

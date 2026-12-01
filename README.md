@@ -119,11 +119,12 @@ stock kernel back in.
 
 `arch` and `debian` get the same files as one `linux-ps5` package (pacman,
 .deb) that conflicts with their stock kernels. Neither has a desktop:
-wired network and SSH, and first boot asks for a user on the console.
+wired network and SSH, and first boot asks for a user on the console
+(systemd-homed's firstboot prompt).
 `alt-onyx` gets them as `kernel-image-ps5`, an rpm that conflicts with
 ALT's kernels and is essential to apm. Onyx has GNOME but no
-gnome-initial-setup, so it too asks for the first user on the console,
-before GDM starts.
+gnome-initial-setup, so systemd-homed asks for the first user on the
+console too, before GDM starts.
 
 ## Install
 

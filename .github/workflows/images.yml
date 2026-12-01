@@ -183,6 +183,24 @@ jobs:
           echo "$out"
           echo "$out" | grep -q -e 'ps5-platform.*conflicts' -e '^no stock kernel-core in the enabled repos$'
 
+      - name: Check the first-user prompt
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: |
+          conf=/usr/lib/systemd/system/systemd-homed-firstboot.service.d/10-ps5.conf
+          group="$(sudo podman run --rm "$IMAGE:latest" sed -n 's/.*--member-of=\([^ ]*\)$/\1/p' "$conf" 2>/dev/null || true)"
+          if [ -z "$group" ]; then echo "no systemd-homed first-user prompt"; exit 0; fi
+          # Boot the image as a container: homed must make a user that
+          # logins see, in the group sudo lets in.
+          cid="$(sudo podman run -d --privileged --systemd=always "$IMAGE:latest" /sbin/init)"
+          trap 'sudo podman rm -f "$cid" >/dev/null' EXIT
+          sudo podman exec "$cid" bash -ec "
+            for i in \$(seq 60); do systemctl is-active -q systemd-homed && break; sleep 1; done
+            systemctl status --no-pager systemd-homed-firstboot.service || true
+            NEWPASSWORD=ps5-ci-Passw0rd homectl create ps5ci --storage=directory --enforce-password-policy=no --member-of=$group
+            getent passwd ps5ci
+            id -nG ps5ci | tr ' ' '\n' | grep -qx $group"
+
       - name: Push
         if: github.event_name != 'pull_request'
         env:

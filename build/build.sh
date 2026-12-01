@@ -14,14 +14,26 @@ case " ${ID:-} ${ID_LIKE:-} " in
         exit 1
         ;;
 esac
-# For bases with no first-boot setup of their own: ps5-first-user on tty1.
-install_first_user_prompt() {
-    install -D -m 0755 /ctx/first-user/ps5-first-user /usr/libexec/ps5/ps5-first-user
-    install -D -m 0644 /ctx/first-user/ps5-first-user.service \
-        /usr/lib/systemd/system/ps5-first-user.service
-    mkdir -p /usr/lib/systemd/system/multi-user.target.wants
-    ln -sf ../ps5-first-user.service \
-        /usr/lib/systemd/system/multi-user.target.wants/ps5-first-user.service
+# For bases with no first-boot setup of their own: systemd-homed asks for the
+# first user on the console, before getty and the display manager start.
+# <admin-group>: the group sudo lets in.
+use_homed_firstboot() {
+    local unit=/usr/lib/systemd/system/systemd-homed-firstboot.service cmd
+    [ -f "$unit" ] || { echo "no $unit" >&2; exit 1; }
+    cmd="$(sed -n 's/^ExecStart=//p' "$unit")"
+    [ -n "$cmd" ] || { echo "no ExecStart in $unit" >&2; exit 1; }
+    # homectl skips once there is a regular user, so ask on every boot until
+    # then: an image's first boot is not always detected as one.
+    mkdir -p "$unit.d"
+    printf '[Unit]\nConditionFirstBoot=\n\n[Service]\nExecStart=\nExecStart=%s --member-of=%s\n' \
+        "$cmd" "$1" > "$unit.d/10-ps5.conf"
+    systemctl enable systemd-homed.service systemd-homed-firstboot.service
+    # Logging in as a homed user needs both.
+    grep -qs pam_systemd_home /etc/pam.d/* ||
+        { echo "no pam_systemd_home in /etc/pam.d" >&2; exit 1; }
+    grep -qE '^passwd:.*[[:space:]]systemd' /etc/nsswitch.conf ||
+        { echo "no nss-systemd for passwd in /etc/nsswitch.conf" >&2; exit 1; }
+    getent group "$1" >/dev/null || { echo "no group $1" >&2; exit 1; }
 }
 # Some bases' dracut config adds VM display drivers the PS5 kernel does not
 # build (debian-bootc), and dracut fails on a missing add_drivers module.
