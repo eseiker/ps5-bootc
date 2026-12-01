@@ -96,14 +96,15 @@ jobs:
       - uses: actions/checkout@v5
       - name: Ubuntu's kernel, QEMU, busybox
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 busybox-static e2fsprogs zstd kmod >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 busybox-static e2fsprogs zstd kmod \
+            systemd-ukify systemd-boot-efi dosfstools mtools >/dev/null
           image="$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-[0-9]/ {print $2}')"
           mkdir -p work/debs work/kernel && cd work/debs
           apt-get download -qq "$image" "${image/image/modules}"
           for d in *.deb; do dpkg-deb -x "$d" ../kernel; done
           sudo chmod -R a+r ../kernel/boot
           [ -w /dev/kvm ] || sudo chmod 666 /dev/kvm
-      - name: kboot boots an entry through its menu, on fb0 and through KMS
+      - name: kboot boots entries through its menu (fb0, KMS) and UKIs from an ESP
         run: |
           RUSTFLAGS="-C target-feature=+crt-static" cargo build --locked --release -p kboot --target x86_64-unknown-linux-gnu
           KVM=1 bash tests/kboot-qemu.sh target/x86_64-unknown-linux-gnu/release/kboot work/kernel work/shots
@@ -113,9 +114,27 @@ jobs:
           name: kboot-menu
           path: work/shots
 
+  # bootc's composefs backend installs systemd-boot this way; kboot machines have no EFI.
+  bootctl-no-efi:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    container: quay.io/fedora/fedora:45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: |
+          dnf install -y -q systemd systemd-boot-unsigned
+          test ! -e /sys/firmware/efi
+          mkdir /esp
+          SYSTEMD_RELAX_ESP_CHECKS=1 SYSTEMD_IN_CHROOT=0 bootctl install --root / --esp-path /esp
+          find /esp -type f
+          test -f /esp/EFI/systemd/systemd-bootx64.efi && test -f /esp/loader/loader.conf
+
   tests-ok:
     if: always()
-    needs: [changes, kernel-pin, stage1, disk, ps5-bootc, crates, kboot-qemu]
+    needs: [changes, kernel-pin, stage1, disk, ps5-bootc, crates, kboot-qemu, bootctl-no-efi]
     runs-on: ubuntu-26.04
     steps:
       - run: |
