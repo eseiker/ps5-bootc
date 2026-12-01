@@ -7,7 +7,7 @@ on:
     - cron: "0 0 * * *"
   push:
     branches: [main]
-    paths: [".github/workflows/loader.yml", ".github/images.json", "payload/**", "crates/ps5-common/**", "crates/ps5-registry/**"]
+    paths: [".github/workflows/loader.yml", ".github/images.json", "payload/**", "crates/ps5-bootc-common/**", "crates/ps5-bootc-registry/**"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -41,7 +41,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: payload/*|crates/ps5-common/*|crates/ps5-registry/*|.github/images.json|.github/workflows/loader.yml
+      paths: payload/*|crates/ps5-bootc-common/*|crates/ps5-bootc-registry/*|.github/images.json|.github/workflows/loader.yml
 
   build:
     needs: changes
@@ -69,10 +69,10 @@ jobs:
           sha="$(git -C loader rev-parse HEAD)"
           # --long: v2.6-0-g<sha> on a tag, so the commit count always comes before the hash.
           version="$(git -C loader describe --tags --long --always)-ps5-bootc.$GITHUB_RUN_NUMBER"
-          rsha="$(git -C self log -1 --format=%H -- payload crates/ps5-common crates/ps5-registry .github/images.json .github/workflows/loader.yml)"
+          rsha="$(git -C self log -1 --format=%H -- payload crates/ps5-bootc-common crates/ps5-bootc-registry .github/images.json .github/workflows/loader.yml)"
           # Cargo.toml's version + this workflow's run: a new loader, built in, makes a new run.
           rversion="$(sed -n 's/^version = "\(.*\)"/\1/p' self/payload/Cargo.toml | head -1)+$GITHUB_RUN_NUMBER-g${rsha:0:7}"
-          rdate="$( { git -C self log -1 --format=%cs -- payload crates/ps5-common crates/ps5-registry .github/images.json; git -C loader log -1 --format=%cs; } | sort | tail -1)"
+          rdate="$( { git -C self log -1 --format=%cs -- payload crates/ps5-bootc-common crates/ps5-bootc-registry .github/images.json; git -C loader log -1 --format=%cs; } | sort | tail -1)"
           sdk="$SDK"
           [ -n "$sdk" ] || sdk="$(gh release view -R "$SDK_REPO" --json tagName -q .tagName)"
           [ -n "$sdk" ]

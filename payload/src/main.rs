@@ -11,8 +11,8 @@ mod loader;
 mod ps5os;
 mod settings;
 
-use ps5_common::{cmdline, conf, entries};
-use ps5_registry::{self as registry, CANCEL};
+use ps5_bootc_common::{cmdline, conf, entries};
+use ps5_bootc_registry::{self as registry, CANCEL};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::{IpAddr, TcpStream, UdpSocket};
@@ -241,7 +241,7 @@ fn save_file(name: &str, text: &str) -> Resp {
         _ if text.ends_with('\n') || text.is_empty() => text.to_string(),
         _ => format!("{text}\n"),
     };
-    match ps5_common::replace(&path, text.as_bytes()) {
+    match ps5_bootc_common::replace(&path, text.as_bytes()) {
         Ok(()) => {
             log(&format!("saved {}", path.display()));
             json_reply(200, json!({}))

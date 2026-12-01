@@ -1,10 +1,10 @@
 //! The M.2 SSD: its partition table (init) and an install onto it.
 use crate::root::{Root, write_root};
 use crate::{BLKRRPART, Dev, Res, confirm, env, log, mounted, open, replace_files, set_root_arg, sysfs};
-use ps5_common::cmdline;
-use ps5_common::gpt::{self, crc32, put};
-use ps5_common::root::M2_ROOT;
-use ps5_registry::{find, find_layer, ghcr};
+use ps5_bootc_common::cmdline;
+use ps5_bootc_common::gpt::{self, crc32, put};
+use ps5_bootc_common::root::M2_ROOT;
+use ps5_bootc_registry::{find, find_layer, ghcr};
 use serde_json::Value;
 use std::fs::{self, File};
 use std::io::Read;
@@ -20,7 +20,7 @@ const ENTRIES: u64 = 32;
 const ENTRY_SECTORS: u64 = ENTRIES * 128 / 512;
 
 pub fn disk_path() -> String {
-    env("PS5_M2_DISK").unwrap_or_else(|| "/dev/nvme0n1".into())
+    env("PS5_BOOTC_INSTALL_DISK").unwrap_or_else(|| "/dev/nvme0n1".into())
 }
 
 fn open_disk() -> Res<(Dev, u64)> {
@@ -123,7 +123,7 @@ pub fn init(yes: bool) -> Res {
     }
     log("done. Now boot PS5 OS once and check that it does not ask to format the M.2 SSD");
     log("(if it does, do not format: the SSD is not usable this way). Then boot Linux");
-    log("from the USB drive again and run: sudo ps5-m2-install install");
+    log("from the USB drive again and run: sudo ps5-bootc-install install");
     Ok(())
 }
 
@@ -155,7 +155,7 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
         }
         return Ok(());
     }
-    let part = match env("PS5_M2_PART") {
+    let part = match env("PS5_BOOTC_INSTALL_PART") {
         Some(p) => p,
         None => {
             open_disk()?;
@@ -165,15 +165,17 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
     if fs::metadata(&part).is_ok_and(|m| m.file_type().is_block_device())
         && sysfs(&part, "uevent").is_none_or(|u| !u.lines().any(|l| l == format!("PARTNAME={M2_ROOT}")))
     {
-        return Err(format!("{part} is not the partition ps5-m2-install init makes. Run: sudo ps5-m2-install init"));
+        return Err(format!(
+            "{part} is not the partition ps5-bootc-install init makes. Run: sudo ps5-bootc-install init"
+        ));
     }
-    let p = open(&part, "run: sudo ps5-m2-install init")?;
-    let efi = env("PS5_M2_EFI").unwrap_or_else(|| "/boot/efi".into());
+    let p = open(&part, "run: sudo ps5-bootc-install init")?;
+    let efi = env("PS5_BOOTC_INSTALL_EFI").unwrap_or_else(|| "/boot/efi".into());
     let efi = (efi != "none").then_some(efi);
     let kver = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_string();
-    let kdir = PathBuf::from(env("PS5_M2_MODULES").unwrap_or_else(|| format!("/usr/lib/modules/{kver}")));
+    let kdir = PathBuf::from(env("PS5_BOOTC_INSTALL_MODULES").unwrap_or_else(|| format!("/usr/lib/modules/{kver}")));
     if let Some(efi) = &efi {
-        if env("PS5_M2_EFI").is_none() && !mounted(efi) {
+        if env("PS5_BOOTC_INSTALL_EFI").is_none() && !mounted(efi) {
             return Err(format!("the FAT partition is not mounted at {efi}"));
         }
         // Stage-1 runs the FAT's kernel, and it has to see the SSD.
@@ -193,7 +195,7 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
 
     log(&format!("FAT partition: kernel and stage-1 of {kver}, {}=LABEL={}", cmdline::ROOT, root.label));
     let efi = Path::new(&efi);
-    let stage1 = env("PS5_M2_STAGE1").unwrap_or_else(|| "/usr/lib/ps5-boot/stage1.img".into());
+    let stage1 = env("PS5_BOOTC_INSTALL_STAGE1").unwrap_or_else(|| "/usr/lib/ps5-boot/stage1.img".into());
     replace_files(efi, &[(kdir.join("vmlinuz"), "bzImage"), (PathBuf::from(stage1), "initrd.img")])?;
     let line = set_root_arg(efi, &root.label)?;
     unsafe { libc::sync() };

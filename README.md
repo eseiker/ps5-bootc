@@ -50,7 +50,7 @@ The FAT is mounted at `/boot/efi`; updates never touch it. In
   when that finds a root that boots. With no root by that name stage-1
   boots the first GPT partition that has BLS entries, by type: XBOOTLDR
   (`/boot` on its own), ESP, root (x86-64), Linux data; USB drives before
-  the SSD. New partitions (disk images, `ps5-m2-install init`) are root
+  the SSD. New partitions (disk images, `ps5-bootc-install init`) are root
   (x86-64).
 - Any other argument is added to the deployment's, for one-off arguments.
   Lasting ones belong in `build/rootfs/usr/lib/bootc/kargs.d/10-ps5.toml`.
@@ -132,12 +132,12 @@ of Linux installs the image (needs the network, as below).
 
 ### btrfs and xfs
 
-Disk images are ext4. The installer (`ps5-m2-install`, also what stage-1
+Disk images are ext4. The installer (`ps5-bootc-install`, also what stage-1
 runs) can make the root btrfs or xfs instead, as `bootc install` does:
 it gets a small runtime (`ghcr.io/<owner>/ps5-install-runtime`: Fedora,
 bootc, mkfs) into RAM and runs `bootc install to-filesystem` there, which
 pulls the image itself straight onto the disk. btrfs gets
-`compress=zstd:1`. `runtime=` in the payload's `/data/ps5-bootc.conf` (or `PS5_M2_RUNTIME`)
+`compress=zstd:1`. `runtime=` in the payload's `/data/ps5-bootc.conf` (or `PS5_BOOTC_INSTALL_RUNTIME`)
 picks another runtime, e.g. a pull request's `:pr-<n>`.
 
 The root's label is `ps5root` on the USB drive and `ps5root-m2` on the SSD
@@ -151,9 +151,9 @@ The root can live on the M.2 SSD; stage-1 finds it by
 `ps5boot.root=LABEL=ps5root-m2`. **This erases the SSD for PS5 OS.**
 
 1. Format the SSD in PS5 OS (Settings → Storage → M.2 SSD Storage).
-2. Boot Linux from the USB drive: `sudo ps5-m2-install init`.
+2. Boot Linux from the USB drive: `sudo ps5-bootc-install init`.
 3. Boot PS5 OS once. It must not ask to format the SSD; if it does, don't.
-4. Boot Linux from the USB drive: `sudo ps5-m2-install install [IMAGE]`
+4. Boot Linux from the USB drive: `sudo ps5-bootc-install install [IMAGE]`
    (`--filesystem btrfs` or `xfs` for those, `--label` for another label).
 5. Reboot. Take `ps5boot.root=` out of `cmdline.txt` to boot the USB drive
    again.

@@ -1,5 +1,5 @@
 [package]
-name = "ps5-m2-install"
+name = "ps5-bootc-install"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,8 +8,8 @@ publish.workspace = true
 
 [dependencies]
 libc.workspace = true
-ps5-common.workspace = true
-ps5-registry.workspace = true
+ps5-bootc-common.workspace = true
+ps5-bootc-registry.workspace = true
 serde_json.workspace = true
 tar = { version = "0.4", default-features = false }
 

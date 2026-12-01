@@ -2,7 +2,7 @@
 //! small Fedora runtime (stage1/installer/runtime) unpacked into RAM.
 use crate::root::Root;
 use crate::{Res, env, log, out, run};
-use ps5_registry::{Image, find_layer};
+use ps5_bootc_registry::{Image, find_layer};
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read};
@@ -153,7 +153,7 @@ pub fn install(image: &str, part: &str, r: &Root, then: impl FnOnce(&Path) -> Re
         if fs == "btrfs" {
             args.extend(["--karg", "rootflags=compress=zstd:1"]);
         }
-        let extra = env("PS5_M2_BOOTC_ARGS").unwrap_or_default();
+        let extra = env("PS5_BOOTC_INSTALL_BOOTC_ARGS").unwrap_or_default();
         args.extend(extra.split_whitespace());
         args.push("/target");
         inside(root, "bootc", &args)?;

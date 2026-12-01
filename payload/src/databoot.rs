@@ -1,7 +1,7 @@
 //! The boot files in data_dir= (/data/ps5-linux/), where our loader looks when no USB drive has them.
 use crate::settings::{self, conf, data_dir, data_dir_str, install_conf, with_label, with_root};
 use crate::{disk, log, registry};
-use ps5_common::conf::{INSTALL, get};
+use ps5_bootc_common::conf::{INSTALL, get};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -11,7 +11,7 @@ fn write(name: &str, parts: &[&[u8]]) -> Result<(), String> {
 
 pub fn write_in(dir: &Path, name: &str, parts: &[&[u8]]) -> Result<(), String> {
     let dst = dir.join(name);
-    ps5_common::replace(&dst, &parts.concat()).map_err(|e| format!("{}: {e}", dst.display()))
+    ps5_bootc_common::replace(&dst, &parts.concat()).map_err(|e| format!("{}: {e}", dst.display()))
 }
 
 pub fn cpio(name: &str, data: &[u8]) -> Vec<u8> {

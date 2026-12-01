@@ -1,4 +1,5 @@
-//! ps5-m2-install: puts a ps5-bootc install on the PS5's M.2 SSD.
+//! ps5-bootc-install: puts a ps5-bootc install on the PS5's M.2 SSD or, run by
+//! stage-1, a USB drive.
 mod auto;
 mod bootc;
 mod m2;
@@ -6,8 +7,8 @@ mod net;
 mod root;
 mod usb;
 
-use ps5_common::root::M2_ROOT;
-use ps5_common::{cmdline, replace};
+use ps5_bootc_common::root::M2_ROOT;
+use ps5_bootc_common::{cmdline, replace};
 use root::Root;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
@@ -19,12 +20,13 @@ use std::thread::sleep;
 use std::time::Duration;
 
 const USAGE: &str = "\
-Puts a ps5-bootc install on the PS5's M.2 SSD. Run it on a PS5 booted from
-the USB drive.
+Puts a ps5-bootc install on the PS5's M.2 SSD (stage-1 runs `auto` for USB
+drives too). Run it on a PS5 booted from the USB drive.
 
-  ps5-m2-install init              partition the SSD
-  ps5-m2-install install [IMAGE]   install IMAGE (default: the image this
-                                   install follows) and boot from the SSD
+  ps5-bootc-install init              partition the SSD
+  ps5-bootc-install install [IMAGE]   install IMAGE (default: the image
+                                      this install follows) and boot from
+                                      the SSD
 
   -y, --yes              do not ask
   --dry-run              install: only look IMAGE up on ghcr.io
@@ -47,7 +49,7 @@ fn out(line: &str) {
 }
 
 fn log(msg: &str) {
-    out(&format!("ps5-m2-install: {msg}"));
+    out(&format!("ps5-bootc-install: {msg}"));
 }
 
 fn env(name: &str) -> Option<String> {
@@ -55,7 +57,7 @@ fn env(name: &str) -> Option<String> {
 }
 
 fn main() {
-    ps5_registry::set_hooks(ps5_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
+    ps5_bootc_registry::set_hooks(ps5_bootc_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
     let (mut yes, mut dry, mut fs, mut label, mut args) =
         (false, false, "ext4".to_string(), M2_ROOT.to_string(), Vec::new());
     let mut argv = std::env::args().skip(1);
@@ -160,7 +162,7 @@ fn wait_for(secs: u32, there: impl Fn() -> bool) -> bool {
 }
 
 fn me() -> std::path::PathBuf {
-    std::env::current_exe().unwrap_or_else(|_| "/usr/bin/ps5-m2-install".into())
+    std::env::current_exe().unwrap_or_else(|_| "/usr/bin/ps5-bootc-install".into())
 }
 
 fn replace_files(dir: &Path, files: &[(PathBuf, &str)]) -> Res {
@@ -189,7 +191,7 @@ fn set_root_arg(dir: &Path, label: &str) -> Res<String> {
 fn with_mounted(dev: &str, f: impl FnOnce(&Path) -> Res) -> Res {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let m = Path::new("/run").join(format!("ps5-m2-install.{}.{n}", std::process::id()));
+    let m = Path::new("/run").join(format!("ps5-bootc-install.{}.{n}", std::process::id()));
     fs::create_dir_all("/run").and_then(|_| fs::create_dir(&m)).map_err(|e| format!("{}: {e}", m.display()))?;
     let dir = m.to_string_lossy().into_owned();
     let r = run("mount", &[dev, &dir], 0).and_then(|_| {

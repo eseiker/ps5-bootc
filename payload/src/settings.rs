@@ -1,7 +1,7 @@
 //! The settings, /data/ps5-bootc.conf: what the page saves and the installer gets.
 use crate::{log, sys};
-use ps5_common::root::M2_ROOT;
-use ps5_common::{cmdline, conf};
+use ps5_bootc_common::root::M2_ROOT;
+use ps5_bootc_common::{cmdline, conf};
 use std::path::PathBuf;
 
 pub const DATA_DIR: &str = "/data/ps5-linux/";
@@ -115,7 +115,7 @@ pub fn save(args: &serde_json::Value) -> Result<(), String> {
         }
     }
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    ps5_common::replace(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+    ps5_bootc_common::replace(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
     log(&format!("saved {}", path.display()));
     Ok(())
 }

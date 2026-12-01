@@ -1,5 +1,5 @@
 [package]
-name = "ps5-registry"
+name = "ps5-bootc-registry"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,7 +7,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-ps5-common.workspace = true
+ps5-bootc-common.workspace = true
 ruzstd = "0.9.1"
 serde_json.workspace = true
 sha2.workspace = true

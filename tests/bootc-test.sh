@@ -1,7 +1,7 @@
 #!/bin/bash
-# ps5-m2-install install --filesystem btrfs on a loop disk: the runtime from
+# ps5-bootc-install install --filesystem btrfs on a loop disk: the runtime from
 # ghcr.io, bootc install, the --label once done.
-# Usage: sudo env PS5_M2_RUNTIME=<ref> tests/bootc-test.sh <ps5-m2-install> <image>
+# Usage: sudo env PS5_BOOTC_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-bootc-install> <image>
 set -euo pipefail
 BIN="$(realpath "$1")"
 IMAGE="$2"
@@ -20,7 +20,7 @@ printf 'label: gpt\ntype=linux, name=ps5root-m2\n' | sfdisk --quiet "$W/disk.img
 LOOP="$(losetup -P --show -f "$W/disk.img")"
 udevadm settle 2>/dev/null || sleep 1
 
-PS5_M2_PART="${LOOP}p1" PS5_M2_EFI=none "$BIN" install --filesystem btrfs --label ps5btrfs --yes "$IMAGE"
+PS5_BOOTC_INSTALL_PART="${LOOP}p1" PS5_BOOTC_INSTALL_EFI=none "$BIN" install --filesystem btrfs --label ps5btrfs --yes "$IMAGE"
 [ "$(blkid -o value -s TYPE "${LOOP}p1")" = btrfs ]
 [ "$(blkid -o value -s LABEL "${LOOP}p1")" = ps5btrfs ]
 mkdir "$W/m"
