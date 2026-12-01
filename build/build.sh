@@ -60,8 +60,7 @@ if [ -f /usr/lib/systemd/system/ublue-os-media-automount.service ]; then
 fi
 
 [ -x /usr/libexec/ps5/ps5boot ] || { echo "no /usr/libexec/ps5/ps5boot" >&2; exit 1; }
-# ps5-m2-install: a kernel image from before the rename (pull requests build on main's).
-command -v ps5-bootc-install >/dev/null || command -v ps5-m2-install >/dev/null || { echo "no ps5-bootc-install" >&2; exit 1; }
+command -v ps5-bootc-install >/dev/null || { echo "no ps5-bootc-install" >&2; exit 1; }
 for c in e2fsck tune2fs resize2fs mount umount; do
     command -v "$c" >/dev/null || { echo "ps5-bootc-install needs $c" >&2; exit 1; }
 done
