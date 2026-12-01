@@ -1,0 +1,69 @@
+//! Start Linux: ps5-linux-loader, sent to the ELF loader on port 9021.
+use crate::settings::{DATA_DIR, data_dir_str};
+use crate::{databoot, log, registry, site};
+use serde_json::Value;
+use std::io::Write;
+use std::net::TcpStream;
+use std::time::Duration;
+
+const LOADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps5-linux-loader.elf"));
+
+/// Puts `v` after `mark` in the loader, into its `size`-byte buffer. false: no such marker.
+fn put_after(elf: &mut [u8], mark: &[u8], size: usize, v: &str) -> Result<bool, String> {
+    let Some(at) = elf.windows(mark.len()).position(|w| w == mark).map(|p| p + mark.len()) else { return Ok(false) };
+    let end = (at + size - mark.len()).min(elf.len());
+    if v.len() >= end - at {
+        return Err(format!("{v} does not fit the loader"));
+    }
+    elf[at..end].fill(0);
+    elf[at..at + v.len()].copy_from_slice(v.as_bytes());
+    Ok(true)
+}
+
+/// ps5boot.root= and ps5boot.entry= for one start, from the page's choice.
+pub fn once_args(a: &Value) -> Result<String, String> {
+    let ok = |v: &str| v.len() <= 200 && v.bytes().all(|c| c.is_ascii_alphanumeric() || b"=-_.:/+~@".contains(&c));
+    let mut out = vec![];
+    for (k, arg) in [("root", "ps5boot.root"), ("entry", "ps5boot.entry")] {
+        match a[k].as_str().map(str::trim).filter(|v| !v.is_empty()) {
+            Some(v) if ok(v) => out.push(format!("{arg}={v}")),
+            Some(v) => return Err(format!("{k} {v}: letters, digits or =-_.:/+~@")),
+            None => {}
+        }
+    }
+    Ok(out.join(" "))
+}
+
+pub fn start(once: &str) -> Result<(), String> {
+    if let Err(e) = databoot::refresh_settings() {
+        log(&format!("installer settings left as they were: {e}"));
+    }
+    let elf = if LOADER.is_empty() { registry::get_bytes(&site("ps5-linux-loader.elf"))? } else { LOADER.to_vec() };
+    if !elf.starts_with(b"\x7fELF") {
+        return Err("ps5-linux-loader is not an ELF file".into());
+    }
+    let (mut elf, dir) = (elf, data_dir_str());
+    if !put_after(&mut elf, b"PS5BOOTC_DATA_DIR=", 192, &dir)? && dir != DATA_DIR {
+        log(&format!("this loader always looks in {}, not {dir}", DATA_DIR));
+    }
+    if !once.is_empty() {
+        if !put_after(&mut elf, b"PS5BOOTC_CMDLINE=", 512, once)? {
+            return Err("this ps5-linux-loader cannot take kernel arguments for one start".into());
+        }
+        log(&format!("for this start: {once}"));
+    }
+    let mut sock = None;
+    for _ in 0..20 {
+        match TcpStream::connect("127.0.0.1:9021") {
+            Ok(s) => {
+                sock = Some(s);
+                break;
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(250)),
+        }
+    }
+    let mut sock = sock.ok_or("no ELF loader on port 9021")?;
+    sock.write_all(&elf).map_err(|e| format!("send: {e}"))?;
+    log("ps5-linux-loader is running; Linux starts in a moment");
+    Ok(())
+}

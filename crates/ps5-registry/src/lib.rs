@@ -1,4 +1,8 @@
+mod blob;
+mod image;
 mod registry;
+pub use blob::BlobReader;
+pub use image::{Image, partition, write_partition};
 pub use registry::*;
 
 use std::sync::OnceLock;

@@ -6,6 +6,10 @@ mod databoot;
 mod disk;
 mod ext4;
 mod images;
+mod loader;
+#[cfg_attr(not(target_vendor = "sie"), path = "host.rs")]
+mod ps5os;
+mod settings;
 
 use ps5_common::{cmdline, conf, entries};
 use ps5_registry::{self as registry, CANCEL};
@@ -23,7 +27,6 @@ const VERSION: &str = match option_env!("PS5_BOOTC_VERSION") {
     Some(v) => v,
     None => env!("CARGO_PKG_VERSION"),
 };
-const LOADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps5-linux-loader.elf"));
 
 pub use registry::{ghcr, repo};
 
@@ -63,77 +66,6 @@ pub fn sys(path: &str) -> PathBuf {
     match std::env::var_os("PS5_BOOTC_FS") {
         Some(root) => PathBuf::from(root).join(path.trim_start_matches('/')),
         None => PathBuf::from(path),
-    }
-}
-
-#[cfg(target_vendor = "sie")]
-mod ps5os {
-    use super::{PORT, log};
-    use ps5::sys::{sceSystemServiceLaunchWebBrowser, sceUserServiceInitialize};
-
-    #[link(name = "SceSystemService")]
-    unsafe extern "C" {
-        fn sceSystemServicePowerTick() -> i32;
-    }
-    #[link(name = "SceRegMgr")]
-    unsafe extern "C" {
-        fn sceRegMgrGetInt(key: i64, v: *mut i32) -> i32;
-        fn sceRegMgrGetStr(key: i64, v: *mut u8, n: i32) -> i32;
-    }
-
-    pub fn toast(msg: &str) {
-        let _ = ps5::Toast::new(msg).sub("ps5-bootc").send();
-    }
-
-    pub fn power_tick() {
-        unsafe { sceSystemServicePowerTick() };
-    }
-
-    pub fn open_browser() {
-        static INIT: std::sync::Once = std::sync::Once::new();
-        // As Payload Manager does.
-        INIT.call_once(|| {
-            let mut prio: i32 = 256;
-            unsafe { sceUserServiceInitialize(&mut prio as *mut i32 as *mut _) };
-        });
-        let url = std::ffi::CString::new(format!("http://127.0.0.1:{PORT}/")).unwrap();
-        let r = unsafe { sceSystemServiceLaunchWebBrowser(url.as_ptr(), std::ptr::null_mut()) };
-        if r != 0 {
-            log(&format!("could not open the browser: {:#x}", r as u32));
-        }
-    }
-
-    fn reg_str(key: i64, n: usize) -> Option<String> {
-        let mut b = vec![0u8; n];
-        (unsafe { sceRegMgrGetStr(key, b.as_mut_ptr(), n as i32) } == 0).then_some(())?;
-        let s = String::from_utf8_lossy(b.split(|&c| c == 0).next()?).into_owned();
-        (!s.is_empty() && !s.contains(['\r', '\n'])).then_some(s)
-    }
-
-    /// Key IDs from ps5-payload-dev/regdump.
-    pub fn wifi() -> Option<(String, String)> {
-        let profile = |n: i64, key: i64| (n - 1) * 0x10000 + key;
-        let mut cur = 0;
-        unsafe { sceRegMgrGetInt(0x1419_0B00, &mut cur) };
-        let cur = cur as i64;
-        std::iter::once(cur).chain((1..=10).filter(|&p| p != cur)).filter(|p| (1..=10).contains(p)).find_map(|p| {
-            let mut dev = 0;
-            let wifi = unsafe { sceRegMgrGetInt(profile(p, 0x143C_0200), &mut dev) } == 0 && dev == 1;
-            wifi.then_some(())?;
-            Some((reg_str(profile(p, 0x143C_4001), 33)?, reg_str(profile(p, 0x143C_4006), 260)?))
-        })
-    }
-}
-
-#[cfg(not(target_vendor = "sie"))]
-mod ps5os {
-    pub fn toast(msg: &str) {
-        eprintln!("toast: {msg}");
-    }
-    pub fn power_tick() {}
-    pub fn open_browser() {}
-    pub fn wifi() -> Option<(String, String)> {
-        None
     }
 }
 
@@ -251,14 +183,14 @@ fn handle(mut req: Request) {
         (Method::Post, "/api/reinstall") => start("reinstall", move || {
             disk::reinstall(&images::normalize(args["image"].as_str().unwrap_or("")), args["filesystem"].as_str().unwrap_or(""))
         }),
-        (Method::Post, "/api/settings") => match databoot::save_settings(&args) {
+        (Method::Post, "/api/settings") => match settings::save(&args) {
             Ok(()) => json_reply(200, json!({})),
             Err(e) => json_reply(400, json!({ "error": e })),
         },
         (Method::Post, "/api/data-boot") => start("data-boot", move || databoot::run(args["install"].as_bool().unwrap_or(false))),
         (Method::Post, "/api/boot-files") => start("boot-files", move || databoot::update(args["ref"].as_str().unwrap_or(""))),
-        (Method::Post, "/api/linux") => match once_args(&args) {
-            Ok(once) => start("linux", move || start_linux(&once)),
+        (Method::Post, "/api/linux") => match loader::once_args(&args) {
+            Ok(once) => start("linux", move || loader::start(&once)),
             Err(e) => json_reply(400, json!({ "error": e })),
         },
         (Method::Post, "/api/quit") => {
@@ -286,8 +218,8 @@ fn handle(mut req: Request) {
 
 fn file_path(name: &str) -> Option<PathBuf> {
     match name {
-        "data/cmdline.txt" => Some(databoot::data_dir().join("cmdline.txt")),
-        "ps5-bootc.conf" => Some(databoot::conf_path()),
+        "data/cmdline.txt" => Some(settings::data_dir().join("cmdline.txt")),
+        "ps5-bootc.conf" => Some(settings::conf_path()),
         "usb/cmdline.txt" => disk::fat_dir().map(|d| d.join("cmdline.txt")),
         _ => None,
     }
@@ -299,7 +231,7 @@ fn save_file(name: &str, text: &str) -> Resp {
     };
     let text = match name {
         // Without a USB drive the root is on the M.2 SSD.
-        "data/cmdline.txt" => databoot::with_root(text),
+        "data/cmdline.txt" => settings::with_root(text),
         "usb/cmdline.txt" => format!("{}\n", cmdline::one_line(text)),
         _ if text.ends_with('\n') || text.is_empty() => text.to_string(),
         _ => format!("{text}\n"),
@@ -318,10 +250,10 @@ fn status() -> Value {
         let image = disk::usb_image(&r);
         json!({ "dev": r.dev, "mib": r.size >> 20, "fs": r.fs, "image": image.as_ref().ok(), "image_error": image.err() })
     });
-    let data: Vec<String> = std::fs::read_dir(databoot::data_dir())
+    let data: Vec<String> = std::fs::read_dir(settings::data_dir())
         .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
-    let conf = databoot::conf();
+    let conf = settings::conf();
     json!({
         "version": VERSION,
         "ghcr": ghcr(""),
@@ -332,7 +264,7 @@ fn status() -> Value {
         "usb_error": usb.err(),
         "fat": disk::fat_dir(),
         "data": data,
-        "data_dir": databoot::data_dir_str(),
+        "data_dir": settings::data_dir_str(),
         "entries": boot_entries(),
         "installer": databoot::has_installer(),
         "install": {
@@ -379,68 +311,8 @@ fn start(name: &'static str, f: impl FnOnce() -> Result<(), String> + Send + 'st
     json_reply(200, json!({ "started": name }))
 }
 
-/// Puts `v` after `mark` in the loader, into its `size`-byte buffer. false: no such marker.
-fn put_after(elf: &mut [u8], mark: &[u8], size: usize, v: &str) -> Result<bool, String> {
-    let Some(at) = elf.windows(mark.len()).position(|w| w == mark).map(|p| p + mark.len()) else { return Ok(false) };
-    let end = (at + size - mark.len()).min(elf.len());
-    if v.len() >= end - at {
-        return Err(format!("{v} does not fit the loader"));
-    }
-    elf[at..end].fill(0);
-    elf[at..at + v.len()].copy_from_slice(v.as_bytes());
-    Ok(true)
-}
-
-/// ps5boot.root= and ps5boot.entry= for one start, from the page's choice.
-fn once_args(a: &Value) -> Result<String, String> {
-    let ok = |v: &str| v.len() <= 200 && v.bytes().all(|c| c.is_ascii_alphanumeric() || b"=-_.:/+~@".contains(&c));
-    let mut out = vec![];
-    for (k, arg) in [("root", "ps5boot.root"), ("entry", "ps5boot.entry")] {
-        match a[k].as_str().map(str::trim).filter(|v| !v.is_empty()) {
-            Some(v) if ok(v) => out.push(format!("{arg}={v}")),
-            Some(v) => return Err(format!("{k} {v}: letters, digits or =-_.:/+~@")),
-            None => {}
-        }
-    }
-    Ok(out.join(" "))
-}
-
 /// Stage-1's list of every root's boot entries, as of the last start of Linux.
 fn boot_entries() -> Vec<Value> {
     let text = disk::fat_dir().and_then(|d| std::fs::read_to_string(d.join(entries::FILE)).ok()).unwrap_or_default();
     entries::parse(&text).iter().map(|e| json!({ "root": e.root, "name": e.name, "id": e.id, "title": e.title })).collect()
-}
-
-fn start_linux(once: &str) -> Result<(), String> {
-    if let Err(e) = databoot::refresh_settings() {
-        log(&format!("installer settings left as they were: {e}"));
-    }
-    let elf = if LOADER.is_empty() { registry::get_bytes(&site("ps5-linux-loader.elf"))? } else { LOADER.to_vec() };
-    if !elf.starts_with(b"\x7fELF") {
-        return Err("ps5-linux-loader is not an ELF file".into());
-    }
-    let (mut elf, dir) = (elf, databoot::data_dir_str());
-    if !put_after(&mut elf, b"PS5BOOTC_DATA_DIR=", 192, &dir)? && dir != databoot::DATA_DIR {
-        log(&format!("this loader always looks in {}, not {dir}", databoot::DATA_DIR));
-    }
-    if !once.is_empty() {
-        if !put_after(&mut elf, b"PS5BOOTC_CMDLINE=", 512, once)? {
-            return Err("this ps5-linux-loader cannot take kernel arguments for one start".into());
-        }
-        log(&format!("for this start: {once}"));
-    }
-    let mut sock = None;
-    for _ in 0..20 {
-        match TcpStream::connect("127.0.0.1:9021") {
-            Ok(s) => {
-                sock = Some(s);
-                break;
-            }
-            Err(_) => std::thread::sleep(Duration::from_millis(250)),
-        }
-    }
-    let mut sock = sock.ok_or("no ELF loader on port 9021")?;
-    sock.write_all(&elf).map_err(|e| format!("send: {e}"))?;
-    log("ps5-linux-loader is running; Linux starts in a moment");
-    Ok(())
 }
