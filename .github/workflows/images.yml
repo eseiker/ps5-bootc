@@ -33,12 +33,31 @@ jobs:
       needs.changes.outputs.run == 'true' &&
       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled')
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      actions: read
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
+      parallel: ${{ steps.m.outputs.parallel }}
     steps:
       - uses: actions/checkout@v5
       - id: m
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # A pull request shares the free plan's 20 runners with the other
+          # pull requests whose CI is running now; main takes them all.
+          parallel=20
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            others="$(for s in in_progress queued; do
+                gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&status=$s&per_page=100" \
+                  --jq '.workflow_runs[].head_branch'
+              done | grep -vxF "$GITHUB_HEAD_REF" | sort -u | wc -l)"
+            parallel=$((20 / (others + 1)))
+            [ "$parallel" -ge 5 ] || parallel=5
+          fi
+          echo "parallel=$parallel" >> "$GITHUB_OUTPUT"
+
           # kernel: ogc = ps5-kernel-ogc (Bazzite's kernel). The payload lists these too.
           variants="$(jq -c '[.images[] | . + {tag: "latest"}]' .github/images.json)"
           per_release="$(jq -r '.per_release[] | "\(.name) \(.base)"' .github/images.json)"
@@ -74,8 +93,7 @@ jobs:
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
-      # Pull requests leave runners for each other; main builds all at once.
-      max-parallel: ${{ github.event_name == 'pull_request' && 5 || 256 }}
+      max-parallel: ${{ fromJSON(needs.variants.outputs.parallel) }}
       matrix:
         include: ${{ fromJSON(needs.variants.outputs.matrix) }}
     steps:
