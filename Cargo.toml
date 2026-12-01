@@ -12,10 +12,8 @@ repository = "https://github.com/eseiker/ps5-bootc"
 publish = false
 
 [workspace.dependencies]
-kboot = { path = "crates/kboot" }
-kboot-bt = { path = "crates/kboot-bt" }
-kboot-core = { path = "crates/kboot-core" }
-kboot-ui = { path = "crates/kboot-ui" }
+psboot = { git = "https://github.com/eseiker/psboot", branch = "claude/project-thread-u5ae6r" }
+psboot-blk = { git = "https://github.com/eseiker/psboot", branch = "claude/project-thread-u5ae6r" }
 ps5-bootc-common = { path = "crates/ps5-bootc-common" }
 ps5-bootc-registry = { path = "crates/ps5-bootc-registry" }
 standin = { path = "crates/standin" }

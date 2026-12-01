@@ -13,29 +13,12 @@ The PS5 loader starts `bzImage`, `initrd.img` and `cmdline.txt` from a FAT
 partition and knows nothing about bootc. So the FAT holds a fixed stage-1
 (the PS5 kernel and a small initramfs: busybox and `ps5boot` in
 Rust), which finds the root, picks a BLS entry and kexecs into it.
-`ps5boot` is kboot, a kexec boot loader that knows no platform
-(`crates/kboot*`), with the PS5's part on top (`crates/ps5boot`).
-It reads BLS entries in `/boot/loader/entries` or `loader/entries` (also
-ones naming a `uki`) and unified kernel images in `EFI/Linux`, in
-systemd-boot's order, so it also boots an ESP that bootc's composefs
-backend filled for systemd-boot; a UKI is split into kernel and initrd
-for the kexec. An entry without `root=` gets the first root partition
-of its architecture on its disk, as systemd's gpt-auto would find it. While it
-lists entries it mounts file systems read-only without replaying their
-journals. The generic `kboot` binary also boots PCs and arm64 boards
-([kboot on PCs and boards](#kboot-on-pcs-and-boards); in QEMU:
-`tests/kboot-qemu.sh`). It finds roots on LVM (linear and striped LVs) and in LUKS1
-and LUKS2 volumes, all opened read-only: when the root it looks for is not
-found and a volume is locked, it asks for the passphrase on the screen (a
-keyboard) or the console; the menu has an item to unlock others. The
-passphrases go on to the entry's initrd as
-`/etc/cryptsetup-keys.d/luks-<UUID>.key`, where systemd-cryptsetup looks
-before it asks. Under Secure Boot the kernel is locked down and kexec
-loads only kernels signed by a key it trusts: built in, in the firmware's
-db, or in shim's MOK list. Started by a distribution's shim (kboot's UKI
-as `grubx64.efi` next to it, signed with a key enrolled with `mokutil`),
-it boots that distribution's signed kernels, as QEMU shows with Ubuntu's.
-kboot says when it refuses one.
+`ps5boot` is [psboot](https://github.com/eseiker/psboot), a kexec boot
+loader that knows no platform, with the PS5's part on top
+(`crates/ps5boot`). It reads BLS entries and unified kernel images (also
+an ESP bootc's composefs backend filled for systemd-boot), finds roots on
+LVM and in LUKS volumes, and under Secure Boot boots kernels signed by a
+key the kernel trusts; its README has the details.
 
 Stage-1 shows a boot menu on the TV: every root's entries as icons, the
 default one highlighted, booting it after 8 s without input. Any input
@@ -238,60 +221,6 @@ in front of the deployment's initramfs and keeps a copy in
 `/var/lib/ps5-bootc/firmware/`. Check with `sudo dmesg | grep "PS5 Pro"`.
 Untested on real hardware.
 
-## kboot on PCs and boards
-
-kboot also boots x86_64 and arm64 machines. `ghcr.io/eseiker/kboot:latest`
-holds, for each, what `build/kboot.sh` makes from Fedora's kernel (from
-fedora-bootc): `kboot-<arch>.efi`, a unified kernel image for UEFI, and
-`kboot-<arch>.linux` with `kboot-<arch>.initrd` for anything that starts a
-kernel itself (SYSLINUX, U-Boot). The initramfs has kboot and the modules
-for disks, USB, input and file systems (on arm64 also SoC USB, PHYs,
-clocks and the like), which kboot loads as devices show up. The menu draws
-on the firmware's framebuffer; without one (most boards without UEFI) it
-is text on the serial console, with the terminal's arrow keys and Enter.
-No firmware files, so no Bluetooth adapter that needs them. It lists the
-BLS entries on every disk: Fedora, bootc (ostree, or composefs with
-systemd-boot's ESP), not Windows or Ubuntu's GRUB menu. Secure Boot has to
-be off for now.
-
-```sh
-podman artifact pull ghcr.io/eseiker/kboot:latest
-mkdir kboot && podman artifact extract ghcr.io/eseiker/kboot:latest kboot   # kboot-{x86_64,aarch64}.{efi,linux,initrd}
-```
-
-To try it on a UEFI machine, copy `kboot-x86_64.efi` to
-`EFI/BOOT/BOOTX64.EFI` (arm64: `kboot-aarch64.efi` to `BOOTAA64.EFI`) on a
-FAT USB drive and start that from the firmware's boot menu. To install it
-next to the boot loader there is, on the ESP (`/boot/efi` on Fedora and
-bootc; `--part` is its partition number):
-
-```sh
-sudo install -D kboot-x86_64.efi /boot/efi/EFI/kboot/kboot.efi
-sudo efibootmgr --create --disk /dev/nvme0n1 --part 1 --label kboot \
-    --loader '\EFI\kboot\kboot.efi' --unicode 'kboot.menu=5'
-```
-
-That puts it first in the boot order; `efibootmgr --bootnum <n>
---delete-bootnum` takes it out. `--unicode` gives kboot's arguments
-(`kboot.root=`, `kboot.entry=`, `kboot.menu=`, `kboot.shell`; any other is
-added to the entry's), as `ps5boot.*` in `cmdline.txt` on a PS5. Copy a
-new `kboot.efi` over the old one to update it.
-
-A board whose U-Boot has no UEFI (`bootefi`) starts the other two, for
-example from `extlinux/extlinux.conf` on its boot partition:
-
-```
-LABEL kboot
-    LINUX /kboot-aarch64.linux
-    INITRD /kboot-aarch64.initrd
-    FDTDIR /dtbs
-    APPEND console=ttyS2,1500000
-```
-
-The kernel kboot boots gets the same device tree (kexec passes it on); a
-BLS entry's `devicetree` is not used. The board needs Fedora's kernel to
-support it.
-
 ## Build locally
 
 On x86_64 Linux with root podman:
@@ -336,7 +265,7 @@ ps5-bootc only packages other people's work:
   [Open Gaming Collective](https://github.com/OpenGamingCollective),
   [Alpine Linux](https://alpinelinux.org/).
 - [Inter](https://rsms.me/inter/) by Rasmus Andersson, the boot menu's
-  font (`crates/kboot-ui/fonts`, OFL-1.1).
+  font (in psboot, OFL-1.1).
 
 ## License
 
@@ -349,14 +278,12 @@ the licenses of what is in it:
 | `ps5-platform` RPM (helpers, stage-1, installer) | helpers: none stated upstream; GPL-2.0, GPL-3.0, MIT, Apache-2.0, BSD, OFL-1.1 (Inter) and others; linux-firmware's |
 | `ps5-*` bootc images | the base image's, plus the above |
 | `ps5-linux-loader.elf` | GPL-3.0 |
-| `kboot-*` | GPL-2.0-only (Fedora's kernel), GPL-2.0 (BusyBox), LGPL-2.1+ (systemd-stub), kboot's Apache-2.0 and its crates' |
 | `ps5-bootc.elf` payload | GPL-3.0 (SDK, ps5-rust, the loader in it), and its crates' MIT, Apache-2.0, ISC and others |
 
 The sources of the loader, the payload (with its crates) and the SDK are
 published next to the ELFs on Pages. The kernel source is this repository plus the
 upstream commit in the image label `dev.ps5-bootc.patches-ref` (and
-`dev.ps5-bootc.ogc-tag`); Alpine packages come from Alpine's aports;
-`kboot-*`'s kernel and BusyBox from Fedora's and Ubuntu's source packages.
+`dev.ps5-bootc.ogc-tag`); Alpine packages come from Alpine's aports.
 
 ## Disclaimer
 

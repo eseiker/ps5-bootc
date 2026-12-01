@@ -169,7 +169,7 @@ pub fn install(image: &str, part: &str, esp: Option<&str>, r: &Root, then: impl 
         let spec = format!("--root-mount-spec=LABEL={label}");
         let mut args = vec!["install", "to-filesystem", &source, &target_ref, &spec, "--skip-fetch-check"];
         // composefs: entries and kernels go to the ESP on part's disk, with
-        // systemd-boot that kboot stands in for; ostree: entries in /boot.
+        // systemd-boot that psboot stands in for; ostree: entries in /boot.
         args.extend(match r.composefs {
             true => &["--composefs-backend", "--bootloader=systemd", "--generic-image"][..],
             false => &["--bootloader=none"][..],
