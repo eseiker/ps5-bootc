@@ -46,7 +46,9 @@ tablet moves a cursor: pointing at an entry highlights it, a click boots
 it. An entry's icon is `.VolumeIcon.png`, `.svg` or `.icns` at the top of
 its file system, else its os-release `LOGO` from its own
 `/usr/share/icons/hicolor` or `/usr/share/pixmaps`, else a letter in its
-`ANSI_COLOR`. Input: USB keyboards and mice, a DualSense
+`ANSI_COLOR`. When /boot is a file system of its own, the icon comes from
+the entry's `root=` (with `rootflags=subvol=`; on LVM, or in a LUKS volume
+once it is open), mounted read-only. Input: USB keyboards and mice, a DualSense
 by cable, or by Bluetooth (press its PS button) when it is paired in the
 PS5 OS or in Linux. For it stage-1 loads amdgpu, so starts take a few
 seconds longer. There is no menu with `ps5boot.entry=` (also the
