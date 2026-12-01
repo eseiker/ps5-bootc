@@ -37,7 +37,10 @@ drives too). Run it on a PS5 booted from the USB drive.
   --backend ostree|composefs
                          install: bootc's backend (default ostree); composefs
                          goes through bootc install and needs an ESP on the
-                         root's disk";
+                         root's disk (init makes one on the SSD)
+
+  ps5-bootc-install udev NAME         udev's partition properties of a
+                                      disk with the PS5's GPT (udev rule)";
 
 const BLKRRPART: libc::Ioctl = 0x125f;
 
@@ -83,6 +86,12 @@ fn main() {
         }
     }
     let r = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["udev", name] => {
+            for (k, v) in ps5_bootc_common::udev::props(name) {
+                println!("{k}={v}");
+            }
+            Ok(())
+        }
         _ if unsafe { libc::geteuid() } != 0 => Err("run as root".into()),
         ["init"] => m2::init(yes),
         ["install", ref image @ ..] if image.len() < 2 => {

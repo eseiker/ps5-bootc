@@ -1,7 +1,7 @@
 #!/bin/bash
 # ps5-bootc-install install on a loop disk, through the runtime from ghcr.io:
 # btrfs on ostree, then (with a third image, one with systemd-boot) ext4 on
-# composefs, whose entries go to the ESP next to the root.
+# composefs to an M.2 SSD's layout, whose entries go to init's ESP.
 # Usage: sudo env PS5_BOOTC_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-bootc-install> <image> [<composefs image>]
 set -euo pipefail
 BIN="$(realpath "$1")"
@@ -45,17 +45,32 @@ umount "$W/m"
 echo "=== bootc install to btrfs ok ==="
 
 [ -n "$CFS_IMAGE" ] || exit 0
-disk $'label: gpt\nsize=1GiB, type=uefi, name=esp\ntype=linux, name=ps5root-m2'
-mkfs.vfat -F 32 -n boot "${LOOP}p1" >/dev/null
-PS5_BOOTC_INSTALL_PART="${LOOP}p2" PS5_BOOTC_INSTALL_EFI=none "$BIN" install --backend composefs --label ps5cfs --yes "$CFS_IMAGE"
-[ "$(blkid -o value -s TYPE "${LOOP}p2")" = ext4 ]
-[ "$(blkid -o value -s LABEL "${LOOP}p2")" = ps5cfs ]
-dumpe2fs -h "${LOOP}p2" 2>/dev/null | grep -q '^Filesystem features:.* verity'
-mount "${LOOP}p2" "$W/m"
+# PS5 OS's first 32 MiB, then init's GPT at LBA 65537, which only the PS5
+# kernel reads: addpart stands in for it, libblkid sees no partition table.
+losetup -d "$LOOP"
+rm -f "$W/disk.img"
+truncate -s 40G "$W/disk.img"
+printf 'PS5 OS' | dd of="$W/disk.img" conv=notrunc status=none
+LOOP="$(losetup -P --show -f "$W/disk.img")"
+parts="$(PS5_BOOTC_INSTALL_DISK="$LOOP" "$BIN" init --yes)"
+echo "$parts"
+for n in 1 2; do
+    read -r first last < <(sed -nE "s/.*partition $n: LBA ([0-9]+)\.\.([0-9]+) .*/\1 \2/p" <<<"$parts")
+    addpart "$LOOP" "$n" "$first" "$((last - first + 1))"
+done
+udevadm settle 2>/dev/null || sleep 1
+[ -z "$(blkid -p -o value -s PTTYPE "$LOOP")" ]
+"$BIN" udev "$(basename "$LOOP")p2" | tee /dev/stderr | grep -qx 'ID_PART_ENTRY_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
+PS5_BOOTC_INSTALL_DISK="$LOOP" PS5_BOOTC_INSTALL_EFI=none "$BIN" install --backend composefs --label ps5cfs --yes "$CFS_IMAGE"
+[ "$(blkid -o value -s TYPE "${LOOP}p1")" = ext4 ]
+[ "$(blkid -o value -s LABEL "${LOOP}p1")" = ps5cfs ]
+[ "$(blkid -o value -s TYPE "${LOOP}p2")" = vfat ]
+dumpe2fs -h "${LOOP}p1" 2>/dev/null | grep -q '^Filesystem features:.* verity'
+mount "${LOOP}p1" "$W/m"
 ls "$W/m"
 [ -d "$W/m/composefs" ] && [ -d "$W/m/state/deploy" ] && [ ! -e "$W/m/ostree" ]
 umount "$W/m"
-mount -o ro "${LOOP}p1" "$W/m"
+mount -o ro "${LOOP}p2" "$W/m"
 find "$W/m" -type f | sort
 entry="$(cat "$W"/m/loader/entries/*.conf)"
 echo "$entry"

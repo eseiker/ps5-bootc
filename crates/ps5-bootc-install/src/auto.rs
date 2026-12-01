@@ -1,9 +1,9 @@
 //! The installer stage-1 runs (README): the M.2 SSD, or with target=usb
 //! the USB drive. Exit 2: no network, stage-1 reboots.
-use crate::m2::{disk_path, init, install};
+use crate::m2::{disk_path, esp, init, install, part_name};
 use crate::net::{ADDR, WPA_LOG, network};
 use crate::root::Root;
-use crate::{Res, env, log, me, sysfs, usb, wait_for};
+use crate::{Res, env, log, me, usb, wait_for};
 use ps5_bootc_common::conf::{self, get, on};
 use ps5_bootc_common::root::{M2_ROOT, USB_ROOT};
 use ps5_bootc_registry::{find, find_layer};
@@ -42,9 +42,6 @@ pub fn run(root: &str) -> Res {
     {
         return Err(format!("ps5boot.root is {root}, not LABEL={label}; not installing"));
     }
-    if !usb && r.composefs {
-        return Err(crate::m2::NO_ESP.into());
-    }
     if !usb {
         // Booted from /data: no FAT to put a kernel on.
         unsafe { std::env::set_var("PS5_BOOTC_INSTALL_EFI", "none") };
@@ -55,7 +52,7 @@ pub fn run(root: &str) -> Res {
         (true, _) => None,
         (false, true) => Some(prepare_usb()?),
         (false, false) => {
-            prepare_disk(image)?;
+            prepare_disk(image, r.composefs)?;
             None
         }
     };
@@ -121,13 +118,13 @@ fn tag(blkid: &str, name: &str) -> String {
     blkid.split_once(&format!(" {name}=\"")).and_then(|(_, v)| v.split('"').next()).unwrap_or("").to_string()
 }
 
-fn prepare_disk(image: &str) -> Res {
+fn prepare_disk(image: &str, composefs: bool) -> Res {
     let disk = disk_path();
     let part = format!("{disk}p1");
     if !wait_for(10, || Path::new(&disk).exists()) {
         return Err(format!("no M.2 SSD ({disk})"));
     }
-    if !sysfs(&part, "uevent").is_some_and(|u| u.lines().any(|l| l == format!("PARTNAME={M2_ROOT}"))) {
+    if part_name(&part).is_none_or(|n| n != M2_ROOT) {
         log("the M.2 SSD has no Linux partition yet.");
         log(&format!("It will be ERASED for {image}: games and apps PS5 OS keeps on it too."));
         for s in (5..=30).rev().step_by(5) {
@@ -143,6 +140,12 @@ fn prepare_disk(image: &str) -> Res {
             log(&format!("{part} holds an install that did not finish; installing again"))
         }
         (t, l) => return Err(format!("{part} has a {t} file system labelled '{l}'; not touching it")),
+    }
+    // Partitioned before init made an ESP: nothing on it to keep.
+    if composefs && esp().is_err() {
+        log("the M.2 SSD has no ESP for the composefs backend; partitioning it again");
+        init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
+        wait_for(10, || Path::new(&part).exists() && esp().is_ok_and(|e| Path::new(&e).exists()));
     }
     Ok(())
 }

@@ -156,7 +156,7 @@ fn boot_files(dir: &Path, fat: &str, label: &str) -> Res {
 
 pub fn install(s: &Drive, image: &str, r: &Root) -> Res {
     let p = open(&s.part, "")?;
-    write_root(image, &s.part, p, r, true, |d| boot_files(d, &s.fat, &r.label))
+    write_root(image, &s.part, p, r, None, true, |d| boot_files(d, &s.fat, &r.label))
 }
 
 #[cfg(test)]
