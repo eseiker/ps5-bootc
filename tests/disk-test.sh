@@ -50,6 +50,7 @@ echo "image: $size_mb MiB"
 [ "$size_mb" -gt 1000 ] && [ "$size_mb" -lt 2000 ]
 sfdisk --verify "$WORK/disk.img"
 sfdisk --dump "$WORK/disk.img" | grep -q "^label: gpt"
+sfdisk --dump "$WORK/disk.img" | grep -qi 'type=4f68bce3-e8cd-4db1-96e7-fbcaf984b709, .*name="ps5root"'
 sfdisk --dump "$WORK/disk.img"
 
 echo "=== write it to a 3000 MiB USB drive and boot ==="

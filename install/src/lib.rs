@@ -1,4 +1,6 @@
+#[cfg(feature = "registry")]
 pub mod registry;
+pub mod root;
 
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
@@ -18,6 +20,7 @@ pub fn set_hooks(h: Hooks) {
     let _ = HOOKS.set(h);
 }
 
+#[cfg_attr(not(feature = "registry"), allow(dead_code))]
 pub(crate) fn log(msg: &str) {
     match HOOKS.get() {
         Some(h) => (h.log)(msg),
@@ -25,12 +28,14 @@ pub(crate) fn log(msg: &str) {
     }
 }
 
+#[cfg_attr(not(feature = "registry"), allow(dead_code))]
 pub(crate) fn progress(done: u64, total: u64, mib_s: f64) {
     if let Some(h) = HOOKS.get() {
         (h.progress)(done, total, mib_s)
     }
 }
 
+#[cfg_attr(not(feature = "registry"), allow(dead_code))]
 pub(crate) fn tick() {
     if let Some(h) = HOOKS.get() {
         (h.tick)()

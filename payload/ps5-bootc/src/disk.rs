@@ -1,15 +1,17 @@
-//! Only daNpM nodes are opened, never whole disks, the SSD or the flash.
+//! Only daNpM nodes are written; whole USB disks (daN) are only read, for
+//! their GPT. Never the SSD or the flash.
 use crate::registry::{Blob, Image, partition, write_partition};
 use crate::{log, sys};
+use ps5_image::root::{Disks, PROBE, fs_in, probe};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::FileExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub struct Root {
     pub dev: PathBuf,
     pub size: u64,
-    /// ext4, btrfs, xfs, or "pending": Linux installs it at the next start.
+    /// ext4, btrfs, xfs, "pending" (Linux installs it at the next start) or "none".
     pub fs: &'static str,
 }
 
@@ -32,46 +34,49 @@ fn media_size(f: &File) -> Option<u64> {
     f.metadata().ok().map(|m| m.len())
 }
 
-/// The file system and its label, from the first 68 KiB.
-fn fs_label(b: &[u8]) -> Option<(&'static str, &[u8])> {
-    fn cut(l: &[u8]) -> &[u8] {
-        l.split(|&c| c == 0).next().unwrap_or_default()
+/// USB drives as PS5 OS has them: /dev/daN, their partitions /dev/daNpM.
+struct Usb;
+
+impl Disks for Usb {
+    fn disks(&self) -> Vec<(PathBuf, u64)> {
+        (0..16).map(|d| sys(&format!("/dev/da{d}"))).filter(|d| d.exists()).map(|d| (d, 512)).collect()
     }
-    if b[1024 + 0x38..1024 + 0x3a] == [0x53, 0xef] {
-        Some(("ext4", cut(&b[1024 + 0x78..1024 + 0x88])))
-    } else if &b[0x10040..0x10048] == b"_BHRfS_M" {
-        Some(("btrfs", cut(&b[0x1012b..0x1022b])))
-    } else if &b[..4] == b"XFSB" {
-        Some(("xfs", cut(&b[0x6c..0x78])))
-    } else {
-        None
+
+    fn partition(&self, disk: &Path, n: u32) -> Option<PathBuf> {
+        Some(PathBuf::from(format!("{}p{n}", disk.display()))).filter(|p| p.exists())
+    }
+
+    fn devices(&self) -> Vec<PathBuf> {
+        (0..16).flat_map(|d| (1..=8).map(move |p| sys(&format!("/dev/da{d}p{p}")))).filter(|d| d.exists()).collect()
     }
 }
 
-fn ps5root(sb: &[u8]) -> Option<&'static str> {
-    if sb.starts_with(PENDING) {
+/// What is on a root: its file system, "pending" or "none".
+fn what(dev: &Path) -> Option<&'static str> {
+    let mut b = vec![0u8; PROBE];
+    File::open(dev).ok()?.read_exact_at(&mut b, 0).ok()?;
+    if b.starts_with(PENDING) {
         return Some("pending");
     }
-    fs_label(sb).filter(|(_, l)| *l == b"ps5root").map(|(fs, _)| fs)
+    Some(fs_in(&b).filter(|f| ["ext4", "btrfs", "xfs"].contains(&f.kind)).map_or("none", |f| f.kind))
 }
 
+/// A file system labelled ps5root or one reinstall() emptied; else the
+/// disk image's partition named ps5root, whatever is on it.
 pub fn find_root() -> Result<Root, String> {
-    let mut found = Vec::new();
-    for d in 0..16 {
-        for p in 1..=8 {
-            let dev = sys(&format!("/dev/da{d}p{p}"));
-            let Ok(f) = File::open(&dev) else { continue };
-            let mut sb = vec![0u8; 0x11000];
-            let Some(fs) = f.read_exact_at(&mut sb, 0).ok().and_then(|_| ps5root(&sb)) else { continue };
-            let size = media_size(&f).ok_or_else(|| format!("{}: no media size", dev.display()))?;
-            found.push(Root { dev, size, fs });
-        }
+    let labelled = |dev: &Path| what(dev).is_some_and(|w| w == "pending" || w != "none" && probe(dev).is_some_and(|f| f.label == "ps5root"));
+    let mut found: Vec<PathBuf> = Usb.devices().into_iter().filter(|d| labelled(d)).collect();
+    if found.is_empty() {
+        found = Usb.partitions().into_iter().filter(|p| p.entry.name == "ps5root").map(|p| p.dev).collect();
     }
-    match found.len() {
-        0 => Err("no USB drive with a ps5root partition".into()),
-        1 => Ok(found.pop().unwrap()),
-        _ => Err("more than one ps5root partition; unplug all USB drives but one".into()),
-    }
+    let dev = match &found[..] {
+        [] => return Err("no USB drive with a ps5root partition".into()),
+        [one] => one.clone(),
+        _ => return Err("more than one ps5root partition; unplug all USB drives but one".into()),
+    };
+    let f = File::open(&dev).map_err(|e| format!("{}: {e}", dev.display()))?;
+    let size = media_size(&f).ok_or_else(|| format!("{}: no media size", dev.display()))?;
+    Ok(Root { fs: what(&dev).unwrap_or("none"), dev, size })
 }
 
 pub fn fat_dir() -> Option<PathBuf> {

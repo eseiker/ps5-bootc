@@ -32,10 +32,10 @@ trap cleanup EXIT
 echo "=== partition $OUT (${SIZE_MB:-fit to content, from $WORK_MB} MiB) ==="
 rm -f "$OUT"
 truncate -s "${SIZE_MB:-$WORK_MB}M" "$OUT"
-# p1 first so it gets number 1.
+# p1 first so it gets number 1. Root (x86-64), as the Discoverable Partitions Specification has it.
 sfdisk --quiet "$OUT" <<EOF
 label: gpt
-start=$((BOOT_MB * 2048)), type=linux, name=ps5root
+start=$((BOOT_MB * 2048)), type=4f68bce3-e8cd-4db1-96e7-fbcaf984b709, name=ps5root
 start=2048, size=$(((BOOT_MB - 1) * 2048)), type=uefi, name=ps5boot
 EOF
 

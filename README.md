@@ -28,8 +28,10 @@ The FAT is mounted at `/boot/efi`; updates never touch it. In
   `PARTUUID=` or `/dev/...` (default `LABEL=ps5root`, after 10 s
   `LABEL=ps5root-m2`). `LABEL=` and `PARTLABEL=` stand in for each other
   when that finds a root that boots. With no root by that name stage-1
-  boots the first GPT partition that has BLS entries, root (x86-64)
-  partitions before Linux data ones, USB drives before the SSD.
+  boots the first GPT partition that has BLS entries, by type: XBOOTLDR
+  (`/boot` on its own), ESP, root (x86-64), Linux data; USB drives before
+  the SSD. New partitions (disk images, `ps5-m2-install init`) are root
+  (x86-64).
 - Any other argument is added to the deployment's, for one-off arguments.
   Lasting ones belong in `build/rootfs/usr/lib/bootc/kargs.d/10-ps5.toml`.
 - `ps5boot.shell` opens a shell in stage-1 (serial console only).
@@ -184,8 +186,7 @@ workflow).
 - Debian and other non-RPM bases (composefs backend, no
   `--bootloader=none`).
 - Image signing.
-- Booting a root without our label (any distro with BLS entries or a
-  kernel in `/boot`).
+- Booting a root with a kernel in `/boot` but no BLS entries.
 
 ## Credits
 

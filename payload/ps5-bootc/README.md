@@ -32,9 +32,10 @@ The settings live in `/data/ps5-linux/ps5-install.txt` (`image=`, `boot=`,
 `dryrun=1`, `wifi_ssid=`, `wifi_psk=`, `filesystem=`, `label=`). The M.2
 SSD's root gets `label=`, and `/data/ps5-linux/cmdline.txt` boots it.
 
-It only opens `/dev/daNpM` nodes with an ext4, btrfs or xfs file system
-labelled `ps5root` (or one it emptied for the installer), never whole
-disks, the internal SSD or the flash.
+It only writes `/dev/daNpM` nodes with an ext4, btrfs or xfs file system
+labelled `ps5root` (or one it emptied for the installer), or else the GPT
+partition named `ps5root`; it reads whole USB disks only for their GPT,
+and never opens the internal SSD or the flash.
 
 ## Build
 

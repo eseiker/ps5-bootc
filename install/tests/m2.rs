@@ -65,7 +65,8 @@ fn check_gpt(img: &Path) -> (u64, u64) {
     assert!(alt2 == 65537 && entries2 == entries);
     let (s, e) = (le(&entries, 32, 8), le(&entries, 40, 8));
     let name: Vec<u16> = entries[56..128].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
-    assert_eq!(entries[..16], [0xaf, 0x3d, 0xc6, 0x0f, 0x83, 0x84, 0x72, 0x47, 0x8e, 0x79, 0x3d, 0x69, 0xd8, 0x47, 0x7d, 0xe4]);
+    // Root (x86-64): 4f68bce3-e8cd-4db1-96e7-fbcaf984b709.
+    assert_eq!(entries[..16], [0xe3, 0xbc, 0x68, 0x4f, 0xcd, 0xe8, 0xb1, 0x4d, 0x96, 0xe7, 0xfb, 0xca, 0xf9, 0x84, 0xb7, 0x09]);
     assert_eq!(String::from_utf16(&name).unwrap(), "ps5root-m2");
     assert!(s % 2048 == 0 && (e + 1) % 2048 == 0 && first <= s && s < e && e <= lastu);
     assert!(entries[128..].iter().all(|&b| b == 0));
@@ -101,6 +102,9 @@ fn m2() {
     ssd.read_exact_at(&mut b, (8 << 30) - tail.len() as u64).unwrap();
     assert!(b == tail);
     eprintln!("partition 1: {:?}", check_gpt(&p("ssd.img")));
+    // Stage-1 reads it at LBA 65537: a root partition named ps5root-m2.
+    let t = ps5_image::root::table(&p("ssd.img"), 512);
+    assert_eq!((t.len(), t[0].n, t[0].kind.as_str(), t[0].name.as_str()), (1, 1, ps5_image::root::ROOT_X86_64, "ps5root-m2"));
 
     eprintln!("=== install ===");
     // Like disk/make-disk.sh: p2 "ps5boot" 1..4 MiB, p1 "ps5root" from 4 MiB with a BLS entry.

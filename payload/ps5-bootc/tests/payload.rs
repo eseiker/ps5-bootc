@@ -244,6 +244,14 @@ fn payload() {
     assert!(initrd.ends_with(&read(&p("in/install.img"))));
     assert!(!job(&w, "reinstall", r#"{"filesystem":"zfs"}"#));
     fs::remove_file(p("fs/mnt/usb0/initrd.img")).unwrap();
+
+    eprintln!("=== no label: the disk image's partition named ps5root ===");
+    usb(&vec![0; 64 * MIB]);
+    assert!(json("status")["usb"].is_null());
+    fs::File::create(p("fs/dev/da0")).unwrap().set_len(8 << 20).unwrap();
+    pipe(&w.0, "sfdisk", &["--quiet", "fs/dev/da0"], b"label: gpt\nstart=2048, size=4096, name=ps5root\n");
+    assert_eq!(json("status")["usb"]["fs"], "none");
+    fs::remove_file(p("fs/dev/da0")).unwrap();
     usb(&orig);
 
     eprintln!("=== the USB drive's root ===");

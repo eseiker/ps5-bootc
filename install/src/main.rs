@@ -54,7 +54,6 @@ const MBR_LBA: u64 = 65536;
 const TAIL: u64 = 34224;
 const ENTRIES: u64 = 32;
 const ENTRY_SECTORS: u64 = ENTRIES * 128 / 512;
-const LINUX_FS: [u8; 16] = [0xaf, 0x3d, 0xc6, 0x0f, 0x83, 0x84, 0x72, 0x47, 0x8e, 0x79, 0x3d, 0x69, 0xd8, 0x47, 0x7d, 0xe4];
 const O_EXCL: i32 = 0o200;
 const EBUSY: i32 = 16;
 const BLKRRPART: u64 = 0x125f;
@@ -221,7 +220,7 @@ fn init(yes: bool) -> Res {
     confirm(yes, &format!("This erases what PS5 OS stored on {path} (games, apps) and Linux on it, if any."))?;
 
     let mut entries = vec![0; (ENTRIES * 128) as usize];
-    entries[..16].copy_from_slice(&LINUX_FS);
+    entries[..16].copy_from_slice(&ps5_image::root::guid_bytes(ps5_image::root::ROOT_X86_64));
     entries[16..32].copy_from_slice(&guid()?);
     put(&mut entries, 32, start, 8);
     put(&mut entries, 40, end, 8);
