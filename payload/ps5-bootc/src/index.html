@@ -52,7 +52,7 @@
   <div id="next"></div>
   <div class="dim">Boot order:</div>
   <ol>
-    <li id="o-stick"><b>USB stick</b> <span class="dim"></span></li>
+    <li id="o-stick"><b>USB drive</b> <span class="dim"></span></li>
     <li id="o-data"><b>/data/ps5-linux</b> <span class="dim"></span></li>
   </ol>
   <button id="linux" onclick="startLinux()">Start Linux</button>
@@ -61,7 +61,7 @@
 <section>
   <h2>Install Linux</h2>
   <div class="tabs">
-    <label id="tab-stick"><input type="radio" name="target" value="stick" onchange="pick(this.value)">USB stick</label>
+    <label id="tab-stick"><input type="radio" name="target" value="stick" onchange="pick(this.value)">USB drive</label>
     <label id="tab-m2"><input type="radio" name="target" value="m2" onchange="pick(this.value)">M.2 SSD</label>
   </div>
 
@@ -79,7 +79,7 @@
 
   <div id="t-stick">
     <div class="dim note" id="stick-info"></div>
-    <button class="danger" id="reinstall" onclick="reinstall()">Erase the stick and install</button>
+    <button class="danger" id="reinstall" onclick="reinstall()">Erase the USB drive and install</button>
   </div>
   <div id="t-m2-go">
     <div class="dim note" id="m2-info"></div>
@@ -100,7 +100,7 @@
     </section>
     <section>
       <h2>Boot files</h2>
-      <div class="dim note">Kernel, stage-1 and installer from <span id="boot-repo"></span>: latest is from main, pr-N from a pull request. Updating writes them to the stick and /data/ps5-linux; cmdline.txt and vram.txt stay.</div>
+      <div class="dim note">Kernel, stage-1 and installer from <span id="boot-repo"></span>: latest is from main, pr-N from a pull request. Updating writes them to the USB drive and /data/ps5-linux; cmdline.txt and vram.txt stay.</div>
       <label>Tag <input id="boot-ref" placeholder="latest"></label>
       <button id="boot-files" onclick="bootFiles()">Update boot files</button>
     </section>
@@ -108,7 +108,7 @@
       <h2>Kernel command line</h2>
       <select id="which" onchange="loadCmdline()">
         <option value="data/cmdline.txt">/data/ps5-linux/cmdline.txt</option>
-        <option value="stick/cmdline.txt">cmdline.txt on the stick</option>
+        <option value="stick/cmdline.txt">cmdline.txt on the USB drive</option>
       </select>
       <textarea id="cmdline"></textarea>
       <button onclick="save(v('which'), v('cmdline')).then(loadCmdline)">Save</button>
@@ -140,13 +140,13 @@
   }
   function has(f) { return s.data.indexOf(f) >= 0; }
 
-  var names = { linux: 'Starting Linux', reinstall: 'Reinstalling the stick', 'data-boot': 'Getting the boot files', 'boot-files': 'Updating the boot files' };
+  var names = { linux: 'Starting Linux', reinstall: 'Reinstalling the USB drive', 'data-boot': 'Getting the boot files', 'boot-files': 'Updating the boot files' };
   function run(name, args) {
     showJob(name, null);
     return post('/api/' + name, args).then(function (j) { if (j.error) showJob(null, null); status(); return j; });
   }
   function cancelJob() {
-    var warn = job == 'reinstall' ? ' The stick will not boot until a reinstall finishes.' : '';
+    var warn = job == 'reinstall' ? ' The USB drive will not boot until a reinstall finishes.' : '';
     if (confirm('Cancel ' + (names[job] || job).toLowerCase() + '?' + warn)) post('/api/cancel');
   }
   function mib(b) { return Math.round(b / 1048576); }
@@ -179,7 +179,7 @@
   function plan() {
     var i = s.install;
     if (s.fat) {
-      var root = s.stick_root ? 'the Linux on the M.2 SSD' : 'the Linux on the stick' + (s.stick && s.stick.image ? ' (' + short(s.stick.image) + ')' : '');
+      var root = s.stick_root ? 'the Linux on the M.2 SSD' : 'the Linux on the USB drive' + (s.stick && s.stick.image ? ' (' + short(s.stick.image) + ')' : '');
       return { from: 'stick', text: 'Boots ' + root + '.' };
     }
     if (!has('bzImage')) return { from: null, text: 'Nothing to start yet: install Linux below.' };
@@ -231,8 +231,8 @@
   function texts() {
     var i = s.install;
     $('stick-info').textContent = s.stick
-      ? s.stick.dev + ', ' + s.stick.mib + ' MiB, now ' + (s.stick.image ? short(s.stick.image) : 'unknown (' + s.stick.image_error + ')') + '. Writes the image over the Linux on the stick; the stick\'s boot files and cmdline.txt stay.'
-      : 'No USB stick with Linux on it (' + s.stick_error + '). Write a disk image to one on a computer first, or install to the M.2 SSD.';
+      ? s.stick.dev + ', ' + s.stick.mib + ' MiB, now ' + (s.stick.image ? short(s.stick.image) : 'unknown (' + s.stick.image_error + ')') + '. Writes the image over the Linux on the USB drive; its boot files and cmdline.txt stay.'
+      : 'No USB drive with Linux on it (' + s.stick_error + '). Write a disk image to one on a computer first, or install to the M.2 SSD.';
     var net = i.wifi_ssid ? 'the Wi-Fi ' + i.wifi_ssid : s.wifi ? 'the Wi-Fi ' + s.wifi + ' (from the PS5 settings)' : null;
     $('m2-info').textContent = mode == 'keep' ? ''
       : 'The installer needs ethernet' + (net ? ' or ' + net : '; or set a Wi-Fi under Advanced') + '.'
@@ -277,7 +277,7 @@
     $('o-stick').className = p.from == 'stick' ? 'on' : '';
     $('o-data').className = p.from == 'data' ? 'on' : '';
     $('o-stick').lastElementChild.textContent = !s.fat ? '· none'
-      : '· ' + (s.stick_root ? 'M.2 SSD' : s.stick && s.stick.image ? short(s.stick.image) : 'stick');
+      : '· ' + (s.stick_root ? 'M.2 SSD' : s.stick && s.stick.image ? short(s.stick.image) : 'Linux');
     $('o-data').lastElementChild.textContent = !has('bzImage') ? '· empty'
       : '· ' + (s.installer ? 'installs ' + short(i.image) + (i.dryrun ? ' (dry run)' : '') : 'M.2 SSD');
     $('which').options[1].disabled = !s.fat;

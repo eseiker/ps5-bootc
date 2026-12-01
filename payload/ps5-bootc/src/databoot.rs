@@ -153,7 +153,7 @@ pub fn update(r: &str) -> Result<(), String> {
         places += 1;
     }
     if places == 0 {
-        return Err("no stick and nothing in /data/ps5-linux to update".into());
+        return Err("no USB drive and nothing in /data/ps5-linux to update".into());
     }
     crate::toast("Boot files updated.");
     Ok(())
