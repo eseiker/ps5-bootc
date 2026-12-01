@@ -119,7 +119,7 @@ fn now() -> u64 {
 fn module_args(module: &str, modprobe: &str, cmdline: &str) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     if module == "amdgpu" {
-        args.extend(["dpm=0".into(), "gpu_recovery=0".into()]);
+        args.push("dpm=0".into());
     }
     for l in modprobe.lines() {
         if let Some((m, opts)) = l.split_once(char::is_whitespace)
@@ -348,7 +348,7 @@ mod tests {
     #[test]
     fn modules() {
         let args = module_args("amdgpu", "amdgpu  dc=1\nmoal x=1\n", "quiet amdgpu.dpm=1 amdgpux.y=1");
-        assert_eq!(args, ["dpm=0", "gpu_recovery=0", "dc=1", "dpm=1"]);
+        assert_eq!(args, ["dpm=0", "dc=1", "dpm=1"]);
         assert_eq!(module_args("snd-hda", "", "snd_hda.a=b"), ["a=b"]);
     }
 

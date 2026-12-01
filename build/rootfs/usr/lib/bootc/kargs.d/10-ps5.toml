@@ -6,8 +6,8 @@ kargs = [
     "mitigations=off",
     "idle=halt",
     "preempt=full",
+    # No gpu_recovery=0: the default resets a hung queue (ps5-linux-patches #81).
     "amdgpu.dpm=0",
-    "amdgpu.gpu_recovery=0",
     # =0: ERTM off breaks DualSense HID. Bazzite's hardware setup adds =1
     # unless disable_ertm is named.
     "bluetooth.disable_ertm=0",
