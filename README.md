@@ -71,8 +71,6 @@ rollback.
 - `ps5boot.shell` opens a shell in stage-1 (serial console only).
 - `ps5boot.ui=text`: the menu as text on the console instead of a picture;
   `ps5boot.ui=kms` draws it through KMS rather than on `/dev/fb0` first.
-- `ps5boot.uefi=1`: boot the entry through U-Boot's UEFI (psboot's uefi
-  addon). Off by default: it does not get to the OS on the PS5 yet.
 - `ps5boot.hop=0`: after the menu, kexec the entry directly instead of
   through its deployment's stage-1 (for finding why the console then has
   no picture).

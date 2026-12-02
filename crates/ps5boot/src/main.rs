@@ -32,11 +32,6 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("load") {
         return reboot::load().unwrap_or_else(|e| fail(format!("{e}; the reboot will not use kexec")));
     }
-    // U-Boot's UEFI does not boot on the PS5 yet: only with ps5boot.uefi=1.
-    let cmdline = psboot::cmdline();
-    if !cmdline.split_whitespace().any(|a| a.starts_with("ps5boot.uefi=")) {
-        unsafe { std::env::set_var("PSBOOT_CMDLINE", format!("{} ps5boot.uefi=0", cmdline.trim_end())) };
-    }
     psboot::run(&PS5)
 }
 
