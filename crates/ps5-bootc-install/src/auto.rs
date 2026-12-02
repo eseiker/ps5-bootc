@@ -17,6 +17,8 @@ use std::time::Duration;
 
 pub const LOG: &str = "/tmp/ps5-bootc-install.log";
 const PORT: u16 = 8085;
+/// psboot's: what the loader hands over in memory.
+const HANDOFF: &str = "/psboot/connection.json";
 
 pub fn offline(msg: &str) -> ! {
     log(msg);
@@ -61,8 +63,12 @@ pub fn run(root: &str) -> Res {
             log(&format!("clock set to {}", String::from_utf8_lossy(&o.stdout).trim()));
         }
     }
-    let ssid = get(conf, "wifi_ssid");
-    let (up, wifi) = network(ssid, get(conf, "wifi_psk"));
+    let handed = handed_wifi();
+    let (ssid, psk) = match get(conf, "wifi_ssid") {
+        Some(s) => (Some(s), get(conf, "wifi_psk")),
+        None => handed.as_ref().map_or((None, None), |(s, p)| (Some(s.as_str()), p.as_deref())),
+    };
+    let (up, wifi) = network(ssid, psk);
     let addr = fs::read_to_string(ADDR).ok();
     log(&format!("network on {up}: {}", addr.as_deref().unwrap_or("?")));
     // Its own process: the log stays there when the install fails.
@@ -90,6 +96,13 @@ pub fn run(root: &str) -> Res {
         None => install(Some(image), true, false, &r),
     };
     r.map_err(|e| format!("{e}; install failed, start the loader again to retry"))
+}
+
+/// The first Wi-Fi network the loader handed over in memory: the one PS5 OS uses.
+fn handed_wifi() -> Option<(String, Option<String>)> {
+    let j: serde_json::Value = serde_json::from_str(&fs::read_to_string(HANDOFF).ok()?).ok()?;
+    let n = j["networks"].as_array()?.first()?;
+    Some((n["ssid"].as_str()?.to_string(), n["psk"].as_str().map(String::from)))
 }
 
 /// Only a USB drive the payload emptied, or one an earlier run left unlabelled.
