@@ -4,6 +4,6 @@ pub fn toast(msg: &str) {
 }
 pub fn power_tick() {}
 pub fn open_browser() {}
-pub fn wifi() -> Option<(String, String)> {
+pub fn wifi() -> Option<String> {
     None
 }

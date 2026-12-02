@@ -84,7 +84,8 @@ start, e.g. `sudo systemctl reboot entry=2` boots the rollback.
 The loader (`ps5-linux-loader.elf`) is built daily from upstream main,
 with `payload/loader`'s patches (look in `/data/ps5-linux/` or the payload's
 `data_dir=`, take the payload's kernel arguments for one start, pass the
-Bluetooth pairings and Wi-Fi/GPU firmware on). The `ps5-bootc` payload
+Bluetooth pairings, PS5 OS's Wi-Fi networks and Wi-Fi/GPU firmware on; the
+pairings and networks only in memory, as psboot's `/psboot/connection.json`). The `ps5-bootc` payload
 has it built in and starts it from a web UI in the PS5 browser (also at
 `http://<PS5>:8085/`), which also reinstalls the USB drive, sets up booting
 without one and edits `cmdline.txt`; see

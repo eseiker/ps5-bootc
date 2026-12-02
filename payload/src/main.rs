@@ -91,7 +91,7 @@ fn main() {
     toast(&url);
     std::thread::spawn(ps5os::open_browser);
     std::thread::spawn(|| {
-        let ssid = wifi().map(|(s, _)| s);
+        let ssid = wifi();
         log(&format!("Wi-Fi in the PS5 settings: {}", ssid.as_deref().unwrap_or("none")));
         let _ = SSID.set(ssid);
     });

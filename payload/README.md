@@ -28,7 +28,7 @@ older one that has no job running.
     Linux installs the image to an M.2 SSD that has no Linux yet. "Keep the
     Linux on the M.2 SSD" gets the kernel and stage-1 alone.
 - **Advanced**: the installer's dry run and Wi-Fi (else the one PS5 OS
-  uses), the `ps5-boot` tag (`latest`, `pr-<n>` or a full ref) and updating
+  uses, which the loader hands over in memory), the `ps5-boot` tag (`latest`, `pr-<n>` or a full ref) and updating
   the boot files on the USB drive and in `data_dir=` to it, the folder
   itself, and `cmdline.txt` on the USB drive or in `data_dir=`.
 

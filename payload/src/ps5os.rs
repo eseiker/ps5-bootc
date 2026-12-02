@@ -41,8 +41,8 @@ fn reg_str(key: i64, n: usize) -> Option<String> {
     (!s.is_empty() && !s.contains(['\r', '\n'])).then_some(s)
 }
 
-/// Key IDs from ps5-payload-dev/regdump.
-pub fn wifi() -> Option<(String, String)> {
+/// The Wi-Fi PS5 OS uses (its name only; the loader hands the passphrase over). Key IDs from ps5-payload-dev/regdump.
+pub fn wifi() -> Option<String> {
     let profile = |n: i64, key: i64| (n - 1) * 0x10000 + key;
     let mut cur = 0;
     unsafe { sceRegMgrGetInt(0x1419_0B00, &mut cur) };
@@ -51,6 +51,6 @@ pub fn wifi() -> Option<(String, String)> {
         let mut dev = 0;
         let wifi = unsafe { sceRegMgrGetInt(profile(p, 0x143C_0200), &mut dev) } == 0 && dev == 1;
         wifi.then_some(())?;
-        Some((reg_str(profile(p, 0x143C_4001), 33)?, reg_str(profile(p, 0x143C_4006), 260)?))
+        reg_str(profile(p, 0x143C_4001), 33)
     })
 }

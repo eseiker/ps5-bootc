@@ -67,16 +67,13 @@ pub fn install_conf() -> Result<(String, String), String> {
     image.map(|i| (conf, i)).ok_or_else(|| "no image picked for the M.2 SSD (image= in /data/ps5-bootc.conf)".into())
 }
 
-/// The installer's settings from the payload's: with the PS5's Wi-Fi unless they name one, and the time.
+/// The installer's settings from the payload's, and the time. Without a Wi-Fi of
+/// their own the installer joins the PS5's, which the loader hands over in memory.
 pub fn installer(conf: &str) -> (String, Option<String>) {
     let mut conf: Vec<String> = conf.lines().filter(|l| !l.starts_with("time=")).map(str::to_string).collect();
     let ssid = match conf.iter().find_map(|l| l.strip_prefix("wifi_ssid=")) {
         Some(s) => Some(s.to_string()),
-        None => crate::wifi().map(|(s, psk)| {
-            conf.push(format!("wifi_ssid={s}"));
-            conf.push(format!("wifi_psk={psk}"));
-            s
-        }),
+        None => crate::wifi(),
     };
     // Linux on the PS5 has no clock before the network, and TLS needs one.
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
