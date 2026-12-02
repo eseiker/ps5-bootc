@@ -91,6 +91,9 @@ jobs:
     needs: variants
     name: ${{ matrix.name }}:${{ matrix.tag }}
     runs-on: ubuntu-26.04
+    # On main a newer run's build waits for the older one's push.
+    concurrency:
+      group: image-${{ github.event.pull_request.number || 'main' }}-${{ matrix.name }}-${{ matrix.tag }}
     strategy:
       fail-fast: false
       max-parallel: ${{ fromJSON(needs.variants.outputs.parallel) }}
@@ -217,17 +220,36 @@ jobs:
             sudo podman push "$IMAGE:$t"
           done
 
+  # Disk images from what image pushed; a newer run's disk job cancels this one.
+  disk:
+    needs: [variants, image]
+    # One variant's failed build does not hold back the others' disks.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    name: ${{ matrix.name }}:${{ matrix.tag }} disk
+    runs-on: ubuntu-26.04
+    concurrency:
+      group: disk-${{ matrix.name }}-${{ matrix.tag }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.variants.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v5
+
       - name: Disk image
-        if: github.event_name != 'pull_request'
         env:
-          IMAGE: ${{ steps.build.outputs.image }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/ps5-${{ matrix.name }}
           NAME: ps5-${{ matrix.name }}
           TAG: ${{ matrix.tag }}
           LATEST: ${{ matrix.latest }}
         run: |
+          IMAGE="${IMAGE,,}"
           if [ "$TAG" = latest ]; then file="$NAME.img"; else file="$NAME-$TAG.img"; fi
           tags=("$TAG")
           [ "$LATEST" = true ] && tags+=(latest)
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          sudo podman pull -q "$IMAGE:$TAG"
           # bootc upgrade on the PS5 follows the tag the disk was made from.
           sudo bash disk/make-disk.sh "$IMAGE:$TAG" "/mnt/$file"
           sudo zstd -T0 -10 --rm -q "/mnt/$file"
@@ -238,7 +260,6 @@ jobs:
           done
 
       - name: Prune old disk images
-        if: github.event_name != 'pull_request'
         uses: actions/delete-package-versions@v5
         with:
           package-name: ps5-${{ matrix.name }}-disk
