@@ -709,7 +709,6 @@ dependencies = [
  "libc",
  "ps5-bootc-common",
  "ps5-bootc-registry",
- "psboot-core",
  "serde_json",
  "standin",
  "tar",
