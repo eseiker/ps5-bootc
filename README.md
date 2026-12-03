@@ -101,10 +101,12 @@ start, e.g. `sudo systemctl reboot entry=2` boots the rollback.
 
 The loader (`ps5-linux-loader.elf`) is built daily from upstream main,
 with `payload/loader`'s patches (look in `/data/ps5-linux/` or the payload's
-`data_dir=`, take the payload's kernel arguments for one start, pass the
-Bluetooth pairings, PS5 OS's Wi-Fi networks and Wi-Fi/GPU firmware on; the
-pairings and networks only in memory, as psboot's `/psboot/connection.json`). The `ps5-bootc` payload
-has it built in and starts it from a web UI in the PS5 browser (also at
+`data_dir=`, take the payload's kernel arguments for one start and put the
+payload's cpio archive in front of the initrd). The `ps5-bootc` payload has
+it built in, links upstream's offsets and firmware dumps, and makes that
+archive: the Bluetooth pairings, PS5 OS's Wi-Fi networks and Wi-Fi/GPU
+firmware, the pairings and networks only in memory, as psboot's
+`/psboot/connection.json`. It starts the loader from a web UI in the PS5 browser (also at
 `http://<PS5>:8085/`), which also reinstalls the USB drive, sets up booting
 without one and edits `cmdline.txt`; see
 [payload](payload/README.md). Both are on Pages, the
@@ -328,7 +330,8 @@ trademarks of Sony Interactive Entertainment Inc.
 ps5-bootc does not endorse or encourage jailbreaking or circumventing
 device protections and has no exploit code of its own. The loader on
 Pages is upstream ps5-linux-loader with two patches that only add a place
-to look for the boot files and pass pairings and firmware on to Linux.
+to look for the boot files and take arguments and files for Linux from the
+payload.
 Whether you may run any of this on your console depends on where you live
 and the agreements you accepted.
 

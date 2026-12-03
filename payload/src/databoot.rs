@@ -15,19 +15,7 @@ pub fn write_in(dir: &Path, name: &str, parts: &[&[u8]]) -> Result<(), String> {
 }
 
 pub fn cpio(name: &str, data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for (ino, mode, name, data) in [(1, 0o100600, name, data), (0, 0, "TRAILER!!!", &[][..])] {
-        // ino, mode, uid, gid, nlink, mtime, filesize, 4 x dev, namesize, check
-        out.extend(b"070701");
-        for v in [ino, mode, 0, 0, 1, 0, data.len(), 0, 0, 0, 0, name.len() + 1, 0] {
-            out.extend(format!("{v:08X}").bytes());
-        }
-        out.extend(name.bytes().chain([0]));
-        out.resize(out.len().next_multiple_of(4), 0);
-        out.extend(data);
-        out.resize(out.len().next_multiple_of(4), 0);
-    }
-    out
+    crate::handoff::cpio(&[(name, 0o100600, data)])
 }
 
 fn boot_ref(r: &str) -> String {
