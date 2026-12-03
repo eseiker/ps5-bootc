@@ -739,24 +739,31 @@ dependencies = [
 [[package]]
 name = "psboot"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#fd3d54c2b6edb2c9cb252cd1ebeabffd72d6b544"
+source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
 dependencies = [
  "libc",
+ "psboot-blk",
  "psboot-bt",
  "psboot-core",
+ "psboot-dm",
+ "psboot-efi",
+ "psboot-json",
  "psboot-net",
+ "psboot-plugin",
+ "psboot-psb",
+ "psboot-sig",
  "psboot-ui",
 ]
 
 [[package]]
 name = "psboot-blk"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#fd3d54c2b6edb2c9cb252cd1ebeabffd72d6b544"
+source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
 
 [[package]]
 name = "psboot-bt"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#fd3d54c2b6edb2c9cb252cd1ebeabffd72d6b544"
+source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
 dependencies = [
  "libc",
 ]
@@ -764,35 +771,89 @@ dependencies = [
 [[package]]
 name = "psboot-core"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#fd3d54c2b6edb2c9cb252cd1ebeabffd72d6b544"
+source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+dependencies = [
+ "boot-loader-spec",
+ "flate2",
+ "libc",
+ "psboot-blk",
+ "ruzstd",
+]
+
+[[package]]
+name = "psboot-dm"
+version = "0.1.0"
+source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
 dependencies = [
  "aes",
  "argon2",
  "base64ct",
- "boot-loader-spec",
- "fatfs",
- "flate2",
  "libc",
  "pbkdf2",
  "psboot-blk",
- "ruzstd",
+ "psboot-core",
  "serde_json",
  "sha1",
  "sha2 0.11.3",
 ]
 
 [[package]]
+name = "psboot-efi"
+version = "0.1.0"
+source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+dependencies = [
+ "fatfs",
+ "libc",
+ "psboot-blk",
+ "psboot-core",
+]
+
+[[package]]
+name = "psboot-json"
+version = "0.1.0"
+source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+
+[[package]]
 name = "psboot-net"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#fd3d54c2b6edb2c9cb252cd1ebeabffd72d6b544"
+source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
+name = "psboot-plugin"
+version = "0.1.0"
+source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+dependencies = [
+ "psboot-json",
+]
+
+[[package]]
+name = "psboot-psb"
+version = "0.1.0"
+source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+dependencies = [
+ "libc",
+ "psboot-core",
+ "psboot-sig",
+ "ruzstd",
+]
+
+[[package]]
+name = "psboot-sig"
+version = "0.1.0"
+source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+dependencies = [
+ "libc",
+ "psboot-core",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "psboot-ui"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#fd3d54c2b6edb2c9cb252cd1ebeabffd72d6b544"
+source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
 dependencies = [
  "drm",
  "fontdue",
