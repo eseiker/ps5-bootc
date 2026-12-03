@@ -275,3 +275,41 @@ fn usb() {
     assert!(!run(&w, &env, &["auto", "LABEL=ps5usb"]));
     assert!(!run(&w, &env, &["auto", "LABEL=ps5root"]));
 }
+
+#[test]
+fn boot_files() {
+    let w = Work::new("ps5-boot-files-test");
+    let p = |rel: &str| w.p(rel);
+    let (kernel, stage1) = (random(3000), random(5000));
+    fs::create_dir_all(p("fat")).unwrap();
+    fs::create_dir_all(p("lib")).unwrap();
+    fs::write(p("vmlinuz"), &kernel).unwrap();
+    fs::write(p("lib/stage1.img"), &stage1).unwrap();
+    let args = ["boot-files", "fat", "vmlinuz", "lib/stage1.img"];
+    assert!(run(&w, &[], &args));
+    assert_eq!(fs::read(p("fat/bzImage")).unwrap(), kernel);
+    assert_eq!(fs::read(p("fat/initrd.img")).unwrap(), stage1);
+
+    eprintln!("=== with U-Boot: a UKI of the kernel and stage-1 on psboot-stub ===");
+    fs::write(p("lib/uboot-shim"), "shim").unwrap();
+    fs::write(p("lib/psboot-stub.efi"), stub()).unwrap();
+    assert!(run(&w, &[], &args));
+    assert_eq!(fs::read(p("fat/bzImage")).unwrap(), b"shim");
+    let (k, r) = psboot_core::uki::split(&p("fat/initrd.img"), &p("split")).unwrap();
+    assert_eq!((fs::read(k).unwrap(), fs::read(r).unwrap()), (kernel, stage1));
+    assert!(!p("fat/initrd.img.new").exists());
+}
+
+/// A PE32+ EFI application with no sections and room for more.
+fn stub() -> Vec<u8> {
+    let mut b = vec![0u8; 0x400];
+    b[..2].copy_from_slice(b"MZ");
+    b[0x3c] = 0x40;
+    b[0x40..0x44].copy_from_slice(b"PE\0\0");
+    b[0x54] = 0xf0;
+    b[0x58..0x5a].copy_from_slice(&[0x0b, 2]);
+    for (o, v) in [(32, 0x1000u32), (36, 0x200), (56, 0x1000), (60, 0x400)] {
+        b[0x58 + o..0x5c + o].copy_from_slice(&v.to_le_bytes());
+    }
+    b
+}

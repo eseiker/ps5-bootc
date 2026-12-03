@@ -13,7 +13,7 @@ use root::Root;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio, exit};
 use std::sync::OnceLock;
 use std::thread::sleep;
@@ -40,7 +40,9 @@ drives too). Run it on a PS5 booted from the USB drive.
                          root's disk (init makes one on the SSD)
 
   ps5-bootc-install udev NAME         udev's partition properties of a
-                                      disk with the PS5's GPT (udev rule)";
+                                      disk with the PS5's GPT (udev rule)
+  ps5-bootc-install boot-files DIR KERNEL STAGE1
+                                      what the loader starts, into DIR";
 
 const BLKRRPART: libc::Ioctl = 0x125f;
 
@@ -92,6 +94,7 @@ fn main() {
             }
             Ok(())
         }
+        ["boot-files", dir, kernel, stage1] => boot_files(Path::new(dir), Path::new(kernel), Path::new(stage1)),
         _ if unsafe { libc::geteuid() } != 0 => Err("run as root".into()),
         ["init"] => m2::init(yes),
         ["install", ref image @ ..] if image.len() < 2 => {
@@ -182,12 +185,26 @@ fn me() -> std::path::PathBuf {
     std::env::current_exe().unwrap_or_else(|_| "/usr/bin/ps5-bootc-install".into())
 }
 
-fn replace_files(dir: &Path, files: &[(PathBuf, &str)]) -> Res {
-    for (src, name) in files {
-        fs::copy(src, dir.join(format!("{name}.new"))).map_err(|e| format!("{}: {e}", src.display()))?;
+/// The loader's bzImage and initrd.img in dir. With uboot-shim and psboot-stub.efi
+/// beside stage-1 they are U-Boot and a UKI of the kernel and stage-1, which
+/// U-Boot starts as an EFI application, so the OS gets UEFI; else the kernel and stage-1.
+fn boot_files(dir: &Path, kernel: &Path, stage1: &Path) -> Res {
+    let new = |name: &str| dir.join(format!("{name}.new"));
+    let copy = |src: &Path, name| fs::copy(src, new(name)).map_err(|e| format!("{}: {e}", src.display()));
+    let (shim, stub) = (stage1.with_file_name("uboot-shim"), stage1.with_file_name("psboot-stub.efi"));
+    if shim.is_file() && stub.is_file() {
+        copy(&shim, "bzImage")?;
+        let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+        let (initrd, linux) = (read(stage1)?, read(kernel)?);
+        let uki = psboot_core::uki::build(&read(&stub)?, &[(".initrd", &initrd), (".linux", &linux)])
+            .map_err(|e| format!("{}: {e}", stub.display()))?;
+        fs::write(new("initrd.img"), uki).map_err(|e| format!("initrd.img: {e}"))?;
+    } else {
+        copy(kernel, "bzImage")?;
+        copy(stage1, "initrd.img")?;
     }
-    for (_, name) in files {
-        fs::rename(dir.join(format!("{name}.new")), dir.join(name)).map_err(|e| format!("{name}: {e}"))?;
+    for name in ["bzImage", "initrd.img"] {
+        fs::rename(new(name), dir.join(name)).map_err(|e| format!("{name}: {e}"))?;
     }
     Ok(())
 }

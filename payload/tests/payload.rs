@@ -433,14 +433,17 @@ fn payload() {
     fs::write(p("boot/bzImage"), bz2).unwrap();
     fs::write(p("boot/install.img"), pipe(&w.0, "zstd", &["-q", "-c"], &random(5 * MIB))).unwrap();
     fs::write(p("boot/initrd.img"), random(2 * MIB)).unwrap();
+    // U-Boot and the kernel with stage-1 replace the kernel and stage-1 outside the installer.
+    fs::write(p("boot/uboot-shim"), random(MIB)).unwrap();
+    fs::write(p("boot/psboot.efi"), random(3 * MIB)).unwrap();
     fs::create_dir_all(p("fs/mnt/usb0")).unwrap();
     for f in ["bzImage", "initrd.img", "cmdline.txt"] {
         fs::copy(p(&format!("in/{f}")), p(&format!("fs/mnt/usb0/{f}"))).unwrap();
     }
     assert!(job(&w, "boot-files", r#"{"ref":"pr-7"}"#));
     assert!(manifest("pr-7"));
-    for f in ["bzImage", "initrd.img", "install.img"] {
-        assert!(read(&p(&format!("boot/{f}"))) == read(&p(&format!("fs/mnt/usb0/{f}"))), "{f}");
+    for (f, to) in [("uboot-shim", "bzImage"), ("psboot.efi", "initrd.img"), ("install.img", "install.img")] {
+        assert!(read(&p(&format!("boot/{f}"))) == read(&p(&format!("fs/mnt/usb0/{to}"))), "{f}");
     }
     assert!(read(&p("in/cmdline.txt")) == read(&p("fs/mnt/usb0/cmdline.txt")));
     assert!(read(&p("boot/bzImage")) == read(&p("fs/data/ps5-linux/bzImage")));
@@ -449,13 +452,14 @@ fn payload() {
     fs::copy(p("in/initrd.img"), p("fs/data/ps5-linux/initrd.img")).unwrap();
     assert!(job(&w, "boot-files", r#"{"ref":"ghcr.io/eseiker/ps5-boot:pr-8"}"#));
     assert!(manifest("pr-8"));
-    assert!(read(&p("boot/initrd.img")) == read(&p("fs/data/ps5-linux/initrd.img")));
+    assert!(read(&p("boot/psboot.efi")) == read(&p("fs/data/ps5-linux/initrd.img")));
+    assert!(read(&p("boot/uboot-shim")) == read(&p("fs/data/ps5-linux/bzImage")));
     fs::remove_dir_all(p("fs/mnt/usb0")).unwrap();
 
     eprintln!("=== keeping the Linux on the M.2 SSD: stage-1 alone from ps5-boot ===");
     post("settings", r#"{"boot":""}"#);
     assert!(job(&w, "data-boot", "{}"));
-    assert!(read(&p("boot/initrd.img")) == read(&p("fs/data/ps5-linux/initrd.img")));
+    assert!(read(&p("boot/psboot.efi")) == read(&p("fs/data/ps5-linux/initrd.img")));
     assert_eq!(json("status")["installer"], false);
 
     eprintln!("=== the images to pick from ===");

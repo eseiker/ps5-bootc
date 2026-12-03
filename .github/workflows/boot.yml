@@ -78,6 +78,9 @@ jobs:
           kver="$(ls work/root/usr/lib/modules)"
           sudo env PS5_BOOTC_REPO="$GITHUB_REPOSITORY" bash stage1/build.sh out/initrd.img out/install.img "work/root/usr/lib/modules/$kver"
           sudo cp "work/root/usr/lib/modules/$kver/vmlinuz" out/bzImage
+          # U-Boot (out/uboot-shim) and a UKI of the kernel and stage-1: the payload boots these, for UEFI.
+          sudo out/ps5-bootc-install boot-files work out/bzImage out/initrd.img
+          sudo mv work/initrd.img out/psboot.efi
           sudo cp disk/cmdline.txt disk/vram.txt out/
           ls -l out
 
@@ -89,7 +92,7 @@ jobs:
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           for t in $TAGS; do
-            sudo podman artifact add "$IMAGE:$t" out/bzImage out/initrd.img out/install.img out/cmdline.txt out/vram.txt
+            sudo podman artifact add "$IMAGE:$t" out/bzImage out/initrd.img out/install.img out/uboot-shim out/psboot.efi out/cmdline.txt out/vram.txt
             sudo podman artifact push "$IMAGE:$t"
           done
 

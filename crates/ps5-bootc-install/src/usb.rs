@@ -1,6 +1,6 @@
 //! Reinstalling the USB drive from its own stage-1, for roots PS5 OS cannot make.
 use crate::root::{Root, write_root};
-use crate::{BLKRRPART, Res, log, open, replace_files, set_root_arg, sysfs, with_mounted};
+use crate::{BLKRRPART, Res, log, open, set_root_arg, sysfs, with_mounted};
 use ps5_bootc_common::gpt::{self, crc32, le, put};
 use ps5_bootc_common::root::USB_ROOT;
 use std::fs;
@@ -146,7 +146,7 @@ fn boot_files(dir: &Path, fat: &str, label: &str) -> Res {
     let stage1 = deploy.join("usr/lib/ps5-boot/stage1.img");
     log("FAT partition: the image's kernel and stage-1");
     with_mounted(fat, |m| {
-        replace_files(m, &[(kernel, "bzImage"), (stage1, "initrd.img")])?;
+        crate::boot_files(m, &kernel, &stage1)?;
         if label != USB_ROOT {
             log(&format!("cmdline.txt: {}", set_root_arg(m, label)?));
         }

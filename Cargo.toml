@@ -14,6 +14,7 @@ publish = false
 [workspace.dependencies]
 psboot = { git = "https://github.com/eseiker/psboot" }
 psboot-blk = { git = "https://github.com/eseiker/psboot" }
+psboot-core = { git = "https://github.com/eseiker/psboot", default-features = false }
 ps5-bootc-common = { path = "crates/ps5-bootc-common" }
 ps5-bootc-registry = { path = "crates/ps5-bootc-registry" }
 standin = { path = "crates/standin" }
