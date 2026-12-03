@@ -390,8 +390,10 @@ fn payload() {
     let loader = std::net::TcpListener::bind("127.0.0.1:9021").unwrap();
     let sent = |body: &str| {
         assert!(job(&w, "linux", body), "{body}");
-        let mut sent = Vec::new();
-        loader.accept().unwrap().0.read_to_end(&mut sent).unwrap();
+        let (mut c, _) = loader.accept().unwrap();
+        let mut sent = vec![0; elf.len()];
+        c.read_exact(&mut sent).unwrap();
+        c.write_all(b"Going to rest mode in 5 seconds\r\n").unwrap();
         sent
     };
     let holds = |b: &[u8], s: &[u8]| b.windows(s.len()).any(|w| w == s);
@@ -409,6 +411,7 @@ fn payload() {
     assert_eq!(got.len(), elf.len());
     assert!(holds(&got, b"PS5BOOTC_DATA_DIR=/data/linux2/\0") && holds(&got, b"PS5BOOTC_CMDLINE=\0"));
     assert!(got.ends_with(b"\0rest") && !holds(&got, b"ps5-linux/"));
+    assert!(until(5, || log(&w).contains("loader: Going to rest mode in 5 seconds\n")), "the loader's output");
     let a = files(&got);
     assert_eq!(
         names(&a),
