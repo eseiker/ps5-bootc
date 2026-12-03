@@ -89,7 +89,8 @@ rollback.
 - `psboot.ui=text`: the menu as text on the console instead of a picture;
   `psboot.ui=kms` draws it through KMS rather than on `/dev/fb0` first.
 - `psboot.keep_display=1` (experimental): the menu's picture stays on through
-  the kexec (`2`: amdgpu does not shut down at all). `spcie.keep_display=1`
+  the kexec and the OS kernel's log goes on in it (`2`: amdgpu does not shut
+  down at all). `spcie.keep_display=1`
   for the OS (in `/boot/psboot/once` or the entry's options) then keeps its
   HDMI bridge as it is. Both need a kernel with
   `kernel/patches/ps5-keep-display.patch`.
