@@ -32,6 +32,9 @@ on:
         description: rebuild even if the image for this ref exists
         type: boolean
         default: false
+      tag:
+        description: push only ps5-kernel:<tag>, for an experiment from a branch (not latest)
+        required: false
 
 permissions:
   contents: read
@@ -48,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flavor: [ps5, ogc]
+        flavor: ${{ fromJSON(inputs.tag && '["ps5"]' || '["ps5", "ogc"]') }}
     steps:
       - uses: actions/checkout@v5
 
@@ -95,11 +98,11 @@ jobs:
       - name: Check for an existing build
         id: exists
         env:
-          TAG: ${{ steps.ref.outputs.tag_ref }}-${{ steps.ref.outputs.inputs }}
+          TAG: ${{ inputs.tag || format('{0}-{1}', steps.ref.outputs.tag_ref, steps.ref.outputs.inputs) }}
           IMAGE: ${{ steps.ref.outputs.image }}
         run: |
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          if [ "${{ inputs.force }}" != true ] &&
+          if [ "${{ inputs.force }}" != true ] && [ -z "${{ inputs.tag }}" ] &&
              skopeo inspect --raw "docker://$IMAGE:$TAG" >/dev/null 2>&1; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
@@ -134,7 +137,9 @@ jobs:
         run: |
           kver="$(cat work/kernel/VERSION)"
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
-          for t in "$TAG" "$kver" latest; do
+          tags=("$TAG" "$kver" latest)
+          [ -z "${{ inputs.tag }}" ] || tags=("$TAG")
+          for t in "${tags[@]}"; do
             sudo podman tag "$IMAGE:latest" "$IMAGE:$t"
             sudo podman push "$IMAGE:$t"
           done
