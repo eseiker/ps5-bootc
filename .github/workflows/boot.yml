@@ -32,7 +32,7 @@ permissions:
   packages: write
 
 concurrency:
-  group: boot-${{ github.event.pull_request.number || 'main' }}
+  group: boot-${{ github.event.pull_request.number || inputs.kernel_tag || 'main' }}
   cancel-in-progress: true
 
 jobs:
