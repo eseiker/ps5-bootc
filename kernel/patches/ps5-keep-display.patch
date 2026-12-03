@@ -7,7 +7,8 @@ kernel's spcie probe then resets the bridge again, so the TV loses the signal.
 amdgpu.keep_display=1 skips the display's suspend when a kexec shuts the GPU
 down, 2 the whole shutdown (writable, so the boot loader can set it just before
 the kexec). spcie.keep_display=1 makes the next kernel enable the bridge's
-events without resetting it. Both default off.
+events without resetting it. Both default off. kexec_in_progress is
+exported for amdgpu.
 
 diff --git a/drivers/gpu/drm/amd/amdgpu/amdgpu.h b/drivers/gpu/drm/amd/amdgpu/amdgpu.h
 index be37522ef..7286cabaa 100644
@@ -150,3 +151,15 @@ index 2d98a4401..7fb83dc26 100755
  int sceHdmiInitVideoConfig(void);
  int sceHdmiSetVideoConfig(const struct drm_display_mode *mode, unsigned int bpc, bool yuv422);
  struct ps5_hdmi_frl_config {
+diff --git a/kernel/kexec_core.c b/kernel/kexec_core.c
+index dc770b9a6..819650bcd 100644
+--- a/kernel/kexec_core.c
++++ b/kernel/kexec_core.c
+@@ -53,6 +53,7 @@ atomic_t __kexec_lock = ATOMIC_INIT(0);
+ 
+ /* Flag to indicate we are going to kexec a new kernel */
+ bool kexec_in_progress = false;
++EXPORT_SYMBOL_GPL(kexec_in_progress);
+ 
+ bool kexec_file_dbg_print;
+ 
