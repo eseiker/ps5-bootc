@@ -283,8 +283,11 @@ fn payload() {
     eprintln!("=== the USB drive's root ===");
     fs::write(p("fs/mnt/usb0/cmdline.txt"), "root=x\n").unwrap();
     assert!(json("status")["usb_root"].is_null());
-    post("file?name=usb/cmdline.txt", &text("ps5boot.root=LABEL=other quiet"));
+    post("file?name=usb/cmdline.txt", &text("psboot.root=LABEL=other quiet"));
     assert_eq!(json("status")["usb_root"], "LABEL=other");
+    // As it was spelled before psboot.root=.
+    post("file?name=usb/cmdline.txt", &text("ps5boot.root=LABEL=old quiet"));
+    assert_eq!(json("status")["usb_root"], "LABEL=old");
     let data_cmdline = || fs::read_to_string(p("fs/data/ps5-linux/cmdline.txt")).unwrap();
 
     eprintln!("=== boot files and the installer from ps5-boot ===");
@@ -319,10 +322,10 @@ fn payload() {
     assert!(has(&conf, "image=ghcr.io/x/y:t") && has(&conf, "wifi_psk=secret") && has(&conf, "mine=1"));
     assert!(!conf.contains("x/old"));
     assert!(conf.lines().any(|l| l.strip_prefix("time=").is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit()))));
-    assert_eq!(data_cmdline().trim_end(), "root=LABEL=ps5root rw console=tty0 ps5boot.root=LABEL=ps5root-m2");
+    assert_eq!(data_cmdline().trim_end(), "root=LABEL=ps5root rw console=tty0 psboot.root=LABEL=ps5root-m2");
     assert!(manifest("latest"));
 
-    eprintln!("=== kept: cmdline.txt with a root, vram.txt ===");
+    eprintln!("=== kept: cmdline.txt with a root (as it was spelled before psboot.root=), vram.txt ===");
     fs::write(p("fs/data/ps5-linux/cmdline.txt"), "ps5boot.root=LABEL=other mine\n").unwrap();
     fs::write(p("fs/data/ps5-linux/vram.txt"), "0x10\n").unwrap();
     assert!(job(&w, "data-boot", install));
@@ -347,7 +350,7 @@ fn payload() {
     assert!(!job(&w, "linux", "{}"));
     let conf = settings("boot/install.img");
     assert!(has(&conf, "filesystem=btrfs") && has(&conf, "label=ps5games"), "{conf}");
-    assert_eq!(data_cmdline().trim_end(), "mine ps5boot.root=LABEL=ps5games");
+    assert_eq!(data_cmdline().trim_end(), "mine psboot.root=LABEL=ps5games");
     post("settings", r#"{"backend":"composefs"}"#);
     assert_eq!(json("status")["install"]["backend"], "composefs");
     post("settings", r#"{"backend":""}"#);
@@ -411,8 +414,11 @@ fn payload() {
         (Some(&*format!("PARTUUID={uuid}")), Some("ps5root-m2"), Some("c0ffee.0"))
     );
     let got = sent(&format!(r#"{{"root":"PARTUUID={uuid}","entry":"c0ffee.0"}}"#));
-    assert!(holds(&got, format!("PS5BOOTC_CMDLINE=ps5boot.root=PARTUUID={uuid} ps5boot.entry=c0ffee.0\0").as_bytes()));
-    assert!(holds(&sent(r#"{"entry":"2"}"#), b"PS5BOOTC_CMDLINE=ps5boot.entry=2\0"));
+    // Also as a stage-1 from before psboot.<key> reads them.
+    let root = format!("root=PARTUUID={uuid}");
+    let once = format!("ps5boot.{root} psboot.{root} ps5boot.entry=c0ffee.0 psboot.entry=c0ffee.0");
+    assert!(holds(&got, format!("PS5BOOTC_CMDLINE={once}\0").as_bytes()));
+    assert!(holds(&sent(r#"{"entry":"2"}"#), b"PS5BOOTC_CMDLINE=ps5boot.entry=2 psboot.entry=2\0"));
     let bad = ureq::post(format!("{API}linux"))
         .header("Content-Type", "application/json")
         .send(r#"{"entry":"2 init=/bin/sh"}"#);
@@ -425,7 +431,7 @@ fn payload() {
     drop(loader);
     post("settings", r#"{"data_dir":""}"#);
     assert_eq!(json("status")["data_dir"], "/data/ps5-linux/");
-    fs::write(p("fs/data/ps5-linux/cmdline.txt"), "ps5boot.root=LABEL=other mine\n").unwrap();
+    fs::write(p("fs/data/ps5-linux/cmdline.txt"), "psboot.root=LABEL=other mine\n").unwrap();
 
     eprintln!("=== updating the boot files: the USB drive and /data ===");
     let mut bz2 = read(&p("in/bzImage"));
@@ -476,12 +482,12 @@ fn payload() {
 
     eprintln!("=== saving /data's cmdline.txt without a root adds the M.2's ===");
     post("file?name=data/cmdline.txt", &text("quiet"));
-    assert_eq!(data_cmdline().trim_end(), "quiet ps5boot.root=LABEL=ps5root-m2");
+    assert_eq!(data_cmdline().trim_end(), "quiet psboot.root=LABEL=ps5root-m2");
     eprintln!("=== a word on a second line joins the first: the loader reads one ===");
-    post("file?name=data/cmdline.txt", &text("quiet\nps5boot.unbind\n"));
-    assert_eq!(data_cmdline(), "quiet ps5boot.unbind ps5boot.root=LABEL=ps5root-m2\n");
+    post("file?name=data/cmdline.txt", &text("quiet\npsboot.unbind\n"));
+    assert_eq!(data_cmdline(), "quiet psboot.unbind psboot.root=LABEL=ps5root-m2\n");
     post("file?name=data/cmdline.txt", &text(""));
-    assert_eq!(data_cmdline().trim_end(), "ps5boot.root=LABEL=ps5root-m2");
+    assert_eq!(data_cmdline().trim_end(), "psboot.root=LABEL=ps5root-m2");
     eprintln!("{}", log(&w));
 
     let Ok(boot) = std::env::var("GHCR_BOOT") else { return };

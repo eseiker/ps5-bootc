@@ -734,6 +734,7 @@ dependencies = [
  "libc",
  "ps5-bootc-common",
  "psboot",
+ "psboot-core",
 ]
 
 [[package]]

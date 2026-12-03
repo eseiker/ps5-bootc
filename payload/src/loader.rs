@@ -1,6 +1,7 @@
 //! Start Linux: ps5-linux-loader, sent to the ELF loader on port 9021.
 use crate::settings::{DATA_DIR, data_dir_str};
 use crate::{databoot, log, registry, site};
+use ps5_bootc_common::cmdline;
 use serde_json::Value;
 use std::io::Write;
 use std::net::TcpStream;
@@ -20,13 +21,14 @@ fn put_after(elf: &mut [u8], mark: &[u8], size: usize, v: &str) -> Result<bool, 
     Ok(true)
 }
 
-/// ps5boot.root= and ps5boot.entry= for one start, from the page's choice.
+/// psboot.root= and psboot.entry= for one start, from the page's choice; also as a
+/// stage-1 from before reads them.
 pub fn once_args(a: &Value) -> Result<String, String> {
     let ok = |v: &str| v.len() <= 200 && v.bytes().all(|c| c.is_ascii_alphanumeric() || b"=-_.:/+~@".contains(&c));
     let mut out = vec![];
-    for (k, arg) in [("root", "ps5boot.root"), ("entry", "ps5boot.entry")] {
+    for (k, arg) in [("root", cmdline::ROOT), ("entry", "psboot.entry")] {
         match a[k].as_str().map(str::trim).filter(|v| !v.is_empty()) {
-            Some(v) if ok(v) => out.push(format!("{arg}={v}")),
+            Some(v) if ok(v) => out.extend([cmdline::old(arg, v), format!("{arg}={v}")]),
             Some(v) => return Err(format!("{k} {v}: letters, digits or =-_.:/+~@")),
             None => {}
         }

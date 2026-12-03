@@ -235,3 +235,20 @@ fn with_mounted(dev: &str, f: impl FnOnce(&Path) -> Res) -> Res {
     let _ = fs::remove_dir(&m);
     r
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn root_arg() {
+        let d = std::env::temp_dir().join(format!("ps5-bootc-root-arg-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        assert_eq!(set_root_arg(&d, "a").unwrap(), "psboot.root=LABEL=a");
+        // As it was spelled before psboot.root=.
+        fs::write(d.join("cmdline.txt"), "quiet ps5boot.root=LABEL=a ps5boot.menu=0\r\n").unwrap();
+        assert_eq!(set_root_arg(&d, "b").unwrap(), "quiet ps5boot.menu=0 psboot.root=LABEL=b");
+        assert_eq!(fs::read_to_string(d.join("cmdline.txt")).unwrap(), "quiet ps5boot.menu=0 psboot.root=LABEL=b\n");
+        fs::remove_dir_all(&d).unwrap();
+    }
+}

@@ -51,7 +51,7 @@ the entry's `root=` (with `rootflags=subvol=`; on LVM, or in a LUKS volume
 once it is open), mounted read-only. Input: USB keyboards and mice, a DualSense
 by cable, or by Bluetooth (press its PS button) when it is paired in the
 PS5 OS or in Linux. For it stage-1 loads amdgpu, so starts take a few
-seconds longer. There is no menu with `ps5boot.entry=` (also the
+seconds longer. There is no menu with `psboot.entry=` (also the
 payload's pick for one start), nor while the installer runs.
 
 ```
@@ -62,11 +62,11 @@ p1 ext4 "ps5root"  bootc root (btrfs or xfs when the installer made it)
 The FAT is mounted at `/boot/efi`; updates never touch it. In
 `cmdline.txt`:
 
-- `ps5boot.entry=` picks the BLS entry: a number (`2` is the rollback
+- `psboot.entry=` picks the BLS entry: a number (`2` is the rollback
   deployment) or an id from `ps5boot-entries.txt`, which stays the same
   across updates (the ostree deployment, `composefs=`, else the file name).
   An id that is gone boots the default entry.
-- `ps5boot.root=` names the root: `LABEL=`, `UUID=`, `PARTLABEL=`,
+- `psboot.root=` names the root: `LABEL=`, `UUID=`, `PARTLABEL=`,
   `PARTUUID=` or `/dev/...` (default `LABEL=ps5root`, after 10 s
   `LABEL=ps5root-m2`). `LABEL=` and `PARTLABEL=` stand in for each other
   when that finds a root that boots. A root without entries boots the
@@ -81,21 +81,22 @@ The FAT is mounted at `/boot/efi`; updates never touch it. In
 At each start stage-1 writes every root's entries (on the USB drive and
 the M.2 SSD) to `ps5boot-entries.txt` next to the boot files on the FAT.
 The payload's Start Linux offers them, and its pick goes to the loader as
-`ps5boot.root=` and `ps5boot.entry=` for that start only; `cmdline.txt`
+`psboot.root=` and `psboot.entry=` for that start only; `cmdline.txt`
 stays. Without a USB drive there is no list, only the default and its
 rollback.
-- `ps5boot.menu=` sets the menu's countdown in seconds; `0`: no menu.
-- `ps5boot.shell` opens a shell in stage-1 (serial console only).
-- `ps5boot.ui=text`: the menu as text on the console instead of a picture;
-  `ps5boot.ui=kms` draws it through KMS rather than on `/dev/fb0` first.
-- `ps5boot.hop=0`: after the menu, kexec the entry directly instead of
+- `psboot.menu=` sets the menu's countdown in seconds; `0`: no menu.
+- `psboot.shell` opens a shell in stage-1 (serial console only).
+- `psboot.ui=text`: the menu as text on the console instead of a picture;
+  `psboot.ui=kms` draws it through KMS rather than on `/dev/fb0` first.
+- `psboot.hop=0`: after the menu, kexec the entry directly instead of
   through its deployment's stage-1 (for finding why the console then has
   no picture).
 
-Keep the file: without it the loader falls back to its built-in command
+`ps5boot.<key>`, as these were spelled before, is still read in an existing
+`cmdline.txt`. Keep the file: without it the loader falls back to its built-in command
 line. Reboots kexec into stage-1, so they stay in Linux; `sudo systemctl
 reboot ps5` is a firmware reboot, back to the PS5 OS. `entry=`, `root=`
-and `menu=` after `systemctl reboot` count as `ps5boot.` ones for that
+and `menu=` after `systemctl reboot` count as `psboot.` ones for that
 start, e.g. `sudo systemctl reboot entry=2` boots the rollback.
 
 The loader (`ps5-linux-loader.elf`) is built daily from upstream main,
@@ -191,13 +192,13 @@ installer's lsblk the partition types bootc finds the ESP by.
 
 The root's label is `ps5root` on the USB drive and `ps5root-m2` on the SSD
 unless `--label` or `label=` in `/data/ps5-bootc.conf` names another (up to 16
-characters on ext4, 12 on xfs); the installer then points `ps5boot.root=`
+characters on ext4, 12 on xfs); the installer then points `psboot.root=`
 in `cmdline.txt` at it.
 
 ### M.2 SSD
 
 The root can live on the M.2 SSD; stage-1 finds it by
-`ps5boot.root=LABEL=ps5root-m2`. **This erases the SSD for PS5 OS.**
+`psboot.root=LABEL=ps5root-m2`. **This erases the SSD for PS5 OS.**
 
 1. Format the SSD in PS5 OS (Settings → Storage → M.2 SSD Storage).
 2. Boot Linux from the USB drive: `sudo ps5-bootc-install init`. Partition 1
@@ -206,7 +207,7 @@ The root can live on the M.2 SSD; stage-1 finds it by
 3. Boot PS5 OS once. It must not ask to format the SSD; if it does, don't.
 4. Boot Linux from the USB drive: `sudo ps5-bootc-install install [IMAGE]`
    (`--filesystem btrfs` or `xfs` for those, `--label` for another label).
-5. Reboot. Take `ps5boot.root=` out of `cmdline.txt` to boot the USB drive
+5. Reboot. Take `psboot.root=` out of `cmdline.txt` to boot the USB drive
    again.
 
 Then in the `ps5-bootc` payload, Install Linux → M.2 SSD → "Keep the Linux

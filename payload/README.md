@@ -10,7 +10,7 @@ older one that has no job running.
   to the ELF loader on port 9021, with `data_dir=` put after the loader's
   `PS5BOOTC_DATA_DIR=` marker, after writing the installer's settings into
   `initrd.img` there if it has the installer. The Boot choice is for that
-  start only: the default, its rollback (`ps5boot.entry=2`), or an entry
+  start only: the default, its rollback (`psboot.entry=2`), or an entry
   from `ps5boot-entries.txt` on the USB drive, which stage-1 writes; the
   loader adds it after `cmdline.txt` from its `PS5BOOTC_CMDLINE=` marker.
 - **Install Linux**, the image picked from those on ghcr.io
@@ -36,7 +36,8 @@ The settings live in `/data/ps5-bootc.conf` (`image=`, `boot=`, `dryrun=1`,
 `wifi_ssid=`, `wifi_psk=`, `filesystem=`, `label=`, `data_dir=`).
 `data_dir=` defaults to `/data/ps5-linux/` and must be under `/data/`. The installer gets them as
 `/ps5-bootc-install.conf` at the front of `initrd.img`. The M.2 SSD's root
-gets `label=`, and `cmdline.txt` in `data_dir=` boots it.
+gets `label=`, and `cmdline.txt` in `data_dir=` boots it. `ps5boot.<key>` in an
+existing `cmdline.txt` is still read as `psboot.<key>`.
 
 It only writes `/dev/daNpM` nodes with an ext4, btrfs or xfs file system
 labelled `ps5root` (or one it emptied for the installer), or else the GPT
