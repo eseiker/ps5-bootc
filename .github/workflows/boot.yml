@@ -1,6 +1,6 @@
 name: boot
 
-# ghcr.io/<owner>/ps5-boot (:latest, :pr-<n>): boot files only, for the payload's "Update boot files".
+# ghcr.io/<owner>/ps5-boot (:latest, :pr-<n>, :<kernel_tag> from a dispatch): boot files only, for the payload's "Update boot files".
 # ghcr.io/<owner>/ps5-install-runtime (:latest, :<key>, :pr-<n>): what ps5-bootc-install runs bootc install in.
 
 on:
@@ -22,6 +22,10 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      kernel_tag:
+        description: build ps5-boot:<tag> from ps5-kernel:<tag> (an experiment), not latest
+        required: false
 
 permissions:
   contents: read
@@ -50,13 +54,17 @@ jobs:
 
       - name: Tags
         id: tags
+        env:
+          KERNEL_TAG: ${{ inputs.kernel_tag }}
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          kernel="ghcr.io/$owner/ps5-kernel@$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/$owner/ps5-kernel:latest")"
+          kernel="ghcr.io/$owner/ps5-kernel@$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/$owner/ps5-kernel:${KERNEL_TAG:-latest}")"
           # shellcheck disable=SC2046 # one path per word
           key="$( (echo "$kernel"; cat $(find stage1 crates Cargo.toml Cargo.lock disk/cmdline.txt disk/vram.txt -type f | sort)) | sha256sum | cut -c1-12)"
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             tags="pr-${{ github.event.number }}"
+          elif [ -n "$KERNEL_TAG" ]; then
+            tags="$KERNEL_TAG"
           else
             tags="$key latest"
             if skopeo inspect --raw "docker://ghcr.io/$owner/ps5-boot:$key" >/dev/null 2>&1; then tags=; fi
