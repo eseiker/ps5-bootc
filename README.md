@@ -88,9 +88,6 @@ rollback.
 - `psboot.shell` opens a shell in stage-1 (serial console only).
 - `psboot.ui=text`: the menu as text on the console instead of a picture;
   `psboot.ui=kms` draws it through KMS rather than on `/dev/fb0` first.
-- `psboot.hop=0`: after the menu, kexec the entry directly instead of
-  through its deployment's stage-1 (for finding why the console then has
-  no picture).
 
 `ps5boot.<key>`, as these were spelled before, is still read in an existing
 `cmdline.txt`. Keep the file: without it the loader falls back to its built-in command
