@@ -1,8 +1,8 @@
 diff --git a/source/loader.c b/source/loader.c
-index 76c40c6..2381a28 100644
+index 9a54443..ca5b7fb 100644
 --- a/source/loader.c
 +++ b/source/loader.c
-@@ -18,6 +18,10 @@
+@@ -19,6 +19,10 @@
  char ps5bootc_data_dir[192] = "PS5BOOTC_DATA_DIR=/data/ps5-linux/";
  // Kernel arguments for one start, which the payload puts after this marker.
  char ps5bootc_cmdline[512] = "PS5BOOTC_CMDLINE=";
@@ -10,10 +10,10 @@ index 76c40c6..2381a28 100644
 +// (8 bytes, little-endian) first. It goes in front of the initrd.
 +#define PS5BOOTC_CPIO "PS5BOOTC_CPIO="
 +char ps5bootc_cpio[8u << 20] = PS5BOOTC_CPIO;
- 
- const char *file_paths[] = {
-     "/mnt/usb0/",           "/mnt/usb1/",           "/mnt/usb2/",
-@@ -204,8 +208,15 @@ int fetch_linux(struct linux_info *info) {
+ // The payload logs what the loader prints, from the ELF loader's connection.
+ __attribute__((constructor)) static void ps5bootc_stdout(void) {
+   setvbuf(stdout, NULL, _IONBF, 0);
+@@ -210,8 +214,15 @@ int fetch_linux(struct linux_info *info) {
      return -1;
    }
  
@@ -29,7 +29,7 @@ index 76c40c6..2381a28 100644
    void *initrd = mmap(NULL, initrd_map, PROT_READ | PROT_WRITE,
                        MAP_SHARED | MAP_ANONYMOUS, -1, 0);
    if (initrd == MAP_FAILED) {
-@@ -215,7 +226,8 @@ int fetch_linux(struct linux_info *info) {
+@@ -221,7 +232,8 @@ int fetch_linux(struct linux_info *info) {
      return -1;
    }
  
@@ -39,7 +39,7 @@ index 76c40c6..2381a28 100644
    if (initrd_got <= 0) {
      notify("Something went wrong while reading initrd - Aborting\n");
      return -1;
-@@ -224,6 +236,12 @@ int fetch_linux(struct linux_info *info) {
+@@ -230,6 +242,12 @@ int fetch_linux(struct linux_info *info) {
      notify("[*] initrd stat size was 0; read %d bytes until EOF.\n",
             initrd_got);
    initrd_size = initrd_got;

@@ -3,7 +3,7 @@ use crate::settings::{DATA_DIR, data_dir, data_dir_str};
 use crate::{databoot, disk, handoff, log, ps5os, registry, site};
 use ps5_bootc_common::cmdline;
 use serde_json::Value;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
@@ -104,5 +104,11 @@ pub fn start(once: &str) -> Result<(), String> {
     elf.fill(0);
     sent.map_err(|e| format!("send: {e}"))?;
     log("ps5-linux-loader is running; Linux starts in a moment");
+    // The ELF loader hands the connection to the loader as its stdout.
+    std::thread::spawn(move || {
+        for line in BufReader::new(sock).lines().map_while(Result::ok) {
+            log(&format!("loader: {}", line.trim_end()));
+        }
+    });
     Ok(())
 }
