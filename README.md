@@ -28,6 +28,15 @@ initrd), and stage-1 kexecs the OS with UEFI still there:
 `/sys/firmware/efi`, `efibootmgr` and EFI variables, which persist in
 `/boot/psboot/ubootefi.var` on the root.
 
+Nothing is on the TV until a kernel's amdgpu is up, so until then the power
+LED shows the step the boot is at (`stage1/shim`, the PS5's part of psboot's
+U-Boot shim, through the Salina's ICC). In U-Boot: blue (preboot), white
+(bootcmd), orange (ESP found), blue+white (blkmap created), blue+orange (ESP
+mapped), white+orange (EFI set up), all three (bootefi), off (no bootefi
+ran). Then in psboot-stub: blue (started), white (addons read), blue+white
+(loading the kernel), orange (loaded), blue+orange (starting it),
+white+orange (it did not start). A hang leaves the colour of the last step.
+
 Stage-1 shows a boot menu on the TV: every root's entries as icons, the
 default one highlighted, booting it after 8 s without input. Any input
 stops the countdown; arrows (keyboard or d-pad) choose, Enter, cross or
