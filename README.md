@@ -21,7 +21,7 @@ LVM and in LUKS volumes, and under Secure Boot boots kernels signed by a
 key the kernel trusts; its README has the details.
 
 The PS5 has no UEFI, so the FAT's `bzImage` is U-Boot behind a bzImage
-header (psboot's uefi addon) and `initrd.img` a UKI of the kernel and
+header (psboot's uefi plugin) and `initrd.img` a UKI of the kernel and
 stage-1 on psboot-stub, the same kind of EFI application psboot is on a PC.
 U-Boot starts it (anything the loader appends goes after stage-1 in its
 initrd), and stage-1 kexecs the OS with UEFI still there:
