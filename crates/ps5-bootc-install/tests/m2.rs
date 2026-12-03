@@ -142,6 +142,7 @@ fn m2() {
     fs::create_dir_all(p("modules")).unwrap();
     fs::write(p("efi/bzImage"), "old-kernel\n").unwrap();
     fs::write(p("efi/initrd.img"), "old-stage1\n").unwrap();
+    // As it was spelled before psboot.root=.
     fs::write(p("efi/cmdline.txt"), "root=LABEL=ps5root rw ps5boot.root=LABEL=other console=tty0\r\n").unwrap();
     fs::write(p("modules/vmlinuz"), "new-kernel\n").unwrap();
     fs::write(p("stage1.img"), "new-stage1\n").unwrap();
@@ -180,7 +181,7 @@ fn m2() {
     assert_eq!(fs::read_to_string(p("efi/initrd.img")).unwrap(), "new-stage1\n");
     assert_eq!(
         fs::read_to_string(p("efi/cmdline.txt")).unwrap(),
-        "root=LABEL=ps5root rw console=tty0 ps5boot.root=LABEL=ps5root-m2\n"
+        "root=LABEL=ps5root rw console=tty0 psboot.root=LABEL=ps5root-m2\n"
     );
 
     eprintln!("=== install for stage-1's installer: no FAT partition ===");
@@ -269,7 +270,7 @@ fn usb() {
     assert_eq!(fat_file("bzImage"), "image-kernel\n");
     assert_eq!(fat_file("initrd.img"), "image-stage1\n");
     // Stage-1 looks for LABEL=ps5root unless cmdline.txt says otherwise.
-    assert_eq!(fat_file("cmdline.txt"), "ps5boot.root=LABEL=ps5usb\n");
+    assert_eq!(fat_file("cmdline.txt"), "psboot.root=LABEL=ps5usb\n");
 
     eprintln!("=== a finished install is left alone ===");
     assert!(!run(&w, &env, &["auto", "LABEL=ps5usb"]));

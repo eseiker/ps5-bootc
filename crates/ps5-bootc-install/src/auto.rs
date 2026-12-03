@@ -42,7 +42,7 @@ pub fn run(root: &str) -> Res {
         log("dryrun: the network and ghcr.io only; nothing is written");
     } else if root != format!("LABEL={label}") && root != format!("PARTLABEL={}", if usb { USB_ROOT } else { M2_ROOT })
     {
-        return Err(format!("ps5boot.root is {root}, not LABEL={label}; not installing"));
+        return Err(format!("psboot.root is {root}, not LABEL={label}; not installing"));
     }
     if !usb {
         // Booted from /data: no FAT to put a kernel on.
