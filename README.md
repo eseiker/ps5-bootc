@@ -40,8 +40,8 @@ white+orange (it did not start). A hang leaves the colour of the last step.
 Stage-1 shows a boot menu on the TV: every root's entries as icons, the
 default one highlighted, booting it after 8 s without input. Any input
 stops the countdown; arrows (keyboard or d-pad) choose, Enter, cross or
-options boot, `c` on a keyboard opens a shell; the last item reboots into
-the PS5 OS. A mouse, a touchpad (the DualSense's too: tap or press) or a
+options boot, `e` or triangle edits the entry for one start, `c` or square
+opens psboot's command line; the last item reboots into the PS5 OS. A mouse, a touchpad (the DualSense's too: tap or press) or a
 tablet moves a cursor: pointing at an entry highlights it, a click boots
 it. An entry's icon is `.VolumeIcon.png`, `.svg` or `.icns` at the top of
 its file system, else its os-release `LOGO` from its own

@@ -108,12 +108,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "boot-loader-spec"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3939f197939bd26bd97b3a28cd4c868fb330ce24302221b111830cc77bf52c8"
-
-[[package]]
 name = "bytemuck"
 version = "1.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -740,7 +734,7 @@ dependencies = [
 [[package]]
 name = "psboot"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+source = "git+https://github.com/eseiker/psboot#1813dfcfa75614084b1e7720d72887f7b01bc98d"
 dependencies = [
  "libc",
  "psboot-blk",
@@ -759,12 +753,12 @@ dependencies = [
 [[package]]
 name = "psboot-blk"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+source = "git+https://github.com/eseiker/psboot#1813dfcfa75614084b1e7720d72887f7b01bc98d"
 
 [[package]]
 name = "psboot-bt"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+source = "git+https://github.com/eseiker/psboot#1813dfcfa75614084b1e7720d72887f7b01bc98d"
 dependencies = [
  "libc",
 ]
@@ -772,9 +766,8 @@ dependencies = [
 [[package]]
 name = "psboot-core"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+source = "git+https://github.com/eseiker/psboot#1813dfcfa75614084b1e7720d72887f7b01bc98d"
 dependencies = [
- "boot-loader-spec",
  "flate2",
  "libc",
  "psboot-blk",
@@ -784,7 +777,7 @@ dependencies = [
 [[package]]
 name = "psboot-dm"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+source = "git+https://github.com/eseiker/psboot#1813dfcfa75614084b1e7720d72887f7b01bc98d"
 dependencies = [
  "aes",
  "argon2",
@@ -793,7 +786,7 @@ dependencies = [
  "pbkdf2",
  "psboot-blk",
  "psboot-core",
- "serde_json",
+ "psboot-json",
  "sha1",
  "sha2 0.11.3",
 ]
@@ -801,7 +794,7 @@ dependencies = [
 [[package]]
 name = "psboot-efi"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+source = "git+https://github.com/eseiker/psboot#1813dfcfa75614084b1e7720d72887f7b01bc98d"
 dependencies = [
  "fatfs",
  "libc",
@@ -812,12 +805,12 @@ dependencies = [
 [[package]]
 name = "psboot-json"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+source = "git+https://github.com/eseiker/psboot#1813dfcfa75614084b1e7720d72887f7b01bc98d"
 
 [[package]]
 name = "psboot-net"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+source = "git+https://github.com/eseiker/psboot#1813dfcfa75614084b1e7720d72887f7b01bc98d"
 dependencies = [
  "libc",
 ]
@@ -825,7 +818,7 @@ dependencies = [
 [[package]]
 name = "psboot-plugin"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+source = "git+https://github.com/eseiker/psboot#1813dfcfa75614084b1e7720d72887f7b01bc98d"
 dependencies = [
  "psboot-json",
 ]
@@ -833,18 +826,17 @@ dependencies = [
 [[package]]
 name = "psboot-psb"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+source = "git+https://github.com/eseiker/psboot#1813dfcfa75614084b1e7720d72887f7b01bc98d"
 dependencies = [
  "libc",
  "psboot-core",
  "psboot-sig",
- "ruzstd",
 ]
 
 [[package]]
 name = "psboot-sig"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+source = "git+https://github.com/eseiker/psboot#1813dfcfa75614084b1e7720d72887f7b01bc98d"
 dependencies = [
  "libc",
  "psboot-core",
@@ -854,7 +846,7 @@ dependencies = [
 [[package]]
 name = "psboot-ui"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#02aa6a118e18d60adfd01aade498374244edaaa0"
+source = "git+https://github.com/eseiker/psboot#1813dfcfa75614084b1e7720d72887f7b01bc98d"
 dependencies = [
  "drm",
  "fontdue",
