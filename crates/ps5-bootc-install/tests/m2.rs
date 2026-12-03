@@ -275,3 +275,28 @@ fn usb() {
     assert!(!run(&w, &env, &["auto", "LABEL=ps5usb"]));
     assert!(!run(&w, &env, &["auto", "LABEL=ps5root"]));
 }
+
+#[test]
+fn boot_files() {
+    let w = Work::new("ps5-boot-files-test");
+    let p = |rel: &str| w.p(rel);
+    let (kernel, stage1) = (random(3000), random(5000));
+    fs::create_dir_all(p("fat")).unwrap();
+    fs::create_dir_all(p("lib")).unwrap();
+    fs::write(p("vmlinuz"), &kernel).unwrap();
+    fs::write(p("lib/stage1.img"), &stage1).unwrap();
+    let args = ["boot-files", "fat", "vmlinuz", "lib/stage1.img"];
+    assert!(run(&w, &[], &args));
+    assert_eq!(fs::read(p("fat/bzImage")).unwrap(), kernel);
+    assert_eq!(fs::read(p("fat/initrd.img")).unwrap(), stage1);
+
+    eprintln!("=== with U-Boot: an ESP image with both ===");
+    fs::write(p("lib/uboot-shim"), "shim").unwrap();
+    assert!(run(&w, &[], &args));
+    assert_eq!(fs::read(p("fat/bzImage")).unwrap(), b"shim");
+    let esp = fs::read(p("fat/initrd.img")).unwrap();
+    assert_eq!((esp[446 + 4], &esp[510..512]), (0xef, &b"\x55\xaa"[..]));
+    let has = |b: &[u8]| esp.windows(b.len()).any(|x| x == b);
+    assert!(has(&kernel) && has(&stage1));
+    assert!(!p("fat/initrd.img.new").exists());
+}

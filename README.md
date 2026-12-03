@@ -20,6 +20,13 @@ an ESP bootc's composefs backend filled for systemd-boot), finds roots on
 LVM and in LUKS volumes, and under Secure Boot boots kernels signed by a
 key the kernel trusts; its README has the details.
 
+The PS5 has no UEFI, so the FAT's `bzImage` is U-Boot behind a bzImage
+header (psboot's uefi addon) and `initrd.img` an ESP image with the kernel
+and stage-1 in it. U-Boot boots that kernel as an EFI application, and
+stage-1 kexecs the OS with UEFI still there: `/sys/firmware/efi`,
+`efibootmgr` and EFI variables, which persist in `/boot/psboot/ubootefi.var`
+on the root.
+
 Stage-1 shows a boot menu on the TV: every root's entries as icons, the
 default one highlighted, booting it after 8 s without input. Any input
 stops the countdown; arrows (keyboard or d-pad) choose, Enter, cross or
@@ -38,7 +45,7 @@ seconds longer. There is no menu with `ps5boot.entry=` (also the
 payload's pick for one start), nor while the installer runs.
 
 ```
-p2 FAT  "boot"     bzImage, initrd.img (stage-1), cmdline.txt, vram.txt
+p2 FAT  "boot"     bzImage (U-Boot), initrd.img (ESP: kernel, stage-1), cmdline.txt, vram.txt
 p1 ext4 "ps5root"  bootc root (btrfs or xfs when the installer made it)
 ```
 
@@ -219,10 +226,11 @@ change `cmdline.txt` there, use the payload.
 ### Trying stage-1 and the installer
 
 `ghcr.io/eseiker/ps5-boot` holds the boot files alone (`bzImage`,
-`initrd.img`, `install.img`, `cmdline.txt`, `vram.txt`): `:latest` from
-main, `:pr-<n>` from a pull request that changes `stage1/` or `crates/`,
-minutes after a push. The payload's Advanced → "Boot files" writes the first three to
-the USB drive and `/data/ps5-linux/`, keeping `cmdline.txt` and the
+`initrd.img`, `install.img`, `uboot-shim`, `esp.img`, `cmdline.txt`,
+`vram.txt`; the payload boots `uboot-shim` and `esp.img`, the installer
+the kernel itself): `:latest` from main, `:pr-<n>` from a pull request that
+changes `stage1/` or `crates/`, minutes after a push. The payload's Advanced →
+"Boot files" writes them to the USB drive and `/data/ps5-linux/`, keeping `cmdline.txt` and the
 installer's settings.
 
 ## PS5 Pro

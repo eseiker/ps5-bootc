@@ -50,6 +50,15 @@ pub fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
     Ok(files)
 }
 
+/// What the loader starts, the installer aside: U-Boot and an ESP image with the
+/// kernel and stage-1 when ps5-boot has them, so the OS gets UEFI; else those two.
+fn booting(files: &HashMap<String, Vec<u8>>) -> (&[u8], &[u8]) {
+    match (files.get("uboot-shim"), files.get("esp.img")) {
+        (Some(shim), Some(esp)) => (shim, esp),
+        _ => (&files["bzImage"], &files["initrd.img"]),
+    }
+}
+
 fn after_settings(b: &[u8]) -> Option<&[u8]> {
     fn hex(h: &[u8], i: usize) -> Option<usize> {
         usize::from_str_radix(std::str::from_utf8(h.get(6 + i * 8..14 + i * 8)?).ok()?, 16).ok()
@@ -86,22 +95,26 @@ pub fn refresh_settings() -> Result<(), String> {
 pub fn update(r: &str) -> Result<(), String> {
     let files = boot_files(r)?;
     let mut places = 0;
+    let (kernel, initrd) = booting(&files);
     if let Some(dir) = disk::fat_dir() {
-        for name in ["bzImage", "initrd.img", "install.img"] {
-            write_in(&dir, name, &[&files[name]])?;
-        }
+        write_in(&dir, "bzImage", &[kernel])?;
+        write_in(&dir, "initrd.img", &[initrd])?;
+        write_in(&dir, "install.img", &[&files["install.img"]])?;
         log(&format!("updated bzImage, initrd.img and install.img in {}", dir.display()));
         places += 1;
     }
     if data_dir().join("bzImage").exists() {
         let old = std::fs::read(data_dir().join("initrd.img")).unwrap_or_default();
-        write("bzImage", &[&files["bzImage"]])?;
         match after_settings(&old) {
             Some(_) => {
                 let (text, _) = settings::installer(&install_conf()?.0);
+                write("bzImage", &[&files["bzImage"]])?;
                 write("initrd.img", &[&cpio(INSTALL, text.as_bytes()), &files["install.img"]])?;
             }
-            None => write("initrd.img", &[&files["initrd.img"]])?,
+            None => {
+                write("bzImage", &[kernel])?;
+                write("initrd.img", &[initrd])?;
+            }
         }
         log(&format!("updated bzImage and initrd.img in {}", data_dir().display()));
         places += 1;
@@ -127,12 +140,14 @@ pub fn run(install: bool) -> Result<(), String> {
         let text;
         (text, ssid) = settings::installer(&conf);
         write("initrd.img", &[&cpio(INSTALL, text.as_bytes()), &files["install.img"]])?;
+        write("bzImage", &[&files["bzImage"]])?;
         Some(image)
     } else {
-        write("initrd.img", &[&files["initrd.img"]])?;
+        let (kernel, initrd) = booting(&files);
+        write("initrd.img", &[initrd])?;
+        write("bzImage", &[kernel])?;
         None
     };
-    write("bzImage", &[&files["bzImage"]])?;
     let old = std::fs::read_to_string(data_dir().join("cmdline.txt")).ok().filter(|s| !s.trim().is_empty());
     let new = files.get("cmdline.txt").map(|b| String::from_utf8_lossy(b).into_owned());
     let fit = if install { with_label } else { with_root };

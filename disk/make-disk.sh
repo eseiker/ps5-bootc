@@ -72,11 +72,16 @@ mkdir "$MNT/root/boot/efi"
 echo "=== PS5 boot partition ==="
 IMG_MNT="$("$PODMAN" image mount "$IMAGE")"
 mount "${LOOP}p2" "$MNT/boot-fat"
-cp "$IMG_MNT"/usr/lib/modules/*/vmlinuz "$MNT/boot-fat/bzImage"
-cp "$IMG_MNT/usr/lib/ps5-boot/stage1.img" "$MNT/boot-fat/initrd.img"
+B="$IMG_MNT/usr/lib/ps5-boot"
+if [ -f "$B/uboot-shim" ]; then
+    "$IMG_MNT/usr/bin/ps5-bootc-install" boot-files "$MNT/boot-fat" "$IMG_MNT"/usr/lib/modules/*/vmlinuz "$B/stage1.img"
+else
+    cp "$IMG_MNT"/usr/lib/modules/*/vmlinuz "$MNT/boot-fat/bzImage"
+    cp "$B/stage1.img" "$MNT/boot-fat/initrd.img"
+fi
 # For the payload; an 8.3 name, as it reads the FAT without long names.
-if [ -f "$IMG_MNT/usr/lib/ps5-boot/installer.img" ]; then
-    cp "$IMG_MNT/usr/lib/ps5-boot/installer.img" "$MNT/boot-fat/install.img"
+if [ -f "$B/installer.img" ]; then
+    cp "$B/installer.img" "$MNT/boot-fat/install.img"
 fi
 cp "$HERE/vram.txt" "$HERE/cmdline.txt" "$MNT/boot-fat/"
 ls -la "$MNT/boot-fat"

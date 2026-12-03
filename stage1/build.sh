@@ -48,3 +48,6 @@ args+=(-v "$SHIM:/shim:ro")
 "$PODMAN" run --rm --platform linux/amd64 "${args[@]}" \
     docker.io/library/alpine:3.24 \
     sh /src/stage1/mkinitramfs.sh "${cmd[@]}"
+# Beside stage-1: with it, ps5-bootc-install boot-files gives the loader U-Boot
+# and an ESP image, so the OS gets UEFI.
+install -m 0644 "$SHIM/uboot-shim" "$(dirname "$OUT")/uboot-shim"

@@ -1,6 +1,6 @@
 //! The M.2 SSD: its partition table (init) and an install onto it.
 use crate::root::{Root, write_root};
-use crate::{BLKRRPART, Dev, Res, confirm, env, log, mounted, open, replace_files, set_root_arg, sysfs};
+use crate::{BLKRRPART, Dev, Res, boot_files, confirm, env, log, mounted, open, set_root_arg, sysfs};
 use ps5_bootc_common::cmdline;
 use ps5_bootc_common::gpt::{self, crc32, put};
 use ps5_bootc_common::root::{M2_ESP, M2_ROOT};
@@ -224,7 +224,7 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
     log(&format!("FAT partition: kernel and stage-1 of {kver}, {}=LABEL={}", cmdline::ROOT, root.label));
     let efi = Path::new(&efi);
     let stage1 = env("PS5_BOOTC_INSTALL_STAGE1").unwrap_or_else(|| "/usr/lib/ps5-boot/stage1.img".into());
-    replace_files(efi, &[(kdir.join("vmlinuz"), "bzImage"), (PathBuf::from(stage1), "initrd.img")])?;
+    boot_files(efi, &kdir.join("vmlinuz"), Path::new(&stage1))?;
     let line = set_root_arg(efi, &root.label)?;
     unsafe { libc::sync() };
     println!("{line}");
