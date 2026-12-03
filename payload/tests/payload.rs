@@ -383,6 +383,8 @@ fn payload() {
     let old_loader = elf.clone();
     elf.extend(b"PS5BOOTC_CMDLINE=");
     elf.resize(elf.len() + 512 - 17, 0);
+    elf.extend(b"PS5BOOTC_CPIO=");
+    elf.resize(elf.len() + 64 * 1024, 0);
     elf.extend(b"rest");
     reg.with(|s| s.loader = elf.clone());
     let loader = std::net::TcpListener::bind("127.0.0.1:9021").unwrap();
@@ -393,10 +395,32 @@ fn payload() {
         sent
     };
     let holds = |b: &[u8], s: &[u8]| b.windows(s.len()).any(|w| w == s);
+    // The files for Linux in the loader: the cpio after the marker, its size first.
+    let files = |elf: &[u8]| {
+        let at = elf.windows(14).position(|w| w == b"PS5BOOTC_CPIO=").unwrap() + 14;
+        let n = u64::from_le_bytes(elf[at..at + 8].try_into().unwrap()) as usize;
+        elf[at + 8..at + 8 + n].to_vec()
+    };
+    let names = |a: &[u8]| String::from_utf8(pipe(&w.0, "cpio", &["-t", "--quiet"], a)).unwrap();
+    fs::write(p("fs/data/linux2/ps5-bt-sync.json"), r#"{"version":1,"devices":[{"address":"AA:BB"}]}"#).unwrap();
+    fs::create_dir_all(p("fs/data/linux2/lib/nxp")).unwrap();
+    fs::write(p("fs/data/linux2/lib/nxp/pcieuartiw620_combo_v1.bin"), "wifi").unwrap();
     let got = sent("{}");
     assert_eq!(got.len(), elf.len());
     assert!(holds(&got, b"PS5BOOTC_DATA_DIR=/data/linux2/\0") && holds(&got, b"PS5BOOTC_CMDLINE=\0"));
     assert!(got.ends_with(b"\0rest") && !holds(&got, b"ps5-linux/"));
+    let a = files(&got);
+    assert_eq!(
+        names(&a),
+        "ps5-bt-sync.json\nlib\nlib/firmware\nlib/firmware/nxp\nlib/firmware/nxp/pcieuartiw620_combo_v1.bin\npsboot\npsboot/connection.json\n"
+    );
+    assert_eq!(cpio_file(&w, &a, "lib/firmware/nxp/pcieuartiw620_combo_v1.bin"), "wifi");
+    let conn: Value = serde_json::from_str(&cpio_file(&w, &a, "psboot/connection.json")).unwrap();
+    assert_eq!(conn["devices"], serde_json::json!([{ "address": "AA:BB" }]));
+    assert_eq!(
+        conn["networks"],
+        serde_json::json!([{ "ssid": "home \"5G\"", "psk": "pass\\word" }, { "ssid": "open" }])
+    );
 
     eprintln!("=== a boot entry for one start ===");
     fs::create_dir_all(p("fs/mnt/usb0")).unwrap();
@@ -414,6 +438,7 @@ fn payload() {
         (Some(&*format!("PARTUUID={uuid}")), Some("ps5root-m2"), Some("c0ffee.0"))
     );
     let got = sent(&format!(r#"{{"root":"PARTUUID={uuid}","entry":"c0ffee.0"}}"#));
+    assert_eq!(names(&files(&got)), "psboot\npsboot/connection.json\n", "a USB drive: Linux reads the rest itself");
     // Also as a stage-1 from before psboot.<key> reads them.
     let root = format!("root=PARTUUID={uuid}");
     let once = format!("ps5boot.{root} psboot.{root} ps5boot.entry=c0ffee.0 psboot.entry=c0ffee.0");

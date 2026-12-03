@@ -34,23 +34,65 @@ pub fn open_browser() {
     }
 }
 
-fn reg_str(key: i64, n: usize) -> Option<String> {
+fn reg_bytes(key: i64, n: usize) -> Option<Vec<u8>> {
     let mut b = vec![0u8; n];
-    (unsafe { sceRegMgrGetStr(key, b.as_mut_ptr(), n as i32) } == 0).then_some(())?;
-    let s = String::from_utf8_lossy(b.split(|&c| c == 0).next()?).into_owned();
-    (!s.is_empty() && !s.contains(['\r', '\n'])).then_some(s)
+    (unsafe { sceRegMgrGetStr(key, b.as_mut_ptr(), n as i32) } == 0).then_some(b)
 }
 
-/// The Wi-Fi PS5 OS uses (its name only; the loader hands the passphrase over). Key IDs from ps5-payload-dev/regdump.
-pub fn wifi() -> Option<String> {
-    let profile = |n: i64, key: i64| (n - 1) * 0x10000 + key;
+/// The PS5 OS network profiles' Wi-Fi names, the one in use first, and the passphrases.
+/// Key IDs from ps5-payload-dev/regdump.
+fn wifi_profiles() -> impl Iterator<Item = (String, Option<String>)> {
+    let key = |n: i64, key: i64| (n - 1) * 0x10000 + key;
     let mut cur = 0;
     unsafe { sceRegMgrGetInt(0x1419_0B00, &mut cur) };
     let cur = cur as i64;
-    std::iter::once(cur).chain((1..=10).filter(|&p| p != cur)).filter(|p| (1..=10).contains(p)).find_map(|p| {
-        let mut dev = 0;
-        let wifi = unsafe { sceRegMgrGetInt(profile(p, 0x143C_0200), &mut dev) } == 0 && dev == 1;
-        wifi.then_some(())?;
-        reg_str(profile(p, 0x143C_4001), 33)
-    })
+    let text = |b: Vec<u8>| String::from_utf8(b.split(|&c| c == 0).next()?.to_vec()).ok().filter(|s| !s.is_empty());
+    std::iter::once(cur).chain((1..=10).filter(move |&p| p != cur)).filter(|p| (1..=10).contains(p)).filter_map(
+        move |p| {
+            let mut dev = 0;
+            (unsafe { sceRegMgrGetInt(key(p, 0x143C_0200), &mut dev) } == 0 && dev == 1).then_some(())?;
+            let ssid = reg_bytes(key(p, 0x143C_4001), 33).filter(|b| b[32] == 0).and_then(text)?;
+            Some((ssid, reg_bytes(key(p, 0x143C_4006), 260).and_then(text)))
+        },
+    )
+}
+
+/// The Wi-Fi PS5 OS uses (its name only).
+pub fn wifi() -> Option<String> {
+    wifi_profiles().map(|(ssid, _)| ssid).find(|s| !s.contains(['\r', '\n']))
+}
+
+/// Every Wi-Fi network PS5 OS knows, once each, for Linux.
+pub fn networks() -> Vec<(String, Option<String>)> {
+    let mut out: Vec<(String, Option<String>)> = vec![];
+    for n in wifi_profiles() {
+        if !out.iter().any(|o| o.0 == n.0) {
+            out.push(n);
+        }
+    }
+    out
+}
+
+unsafe extern "C" {
+    fn set_offsets() -> i32;
+    fn init_global_vars() -> i32;
+    fn dump_device_firmwares(boot_file_path: *const std::ffi::c_char) -> i32;
+    fn dump_bluetooth_pairings(boot_file_path: *const std::ffi::c_char) -> i32;
+}
+
+/// ps5-linux-loader's dumps into `dir`, beside the boot files: the Wi-Fi (and PS5 Pro GPU)
+/// firmware and the Bluetooth pairings.
+pub fn dump(dir: &std::path::Path) {
+    static READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*READY.get_or_init(|| unsafe { set_offsets() == 0 && init_global_vars() == 0 }) {
+        log("ps5-linux-loader has no offsets for this firmware: no firmware for Linux");
+        return;
+    }
+    let Ok(path) = std::ffi::CString::new(dir.join("initrd.img").into_os_string().into_encoded_bytes()) else { return };
+    if unsafe { dump_device_firmwares(path.as_ptr()) } < 0 {
+        log("could not dump the device firmware for Linux");
+    }
+    if unsafe { dump_bluetooth_pairings(path.as_ptr()) } < 0 {
+        log("could not export the Bluetooth pairings");
+    }
 }

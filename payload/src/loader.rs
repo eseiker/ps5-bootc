@@ -1,13 +1,16 @@
 //! Start Linux: ps5-linux-loader, sent to the ELF loader on port 9021.
-use crate::settings::{DATA_DIR, data_dir_str};
-use crate::{databoot, log, registry, site};
+use crate::settings::{DATA_DIR, data_dir, data_dir_str};
+use crate::{databoot, disk, handoff, log, ps5os, registry, site};
 use ps5_bootc_common::cmdline;
 use serde_json::Value;
 use std::io::Write;
 use std::net::TcpStream;
 use std::time::Duration;
 
-const LOADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps5-linux-loader.elf"));
+// zstd: the room for the archive makes it 8 MiB bigger.
+const LOADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps5-linux-loader.elf.zst"));
+const CPIO: &[u8] = b"PS5BOOTC_CPIO=";
+const CPIO_ROOM: usize = 8 << 20;
 
 /// Puts `v` after `mark` in the loader, into its `size`-byte buffer. false: no such marker.
 fn put_after(elf: &mut [u8], mark: &[u8], size: usize, v: &str) -> Result<bool, String> {
@@ -18,6 +21,18 @@ fn put_after(elf: &mut [u8], mark: &[u8], size: usize, v: &str) -> Result<bool, 
     }
     elf[at..end].fill(0);
     elf[at..at + v.len()].copy_from_slice(v.as_bytes());
+    Ok(true)
+}
+
+/// `cpio`, with its size in front, after the marker in the loader. false: no such marker.
+fn put_cpio(elf: &mut [u8], cpio: &[u8]) -> Result<bool, String> {
+    let Some(at) = elf.windows(CPIO.len()).position(|w| w == CPIO).map(|p| p + CPIO.len()) else { return Ok(false) };
+    let end = (at + CPIO_ROOM - CPIO.len()).min(elf.len());
+    if 8 + cpio.len() > end - at {
+        return Err(format!("{} bytes of files for Linux do not fit the loader", cpio.len()));
+    }
+    elf[at..at + 8].copy_from_slice(&(cpio.len() as u64).to_le_bytes());
+    elf[at + 8..at + 8 + cpio.len()].copy_from_slice(cpio);
     Ok(true)
 }
 
@@ -40,7 +55,16 @@ pub fn start(once: &str) -> Result<(), String> {
     if let Err(e) = databoot::refresh_settings() {
         log(&format!("installer settings left as they were: {e}"));
     }
-    let elf = if LOADER.is_empty() { registry::get_bytes(&site("ps5-linux-loader.elf"))? } else { LOADER.to_vec() };
+    let elf = if LOADER.is_empty() {
+        registry::get_bytes(&site("ps5-linux-loader.elf"))?
+    } else {
+        let mut elf = vec![];
+        ruzstd::decoding::StreamingDecoder::new(LOADER)
+            .map_err(|e| e.to_string())
+            .and_then(|mut d| std::io::Read::read_to_end(&mut d, &mut elf).map_err(|e| e.to_string()))
+            .map_err(|e| format!("the built-in loader: {e}"))?;
+        elf
+    };
     if !elf.starts_with(b"\x7fELF") {
         return Err("ps5-linux-loader is not an ELF file".into());
     }
@@ -54,6 +78,14 @@ pub fn start(once: &str) -> Result<(), String> {
         }
         log(&format!("for this start: {once}"));
     }
+    let (boot, from_data) = disk::fat_dir().map_or_else(|| (data_dir(), true), |d| (d, false));
+    ps5os::dump(&boot);
+    let mut cpio = handoff::archive(&boot, from_data);
+    let put = put_cpio(&mut elf, &cpio);
+    cpio.fill(0);
+    if !put? {
+        log("this ps5-linux-loader takes no files for Linux");
+    }
     let mut sock = None;
     for _ in 0..20 {
         match TcpStream::connect("127.0.0.1:9021") {
@@ -64,8 +96,13 @@ pub fn start(once: &str) -> Result<(), String> {
             Err(_) => std::thread::sleep(Duration::from_millis(250)),
         }
     }
-    let mut sock = sock.ok_or("no ELF loader on port 9021")?;
-    sock.write_all(&elf).map_err(|e| format!("send: {e}"))?;
+    let Some(mut sock) = sock else {
+        elf.fill(0);
+        return Err("no ELF loader on port 9021".into());
+    };
+    let sent = sock.write_all(&elf);
+    elf.fill(0);
+    sent.map_err(|e| format!("send: {e}"))?;
     log("ps5-linux-loader is running; Linux starts in a moment");
     Ok(())
 }

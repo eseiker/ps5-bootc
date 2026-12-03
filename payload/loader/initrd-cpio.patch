@@ -1,0 +1,54 @@
+diff --git a/source/loader.c b/source/loader.c
+index 76c40c6..2381a28 100644
+--- a/source/loader.c
++++ b/source/loader.c
+@@ -18,6 +18,10 @@
+ char ps5bootc_data_dir[192] = "PS5BOOTC_DATA_DIR=/data/ps5-linux/";
+ // Kernel arguments for one start, which the payload puts after this marker.
+ char ps5bootc_cmdline[512] = "PS5BOOTC_CMDLINE=";
++// Files for Linux, a cpio archive the payload puts after the marker, its size
++// (8 bytes, little-endian) first. It goes in front of the initrd.
++#define PS5BOOTC_CPIO "PS5BOOTC_CPIO="
++char ps5bootc_cpio[8u << 20] = PS5BOOTC_CPIO;
+ 
+ const char *file_paths[] = {
+     "/mnt/usb0/",           "/mnt/usb1/",           "/mnt/usb2/",
+@@ -204,8 +208,15 @@ int fetch_linux(struct linux_info *info) {
+     return -1;
+   }
+ 
++  uint64_t cpio_size;
++  char *cpio = ps5bootc_cpio + sizeof(PS5BOOTC_CPIO) - 1;
++  memcpy(&cpio_size, cpio, 8);
++  if (cpio_size > sizeof(ps5bootc_cpio) - sizeof(PS5BOOTC_CPIO) - 7)
++    cpio_size = 0;
++  size_t cpio_room = ALIGN_UP((size_t)cpio_size, PAGE_SIZE);
+   size_t initrd_map = initrd_size ? ALIGN_UP((size_t)initrd_size, PAGE_SIZE)
+                                   : (512u << 20);
++  initrd_map += cpio_room;
+   void *initrd = mmap(NULL, initrd_map, PROT_READ | PROT_WRITE,
+                       MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+   if (initrd == MAP_FAILED) {
+@@ -215,7 +226,8 @@ int fetch_linux(struct linux_info *info) {
+     return -1;
+   }
+ 
+-  int initrd_got = read_file_until_eof(initrd_path, initrd, initrd_map);
++  int initrd_got =
++      read_file_until_eof(initrd_path, initrd, initrd_map - cpio_room);
+   if (initrd_got <= 0) {
+     notify("Something went wrong while reading initrd - Aborting\n");
+     return -1;
+@@ -224,6 +236,12 @@ int fetch_linux(struct linux_info *info) {
+     notify("[*] initrd stat size was 0; read %d bytes until EOF.\n",
+            initrd_got);
+   initrd_size = initrd_got;
++  if (cpio_size) {
++    memmove((char *)initrd + cpio_size, initrd, initrd_size);
++    memcpy(initrd, cpio + 8, cpio_size);
++    initrd_size += cpio_size;
++    memset(ps5bootc_cpio, 0, sizeof(ps5bootc_cpio)); // Wi-Fi passphrases
++  }
+ 
+   if (dump_device_firmwares(initrd_path) < 0) {
+     notify(

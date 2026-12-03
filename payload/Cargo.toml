@@ -1,6 +1,6 @@
 [package]
 name = "ps5-bootc"
-version = "0.2.16"
+version = "0.2.17"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/eseiker/ps5-bootc"
@@ -14,9 +14,13 @@ ps5-std-rt = { path = "deps/ps5-rust/crates/ps5-std-rt" }
 [dependencies]
 ps5-bootc-common = { path = "../crates/ps5-bootc-common" }
 ps5-bootc-registry = { path = "../crates/ps5-bootc-registry" }
+ruzstd = "0.9.1"
 serde_json = "1"
 tiny_http = "0.12"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[build-dependencies]
+ruzstd = "0.9.1"
 
 [dev-dependencies]
 sha2 = "0.10"

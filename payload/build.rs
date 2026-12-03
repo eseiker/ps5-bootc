@@ -1,10 +1,59 @@
 // Without PS5_BOOTC_LOADER the payload downloads the loader when it starts Linux.
+// For the PS5, ps5-linux-loader's offsets and dumps from PS5_LINUX_LOADER_SRC are linked in.
+use std::path::Path;
+use std::process::Command;
+use std::{env, fs};
+
 fn main() {
+    let out = env::var("OUT_DIR").unwrap();
+    let out = Path::new(&out);
     println!("cargo:rerun-if-env-changed=PS5_BOOTC_LOADER");
-    let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("ps5-linux-loader.elf");
-    let elf = std::env::var_os("PS5_BOOTC_LOADER").map(|p| {
+    let zst = env::var_os("PS5_BOOTC_LOADER").map_or_else(Vec::new, |p| {
         println!("cargo:rerun-if-changed={}", p.to_string_lossy());
-        std::fs::read(&p).expect("PS5_BOOTC_LOADER")
+        let elf = fs::read(&p).expect("PS5_BOOTC_LOADER");
+        ruzstd::encoding::compress_to_vec(&elf[..], ruzstd::encoding::CompressionLevel::Fastest)
     });
-    std::fs::write(out, elf.unwrap_or_default()).unwrap();
+    fs::write(out.join("ps5-linux-loader.elf.zst"), zst).unwrap();
+    if env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("sie") {
+        upstream(out);
+    }
+}
+
+fn upstream(out: &Path) {
+    println!("cargo:rerun-if-env-changed=PS5_LINUX_LOADER_SRC");
+    let src = env::var("PS5_LINUX_LOADER_SRC").expect("PS5_LINUX_LOADER_SRC: a ps5-linux-loader checkout");
+    let src = Path::new(&src);
+    let sdk = env::var("PS5_PAYLOAD_SDK").unwrap_or_else(|_| "/opt/ps5-payload-sdk".into());
+    // ps5-std-rt's stat() fills FreeBSD 12's struct stat; the SDK headers have 11's.
+    let stat11 = out.join("stat11.h");
+    fs::write(
+        &stat11,
+        "#include <sys/stat.h>\nint __ps5_stat11(const char *, struct stat *);\n#define stat(p, b) __ps5_stat11(p, b)\n",
+    )
+    .unwrap();
+    println!("cargo:rerun-if-changed={}", src.join("include").display());
+    let mut objs = vec![];
+    for name in ["offsets", "utils", "firmware", "bluetooth"] {
+        let c = src.join(format!("source/{name}.c"));
+        let o = out.join(format!("{name}.o"));
+        println!("cargo:rerun-if-changed={}", c.display());
+        let ok = Command::new(format!("{sdk}/bin/prospero-clang"))
+            .args(["-std=c23", "-Wall", "-c", "-include"])
+            .arg(&stat11)
+            .arg("-I")
+            .arg(src.join("include"))
+            .arg(&c)
+            .arg("-o")
+            .arg(&o)
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(ok, "compiling {}", c.display());
+        objs.push(o);
+    }
+    let lib = out.join("libps5linux.a");
+    let _ = fs::remove_file(&lib);
+    let ok = Command::new(format!("{sdk}/bin/prospero-ar")).arg("rcs").arg(&lib).args(&objs).status();
+    assert!(ok.is_ok_and(|s| s.success()), "prospero-ar");
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=ps5linux");
 }

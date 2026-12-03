@@ -127,6 +127,7 @@ jobs:
           done
           make -C loader
           PS5_BOOTC_REPO="$GITHUB_REPOSITORY" PS5_BOOTC_VERSION="$RVERSION" PS5_BOOTC_LOADER="$PWD/loader/bin/ps5-linux-loader.elf" \
+            PS5_LINUX_LOADER_SRC="$PWD/loader" \
             self/payload/build.sh
           mkdir site
           # Versioned for the catalog (no stale CDN cache), fixed name for socat.

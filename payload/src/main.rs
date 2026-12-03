@@ -5,6 +5,7 @@ use ps5_std_rt as _;
 mod databoot;
 mod disk;
 mod ext4;
+mod handoff;
 mod images;
 mod loader;
 #[cfg_attr(not(target_vendor = "sie"), path = "host.rs")]
