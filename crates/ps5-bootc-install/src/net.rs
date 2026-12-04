@@ -72,14 +72,18 @@ pub fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>
             }
         }
     }
-    // The Wi-Fi joins in the background meanwhile.
+    // The Wi-Fi joins in the background meanwhile. A cable has its link some
+    // seconds after up: wait for it, so that it goes first.
     let me = me();
-    let wired = interfaces().into_iter().filter(|n| Some(n) != wifi.as_ref());
-    let all: Vec<String> = wired.chain(wifi.clone()).collect();
+    let wired: Vec<String> = interfaces().into_iter().filter(|n| Some(n) != wifi.as_ref()).collect();
+    let carrier = |n: &String| fs::read_to_string(format!("/sys/class/net/{n}/carrier")).is_ok_and(|c| c.trim() == "1");
+    if !wired.is_empty() && !wait_for(8, || wired.iter().any(carrier)) {
+        log("no ethernet cable");
+    }
+    let all: Vec<String> = wired.into_iter().chain(wifi.clone()).collect();
     for round in 1..=5 {
         for n in &all {
-            let carrier = fs::read_to_string(format!("/sys/class/net/{n}/carrier")).is_ok_and(|c| c.trim() == "1");
-            if Some(n) != wifi.as_ref() && !carrier {
+            if Some(n) != wifi.as_ref() && !carrier(n) {
                 continue;
             }
             log(&format!("DHCP on {n}, try {round} of 5"));
