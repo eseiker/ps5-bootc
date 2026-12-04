@@ -112,6 +112,15 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/$owner/ps5-${{ matrix.name }}"
           echo "image=$image" >> "$GITHUB_OUTPUT"
+          # A base with a copy on ghcr.io (made once by hand with skopeo copy)
+          # is built from it, refreshed first: skopeo fetches only the layers
+          # that changed. altlinux.space gives runners ~9 MB/s.
+          base="${{ matrix.base }}"
+          mirror="ghcr.io/$owner/ps5-${{ matrix.name }}-base:${base##*:}"
+          if sudo skopeo inspect --raw "docker://$mirror" >/dev/null 2>&1; then
+            sudo skopeo copy --retry-times 3 "docker://$base" "docker://$mirror"
+            base="$mirror"
+          fi
           kernel="ghcr.io/$owner/ps5-kernel${KERNEL:+-$KERNEL}:latest"
           # A new kernel flavor has no image until kernel has run on main.
           if [ "${{ github.event_name }}" = pull_request ] &&
@@ -122,7 +131,7 @@ jobs:
           # PRs: the family's package made again by this tree's kernel/
           # scripts, which kernel.yml only runs on main.
           if [ "${{ github.event_name }}" = pull_request ]; then
-            ids="$(sudo podman run --rm "${{ matrix.base }}" sh -c '. /etc/os-release; echo " $ID $ID_LIKE "')"
+            ids="$(sudo podman run --rm "$base" sh -c '. /etc/os-release; echo " $ID $ID_LIKE "')"
             case "$ids" in
               *" arch "*) target=pacman ;;
               *" debian "*) target=deb ;;
@@ -136,7 +145,7 @@ jobs:
             fi
           fi
           sudo podman build \
-            --build-arg BASE_IMAGE="${{ matrix.base }}" \
+            --build-arg BASE_IMAGE="$base" \
             --build-arg KERNEL_IMAGE="$kernel" \
             --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
             --label "org.opencontainers.image.title=ps5-${{ matrix.name }}" \
