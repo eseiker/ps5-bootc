@@ -136,6 +136,11 @@ pub fn install(image: &str, part: &str, esp: Option<&str>, r: &Root, then: impl 
             fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
             run("mount", &[&how[..], &[&*at.to_string_lossy()]].concat(), 0)?;
         }
+        // bootc binds these from PID 1's root unless they are already the same
+        // file system there: stage-1, whose root holds the runtime too, has none.
+        for d in ["/var/lib/containers", "/var/tmp", "/run/udev"] {
+            fs::create_dir_all(d).map_err(|e| format!("{d}: {e}"))?;
+        }
         let resolv = root.join("etc/resolv.conf");
         let _ = fs::remove_file(&resolv);
         let _ = fs::copy("/etc/resolv.conf", &resolv);
