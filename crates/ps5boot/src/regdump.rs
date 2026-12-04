@@ -10,7 +10,7 @@ use std::{fs, ptr};
 
 include!("regdump_regs.rs");
 
-fn gpu() -> io::Result<PathBuf> {
+pub fn gpu() -> io::Result<PathBuf> {
     let read = |p: &PathBuf, n: &str| fs::read_to_string(p.join(n)).unwrap_or_default();
     fs::read_dir("/sys/bus/pci/devices")?
         .flatten()

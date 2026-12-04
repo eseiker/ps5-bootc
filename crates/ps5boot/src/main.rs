@@ -16,6 +16,7 @@ mod firmware;
 mod reboot;
 mod regdump;
 mod regtrace;
+mod replay;
 
 const INSTALLER: &str = "/usr/bin/ps5-bootc-install";
 const BT_SYNC: &str = "/ps5-bt-sync.json";
@@ -23,6 +24,8 @@ const BT_SYNC: &str = "/ps5-bt-sync.json";
 const DUMP: &str = "/tmp/display-psboot.txt";
 /// psboot.ps5.trace_display=1: amdgpu's register accesses as it lights the screen.
 const TRACE: &str = "/tmp/amdgpu-psboot.txt";
+/// psboot.ps5.replay_display=1: the writes that light the screen, from a trace (an experiment build has it).
+const REPLAY: &str = "/usr/lib/ps5-boot/display-replay.txt";
 const PREFIX: &str = "ps5boot";
 /// The DualSense's buttons for the menu: this initramfs has no profiles of psboot's pad plugin.
 const PAD: &str = "\
@@ -176,6 +179,9 @@ impl Plugin for Ps5 {
                 Ok(()) => log!("display registers dumped"),
                 Err(e) => log!("dump_display: {e}"),
             }
+        }
+        if group == "menu" && psboot_core::option("ps5.replay_display").as_deref() == Some("1") {
+            replay::replay(Path::new(REPLAY)).unwrap_or_else(|e| log!("replay_display: {e}"));
         }
         if group == "menu" && psboot_core::option("ps5.trace_display").as_deref() == Some("1") {
             static ONCE: std::sync::Once = std::sync::Once::new();
