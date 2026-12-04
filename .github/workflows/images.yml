@@ -112,11 +112,12 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/$owner/ps5-${{ matrix.name }}"
           echo "image=$image" >> "$GITHUB_OUTPUT"
-          # Runners pull from altlinux.space at ~9 MB/s (6.5 min for onyx);
-          # a copy on ghcr.io fetches only the layers that changed.
+          # A base with a copy on ghcr.io (made once by hand with skopeo copy)
+          # is built from it, refreshed first: skopeo fetches only the layers
+          # that changed. altlinux.space gives runners ~9 MB/s.
           base="${{ matrix.base }}"
-          if [ "${base%%/*}" != ghcr.io ]; then
-            mirror="ghcr.io/$owner/ps5-${{ matrix.name }}-base:${base##*:}"
+          mirror="ghcr.io/$owner/ps5-${{ matrix.name }}-base:${base##*:}"
+          if sudo skopeo inspect --raw "docker://$mirror" >/dev/null 2>&1; then
             sudo skopeo copy --retry-times 3 "docker://$base" "docker://$mirror"
             base="$mirror"
           fi
