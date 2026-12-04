@@ -1,8 +1,6 @@
 # Kernel arguments of every deployment, from ps5-linux-image's cmdline.txt.
 kargs = [
-    "console=ttyTitania0",
     "console=tty0",
-    "video=DP-1:1920x1080@60",
     "mitigations=off",
     "idle=halt",
     "preempt=full",
