@@ -118,8 +118,15 @@ pub fn grow(s: &Drive) -> Res {
     if !d.block {
         return Ok(());
     }
-    if unsafe { libc::ioctl(d.f.as_raw_fd(), BLKRRPART) } != 0 {
-        return Err(format!("{}: the kernel did not re-read the partition table", s.disk));
+    // udev may still be probing a partition the writes changed: EBUSY a moment.
+    let mut tries = 0;
+    while unsafe { libc::ioctl(d.f.as_raw_fd(), BLKRRPART) } != 0 {
+        let e = std::io::Error::last_os_error();
+        tries += 1;
+        if e.raw_os_error() != Some(libc::EBUSY) || tries == 50 {
+            return Err(format!("{}: the kernel did not re-read the partition table: {e}", s.disk));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
     drop(d);
     for _ in 0..10 {
