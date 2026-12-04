@@ -9,6 +9,13 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      kernel_tag:
+        description: an experiment - build on ps5-kernel(-ogc):<tag> and push only ps5-<name>:<tag>, no disk image
+        required: false
+      only:
+        description: these images only (comma-separated names, or all)
+        required: false
 
 # A new push to a pull request cancels its older run.
 concurrency:
@@ -44,6 +51,8 @@ jobs:
       - id: m
         env:
           GH_TOKEN: ${{ github.token }}
+          KERNEL_TAG: ${{ inputs.kernel_tag }}
+          ONLY: ${{ inputs.only }}
         run: |
           # A pull request shares the free plan's 20 runners with the other
           # pull requests whose CI is running now; main takes them all.
@@ -59,7 +68,7 @@ jobs:
           echo "parallel=$parallel" >> "$GITHUB_OUTPUT"
 
           # kernel: ogc = ps5-kernel-ogc (Bazzite's kernel). The payload lists these too.
-          variants="$(jq -c '[.images[] | . + {tag: "latest"}]' .github/images.json)"
+          variants="$(jq -c --arg t "${KERNEL_TAG:-latest}" '[.images[] | . + {tag: $t}]' .github/images.json)"
           per_release="$(jq -r '.per_release[] | "\(.name) \(.base)"' .github/images.json)"
 
           # Bodhi also lists the previous release while it overlaps.
@@ -76,14 +85,18 @@ jobs:
                   echo "::warning::$base does not exist yet, skipping"
                   continue
                 fi
-                variants="$(jq -c --arg n "$name" --arg b "$base" --arg v "$v" \
-                  --argjson l "$([ "$v" = "$newest" ] && echo true || echo false)" \
+                variants="$(jq -c --arg n "$name" --arg b "$base" --arg v "$v${KERNEL_TAG:+-$KERNEL_TAG}" \
+                  --argjson l "$([ "$v" = "$newest" ] && [ -z "$KERNEL_TAG" ] && echo true || echo false)" \
                   '. + [{ name: $n, base: $b, tag: $v, latest: $l }]' <<<"$variants")"
               done
             done <<<"$per_release"
           else
             echo "::warning::could not read the current Fedora releases from Bodhi; building without the per-release variants"
           fi
+          if [ -n "$ONLY" ] && [ "$ONLY" != all ]; then
+            variants="$(jq -c --arg o "$ONLY" '[.[] | select(.name | IN($o | split(",") | .[] | gsub(" "; "")))]' <<<"$variants")"
+          fi
+          [ "$(jq length <<<"$variants")" -gt 0 ] || { echo "::error::no image named $ONLY"; exit 1; }
           echo "matrix=$(jq -c . <<<"$variants")" >> "$GITHUB_OUTPUT"
           jq -r '.[] | "\(.name):\(.tag)  \(.base)"' <<<"$variants"
 
@@ -106,6 +119,7 @@ jobs:
         id: build
         env:
           KERNEL: ${{ matrix.kernel }}
+          KERNEL_TAG: ${{ inputs.kernel_tag }}
         run: |
           # The kernel image may still be private.
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
@@ -121,7 +135,7 @@ jobs:
             sudo skopeo copy --retry-times 3 "docker://$base" "docker://$mirror"
             base="$mirror"
           fi
-          kernel="ghcr.io/$owner/ps5-kernel${KERNEL:+-$KERNEL}:latest"
+          kernel="ghcr.io/$owner/ps5-kernel${KERNEL:+-$KERNEL}:${KERNEL_TAG:-latest}"
           # A new kernel flavor has no image until kernel has run on main.
           if [ "${{ github.event_name }}" = pull_request ] &&
              ! sudo skopeo inspect --raw "docker://$kernel" >/dev/null 2>&1; then
@@ -219,10 +233,12 @@ jobs:
           IMAGE: ${{ steps.build.outputs.image }}
           TAG: ${{ matrix.tag }}
           LATEST: ${{ matrix.latest }}
+          KERNEL_TAG: ${{ inputs.kernel_tag }}
         run: |
           date="$(date -u +%Y%m%d)"
           tags=("$TAG")
-          if [ "$TAG" = latest ]; then tags+=("$date"); else tags+=("$TAG-$date"); fi
+          if [ -n "$KERNEL_TAG" ]; then :
+          elif [ "$TAG" = latest ]; then tags+=("$date"); else tags+=("$TAG-$date"); fi
           [ "$LATEST" = true ] && tags+=(latest)
           for t in "${tags[@]}"; do
             [ "$t" = latest ] || sudo podman tag "$IMAGE:latest" "$IMAGE:$t"
@@ -233,7 +249,7 @@ jobs:
   disk:
     needs: [variants, image]
     # One variant's failed build does not hold back the others' disks.
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && !inputs.kernel_tag }}
     name: ${{ matrix.name }}:${{ matrix.tag }} disk
     runs-on: ubuntu-26.04
     concurrency:
