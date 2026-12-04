@@ -45,7 +45,7 @@ fn mounts_under(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Unmounts what is mounted under dir, deepest first: umount -R, which busybox has not.
-fn unmount(dir: &Path) -> Res {
+pub fn unmount(dir: &Path) -> Res {
     let mut m = mounts_under(dir);
     m.sort_by_key(|p| std::cmp::Reverse(p.as_os_str().len()));
     for p in &m {
@@ -84,7 +84,15 @@ fn fetch(runtime: &str, dir: &Path) -> Res {
 }
 
 /// cmd in the runtime, its output in the log as it comes.
-fn inside(root: &Path, cmd: &str, args: &[&str]) -> Res {
+pub fn inside(root: &Path, cmd: &str, args: &[&str]) -> Res {
+    match inside_code(root, cmd, args)? {
+        0 => Ok(()),
+        c => Err(format!("{cmd} {} failed (exit status: {c})", args.join(" "))),
+    }
+}
+
+/// [`inside`], its exit status.
+pub fn inside_code(root: &Path, cmd: &str, args: &[&str]) -> Res<i32> {
     let dir = CString::new(root.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     let mut c = Command::new(cmd);
     c.args(args)
@@ -110,7 +118,7 @@ fn inside(root: &Path, cmd: &str, args: &[&str]) -> Res {
     BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok).for_each(|l| out(&l));
     let _ = t.join();
     let s = child.wait().map_err(|e| format!("{cmd}: {e}"))?;
-    s.success().then_some(()).ok_or_else(|| format!("{cmd} {} failed ({s})", args.join(" ")))
+    s.code().ok_or_else(|| format!("{cmd} {} failed ({s})", args.join(" ")))
 }
 
 /// Bytes the network interfaces have received.
@@ -167,11 +175,8 @@ fn set_label(dir: &Path, label: &str) -> Res {
     Ok(())
 }
 
-/// root's file system on part with image on it, labelled once installed;
-/// then runs with it mounted, or for composefs its deployment. esp: a FAT
-/// to make first, where the composefs backend puts kernels and entries.
-pub fn install(image: &str, part: &str, esp: Option<&str>, r: &Root, then: impl FnOnce(&Path) -> Res) -> Res {
-    let (fs, label, runtime) = (r.fs, r.label.as_str(), r.runtime.as_str());
+/// Runs f with the runtime unpacked at DIR, ready to chroot into; removes it after.
+pub fn with_runtime(runtime: &str, f: impl FnOnce(&Path) -> Res) -> Res {
     let root = Path::new(DIR);
     clean(root)?;
     fs::create_dir_all(root).map_err(|e| format!("{DIR}: {e}"))?;
@@ -197,73 +202,94 @@ pub fn install(image: &str, part: &str, esp: Option<&str>, r: &Root, then: impl 
         let resolv = root.join("etc/resolv.conf");
         let _ = fs::remove_file(&resolv);
         let _ = fs::copy("/etc/resolv.conf", &resolv);
-        if let Some(esp) = esp {
-            log(&format!("making a FAT file system on {esp}, the ESP"));
-            inside(root, "mkfs.vfat", &["-F", "32", esp])?;
-        }
-
-        log(&format!("making a {fs} file system on {part}"));
-        // composefs wants fs-verity, which ext4 has only when asked.
-        let mkfs: &[&str] = match fs {
-            "ext4" => &["-F", "-O", "verity"],
-            _ => &["-f"],
-        };
-        inside(root, &format!("mkfs.{fs}"), &[mkfs, &[part]].concat())?;
-        let target = root.join("target");
-        fs::create_dir_all(&target).map_err(|e| format!("{}: {e}", target.display()))?;
-        let t = target.to_string_lossy().into_owned();
-        let opts = if fs == "btrfs" { "compress=zstd:1" } else { "defaults" };
-        // The new file systems' change events, before bootc looks at them.
-        crate::ok("udevadm", &["settle", "--timeout=10"]);
-        run("mount", &["-t", fs, "-o", opts, part, &t], 0)?;
-
-        // What udev would know of the M.2 SSD's partitions, file systems made: bootc finds the ESP with lsblk.
-        let name = fs::canonicalize(part).ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
-        if let Some(name) = name {
-            ps5_bootc_common::udev::write_db(root, &name).map_err(|e| format!("udev database: {e}"))?;
-        }
-        log(&format!("bootc install to-filesystem from {image}; the download goes straight onto {part}"));
-        let (source, target_ref) = (format!("--source-imgref=registry:{image}"), format!("--target-imgref={image}"));
-        let spec = format!("--root-mount-spec=LABEL={label}");
-        let mut args = vec!["install", "to-filesystem", &source, &target_ref, &spec, "--skip-fetch-check"];
-        // composefs: entries and kernels go to the ESP on part's disk, with
-        // systemd-boot that psboot stands in for; ostree: entries in /boot.
-        args.extend(match r.composefs {
-            true => &["--composefs-backend", "--bootloader=systemd", "--generic-image"][..],
-            false => &["--bootloader=none"][..],
-        });
-        if fs == "btrfs" {
-            args.extend(["--karg", "rootflags=compress=zstd:1"]);
-        }
-        let extra = env("PS5_BOOTC_INSTALL_BOOTC_ARGS").unwrap_or_default();
-        args.extend(extra.split_whitespace());
-        args.push("/target");
-        watch(image, part, || inside(root, "bootc", &args))?;
-
-        // bootc leaves it read-only.
-        run("mount", &["-o", "remount,rw", &t], 0)?;
-        set_label(&target, label)?;
-        if r.composefs {
-            let d = root.join("deployment");
-            fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
-            inside(
-                root,
-                "bootc",
-                &["install", "mount", "--sysroot=/target", "--latest", "--read-only", "/deployment"],
-            )?;
-            let done = then(&d);
-            unmount(&d)?;
-            done?;
-        } else {
-            // boot-efi.mount's mount point, as make-disk.sh.
-            fs::create_dir_all(target.join("boot/efi")).map_err(|e| format!("boot/efi: {e}"))?;
-            then(&target)?;
-        }
-        unsafe { libc::sync() };
-        Ok(())
+        f(root)
     })();
     let c = clean(root);
     r.and(c)
+}
+
+/// root's file system on part with image on it, labelled once installed;
+/// then runs with it mounted, or for composefs its deployment. esp: a FAT
+/// to make first, where the composefs backend puts kernels and entries.
+pub fn install(image: &str, part: &str, esp: Option<&str>, r: &Root, then: impl FnOnce(&Path) -> Res) -> Res {
+    with_runtime(&r.runtime, |root| {
+        if let Some(esp) = esp {
+            mkfs_esp(root, esp)?;
+        }
+        log(&format!("making a {} file system on {part}", r.fs));
+        // composefs wants fs-verity, which ext4 has only when asked.
+        let mkfs: &[&str] = match r.fs {
+            "ext4" => &["-F", "-O", "verity"],
+            _ => &["-f"],
+        };
+        inside(root, &format!("mkfs.{}", r.fs), &[mkfs, &[part]].concat())?;
+        // The new file systems' change events, before bootc looks at them.
+        crate::ok("udevadm", &["settle", "--timeout=10"]);
+        mount_target(root, part, r.fs)?;
+        deploy(root, image, part, r, then)
+    })
+}
+
+pub fn mkfs_esp(root: &Path, esp: &str) -> Res {
+    log(&format!("making a FAT file system on {esp}, the ESP"));
+    inside(root, "mkfs.vfat", &["-F", "32", esp])
+}
+
+/// part mounted at the runtime's /target.
+pub fn mount_target(root: &Path, part: &str, fs: &str) -> Res<PathBuf> {
+    let target = root.join("target");
+    fs::create_dir_all(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+    let opts = if fs == "btrfs" { "compress=zstd:1" } else { "defaults" };
+    run("mount", &["-t", fs, "-o", opts, part, &target.to_string_lossy()], 0)?;
+    Ok(target)
+}
+
+/// bootc install to-filesystem of image onto part, mounted at the runtime's
+/// /target; labels it, then runs then as [`install`] says.
+pub fn deploy(root: &Path, image: &str, part: &str, r: &Root, then: impl FnOnce(&Path) -> Res) -> Res {
+    let (fs, label) = (r.fs, r.label.as_str());
+    let target = root.join("target");
+    let t = target.to_string_lossy().into_owned();
+    // What udev would know of the M.2 SSD's partitions, file systems made: bootc finds the ESP with lsblk.
+    let name = fs::canonicalize(part).ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
+    if let Some(name) = name {
+        ps5_bootc_common::udev::write_db(root, &name).map_err(|e| format!("udev database: {e}"))?;
+    }
+    log(&format!("bootc install to-filesystem from {image}; the download goes straight onto {part}"));
+    let (source, target_ref) = (format!("--source-imgref=registry:{image}"), format!("--target-imgref={image}"));
+    let spec = format!("--root-mount-spec=LABEL={label}");
+    let mut args = vec!["install", "to-filesystem", &source, &target_ref, &spec, "--skip-fetch-check"];
+    // composefs: entries and kernels go to the ESP on part's disk, with
+    // systemd-boot that psboot stands in for; ostree: entries in /boot.
+    args.extend(match r.composefs {
+        true => &["--composefs-backend", "--bootloader=systemd", "--generic-image"][..],
+        false => &["--bootloader=none"][..],
+    });
+    if fs == "btrfs" {
+        args.extend(["--karg", "rootflags=compress=zstd:1"]);
+    }
+    let extra = env("PS5_BOOTC_INSTALL_BOOTC_ARGS").unwrap_or_default();
+    args.extend(extra.split_whitespace());
+    args.push("/target");
+    watch(image, part, || inside(root, "bootc", &args))?;
+
+    // bootc leaves it read-only.
+    run("mount", &["-o", "remount,rw", &t], 0)?;
+    set_label(&target, label)?;
+    if r.composefs {
+        let d = root.join("deployment");
+        fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+        inside(root, "bootc", &["install", "mount", "--sysroot=/target", "--latest", "--read-only", "/deployment"])?;
+        let done = then(&d);
+        unmount(&d)?;
+        done?;
+    } else {
+        // boot-efi.mount's mount point, as make-disk.sh.
+        fs::create_dir_all(target.join("boot/efi")).map_err(|e| format!("boot/efi: {e}"))?;
+        then(&target)?;
+    }
+    unsafe { libc::sync() };
+    Ok(())
 }
 
 #[cfg(test)]

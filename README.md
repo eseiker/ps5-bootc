@@ -209,7 +209,7 @@ The root can live on the M.2 SSD; stage-1 finds it by
 1. Format the SSD in PS5 OS (Settings → Storage → M.2 SSD Storage).
 2. Boot Linux from the USB drive: `sudo ps5-bootc-install init`. Partition 1
    is the root, partition 2 a 1 GiB ESP at the end for the composefs backend
-   (SSDs partitioned before it have none: init again for composefs).
+   (SSDs partitioned before it have none: init again, or migrate below).
 3. Boot PS5 OS once. It must not ask to format the SSD; if it does, don't.
 4. Boot Linux from the USB drive: `sudo ps5-bootc-install install [IMAGE]`
    (`--filesystem btrfs` or `xfs` for those, `--label` for another label).
@@ -221,6 +221,14 @@ on the M.2 SSD" puts the kernel and stage-1 from `ghcr.io/eseiker/ps5-boot`
 into `/data/ps5-linux/` (Advanced → "Folder without a USB drive" picks another
 under `/data`), where our loader looks when no USB drive has them, and
 the USB drive can come out.
+
+An SSD install of ext4 on ostree becomes btrfs on composefs in place with
+`sudo ps5-bootc-install migrate`, run from the USB drive: it shrinks the root
+by 1 GiB for the ESP, runs `btrfs-convert` and installs the same image beside
+the old install, whose `/var` and changes to `/etc` come along (layered
+packages and hand-added kernel arguments don't). The old install waits in
+`/ps5-ostree`, ext4's copy in `ext2_saved`: `migrate --rollback` goes back,
+`migrate --finish` deletes them once the new one boots.
 
 ### With nothing but the PS5
 
