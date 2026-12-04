@@ -93,5 +93,5 @@ check_base_intact() {
     for p in bootc ostree dracut; do
         rpm -q --whatprovides "$p" >/dev/null || { echo "$p was removed" >&2; exit 1; }
     done
-    dnf clean all
+    rm -rf /var/cache/dnf /var/cache/libdnf5 /var/lib/dnf /var/log/dnf*.log /var/log/hawkey.log
 }

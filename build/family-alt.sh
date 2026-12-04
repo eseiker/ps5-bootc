@@ -84,4 +84,5 @@ check_base_intact() {
         command -v "$c" >/dev/null || { echo "$c was removed" >&2; exit 1; }
     done
     if command -v apt-get >/dev/null; then apt-get clean; fi
+    rm -f /var/log/rpmpkgs
 }
