@@ -138,3 +138,8 @@ pub fn files(image: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
         })
         .collect()
 }
+
+/// The bytes a pull of image downloads: its layers, compressed.
+pub fn size(image: &str) -> Result<u64, String> {
+    Ok(layers(image, false)?.iter().map(|b| b.size).sum())
+}

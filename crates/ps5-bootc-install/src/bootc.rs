@@ -11,6 +11,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 const DIR: &str = "/run/ps5-install-runtime";
 const FS_IOC_SETFSLABEL: libc::Ioctl = 0x4100_9432;
@@ -104,6 +107,40 @@ fn inside(root: &Path, cmd: &str, args: &[&str]) -> Res {
     s.success().then_some(()).ok_or_else(|| format!("{cmd} {} failed ({s})", args.join(" ")))
 }
 
+/// Bytes the network interfaces have received.
+fn received() -> u64 {
+    let nets = fs::read_dir("/sys/class/net").into_iter().flatten().flatten().filter(|e| e.file_name() != "lo");
+    nets.filter_map(|e| fs::read_to_string(e.path().join("statistics/rx_bytes")).ok()?.trim().parse::<u64>().ok()).sum()
+}
+
+/// Bytes written to part: its stat's seventh field, in sectors.
+fn written(part: &str) -> u64 {
+    let name = fs::canonicalize(part).ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
+    let stat = name.and_then(|n| fs::read_to_string(format!("/sys/class/block/{n}/stat")).ok());
+    stat.and_then(|s| s.split_whitespace().nth(6)?.parse::<u64>().ok()).map_or(0, |s| s * 512)
+}
+
+/// bootc says nothing while it pulls off a terminal: what came in and went
+/// onto part, every 20 s while f runs.
+fn watch<T>(image: &str, part: &str, f: impl FnOnce() -> T) -> T {
+    let total = ps5_bootc_registry::size(image).ok().filter(|&t| t > 0);
+    let (tx, rx) = mpsc::channel::<()>();
+    let part = part.to_string();
+    let t = thread::spawn(move || {
+        let (r0, w0, start) = (received(), written(&part), Instant::now());
+        while rx.recv_timeout(Duration::from_secs(20)) == Err(RecvTimeoutError::Timeout) {
+            let (r, w) = (received().saturating_sub(r0), written(&part).saturating_sub(w0));
+            let of = total.map_or(String::new(), |t| format!(" of {} MiB ({}%)", t >> 20, (r * 100 / t).min(100)));
+            let rate = r as f64 / start.elapsed().as_secs_f64() / (1 << 20) as f64;
+            log(&format!("downloaded {} MiB{of}, {rate:.1} MiB/s; {} MiB written to {part}", r >> 20, w >> 20));
+        }
+    });
+    let r = f();
+    drop(tx);
+    let _ = t.join();
+    r
+}
+
 fn set_label(dir: &Path, label: &str) -> Res {
     let f = File::open(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut buf = [0u8; 256];
@@ -185,7 +222,7 @@ pub fn install(image: &str, part: &str, esp: Option<&str>, r: &Root, then: impl 
         let extra = env("PS5_BOOTC_INSTALL_BOOTC_ARGS").unwrap_or_default();
         args.extend(extra.split_whitespace());
         args.push("/target");
-        inside(root, "bootc", &args)?;
+        watch(image, part, || inside(root, "bootc", &args))?;
 
         // bootc leaves it read-only.
         run("mount", &["-o", "remount,rw", &t], 0)?;
