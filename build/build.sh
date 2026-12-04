@@ -100,7 +100,7 @@ for c in findmnt lsblk blkid sfdisk partx resize2fs; do
 done
 cp -RP /ctx/rootfs/. /
 # boot-efi.mount's mount point. ostree mounts the root's /boot over it; the
-# composefs backend's root is the image itself (bootc lint warns, no more).
+# composefs backend's root is the image itself.
 mkdir -p /boot/efi
 for u in system/bootloader-update system/greenboot-healthcheck \
     system/greenboot-set-rollback-trigger user/grub-boot-success; do
@@ -154,3 +154,5 @@ if [ -f /etc/selinux/config ] && ! compgen -G '/etc/selinux/*/policy/policy.*' >
 fi
 
 check_base_intact
+# What ldconfig's triggers left; bootc lint wants /var empty.
+rm -f /var/cache/ldconfig/aux-cache

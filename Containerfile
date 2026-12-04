@@ -10,8 +10,9 @@ COPY build /
 FROM ${BASE_IMAGE}
 RUN --mount=type=bind,from=ctx,src=/,dst=/ctx \
     --mount=type=bind,from=kernel,src=/,dst=/ctx-kernel \
+    --mount=type=tmpfs,dst=/run \
     --mount=type=tmpfs,dst=/tmp \
     /ctx/build.sh
-# LINT=0: local builds under rosetta only.
+# LINT=0: local builds under rosetta only. /boot/efi is on purpose (build.sh).
 ARG LINT=1
-RUN [ "$LINT" = 0 ] || bootc container lint
+RUN [ "$LINT" = 0 ] || bootc container lint --skip nonempty-boot
