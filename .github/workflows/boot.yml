@@ -31,9 +31,10 @@ permissions:
   contents: read
   packages: write
 
+# A cancelled check is a red X on its commit, so main queues (only the newest waiting run is kept) instead of cancelling.
 concurrency:
   group: boot-${{ github.event.pull_request.number || inputs.kernel_tag || 'main' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -195,8 +196,9 @@ jobs:
           fi
           sudo env PS5_BOOTC_INSTALL_RUNTIME="$RUNTIME" bash tests/bootc-test.sh target/release/ps5-bootc-install "$BACKEND" "$image"
 
+  # !cancelled(): a superseded run ends cancelled, not failed.
   boot-ok:
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [changes, boot, runtime, install]
     runs-on: ubuntu-26.04
     steps:
