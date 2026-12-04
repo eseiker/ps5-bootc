@@ -1,53 +1,39 @@
-amdgpu, ps5: keep the picture on across kexec
+drm/amdgpu: keep the display on across kexec
 
-psboot shows its menu with amdgpu and kexecs the OS. amdgpu's shutdown turns
-every CRTC off, and the PS5 commit hook mutes the HDMI bridge with it; the new
-kernel's spcie probe then resets the bridge again, so the TV loses the signal.
+A boot loader that shows its menu with amdgpu and kexecs the next kernel
+loses the picture: amdgpu's shutdown turns every CRTC off, and the next
+kernel starts from a dark screen until its own driver has set a mode.
 
-amdgpu.keep_display=1 skips the display's suspend when a kexec shuts the GPU
-down, 2 the whole shutdown. Writing it (the boot loader does, before
-kexec_file_load) also puts the lit framebuffer into screen_info, which
-kexec_file_load hands to the next kernel, so its simpledrm draws there.
-spcie.keep_display=1 makes the next kernel enable the bridge's events without
-resetting it. All default off. kexec_in_progress is exported for amdgpu.
+amdgpu.keep_display=1 skips amdgpu_pci_shutdown() when a kexec is in
+progress, so the display engine keeps scanning out. Writing the parameter
+also puts the lit framebuffer (the first active CRTC's pinned XRGB8888 VRAM
+buffer inside the visible aperture) into screen_info, which kexec_file_load
+hands to the next kernel, so its simpledrm or efifb draws in the same
+picture until amdgpu probes. The boot loader writes it before
+kexec_file_load. On the PS5 the kept shutdown also detaches the HDMI
+handlers and stops their works, so nothing touches the bridge any more.
+
+kexec_in_progress is exported for amdgpu. Default off.
 
 diff --git a/drivers/gpu/drm/amd/amdgpu/amdgpu.h b/drivers/gpu/drm/amd/amdgpu/amdgpu.h
-index be37522ef..7286cabaa 100644
+index be37522ef..1df09be02 100644
 --- a/drivers/gpu/drm/amd/amdgpu/amdgpu.h
 +++ b/drivers/gpu/drm/amd/amdgpu/amdgpu.h
-@@ -257,6 +257,7 @@ extern int amdgpu_vcnfw_log;
+@@ -257,6 +257,12 @@ extern int amdgpu_vcnfw_log;
  extern int amdgpu_sg_display;
  extern int amdgpu_umsch_mm;
  extern int amdgpu_seamless;
 +extern int amdgpu_keep_display;
++#if defined(CONFIG_DRM_AMD_DC)
++void amdgpu_dm_keep_for_kexec(struct amdgpu_device *adev);
++#else
++static inline void amdgpu_dm_keep_for_kexec(struct amdgpu_device *adev) {}
++#endif
  extern int amdgpu_umsch_mm_fwlog;
  
  extern int amdgpu_user_partt_mode;
-diff --git a/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c b/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c
-index 66b976cc0..7f4a3039d 100644
---- a/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c
-+++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c
-@@ -29,6 +29,7 @@
- #include <linux/aperture.h>
- #include <linux/power_supply.h>
- #include <linux/kthread.h>
-+#include <linux/kexec.h>
- #include <linux/module.h>
- #include <linux/console.h>
- #include <linux/slab.h>
-@@ -3079,6 +3080,10 @@ static int amdgpu_device_ip_suspend_phase1(struct amdgpu_device *adev)
- 		if (adev->ip_blocks[i].version->type != AMD_IP_BLOCK_TYPE_DCE)
- 			continue;
- 
-+		/* Still scanning out for the next kernel. */
-+		if (kexec_in_progress && amdgpu_keep_display)
-+			continue;
-+
- 		r = amdgpu_ip_block_suspend(&adev->ip_blocks[i]);
- 		if (r)
- 			goto unwind;
 diff --git a/drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c b/drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c
-index 0b7b266e2..5874b8f32 100644
+index 0b7b266e2..8d6a5995d 100644
 --- a/drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c
 +++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c
 @@ -23,6 +23,12 @@
@@ -154,87 +140,55 @@ index 0b7b266e2..5874b8f32 100644
 +
 +/**
 + * DOC: keep_display (int)
-+ * Leave the picture on for the kernel a kexec starts: 1 skips the display's
-+ * suspend at shutdown, 2 the whole shutdown. Writing it also puts the lit
-+ * framebuffer in screen_info, so write it before kexec_file_load.
++ * Leave the display running for the kernel a kexec starts: the GPU is not
++ * shut down. Setting it also puts the lit framebuffer in screen_info, which
++ * kexec_file_load passes on, so set it before kexec_file_load.
 + */
-+MODULE_PARM_DESC(keep_display, "Keep the display on across kexec (0 = off (default), 1 = no display suspend, 2 = no shutdown)");
++MODULE_PARM_DESC(keep_display, "Keep the display on across kexec (0 = off (default), 1 = on)");
 +module_param_cb(keep_display, &amdgpu_keep_display_ops, &amdgpu_keep_display, 0644);
 +
  /**
   * DOC: debug_mask (uint)
   * Debug options for amdgpu, work as a binary mask with the following options:
-@@ -2627,6 +2720,9 @@ amdgpu_pci_shutdown(struct pci_dev *pdev)
+@@ -2627,6 +2720,11 @@ amdgpu_pci_shutdown(struct pci_dev *pdev)
  	if (adev->in_s4 && adev->in_suspend)
  		return;
  
-+	if (kexec_in_progress && amdgpu_keep_display >= 2)
++	if (kexec_in_progress && amdgpu_keep_display) {
++		amdgpu_dm_keep_for_kexec(adev);
 +		return;
++	}
 +
  	/* if we are running in a VM, make sure the device
  	 * torn down properly on reboot/shutdown.
  	 * unfortunately we can't detect certain
-diff --git a/drivers/ps5/hdmi.c b/drivers/ps5/hdmi.c
-index fb85df351..2d93768e1 100755
---- a/drivers/ps5/hdmi.c
-+++ b/drivers/ps5/hdmi.c
-@@ -895,6 +895,13 @@ static void sceControlHdmiEvent(u8 enable)
- 	i2c_exec();
+diff --git a/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c b/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c
+index 836296d30..5ef722a76 100644
+--- a/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c
++++ b/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c
+@@ -1408,6 +1408,22 @@ static int dm_hw_init(struct amdgpu_ip_block *ip_block)
+ 	return r;
  }
  
-+/* Only HDMI events, for a bridge the previous kernel set up. */
-+void hdmiControlEvents(void)
++/* A kexec keeps the picture: from the shutdown on, nothing here may change the display. */
++void amdgpu_dm_keep_for_kexec(struct amdgpu_device *adev)
 +{
-+	sceControlHdmiEvent(1);
++	if (!adev->dm.dc)
++		return;
++#ifdef CONFIG_X86_PS5
++	hdmi_set_unplug_handler(NULL, NULL);
++	hdmi_set_hotplug_handler(NULL, NULL);
++	cancel_delayed_work_sync(&adev->dm.ps5_hotplug_work);
++	cancel_delayed_work_sync(&adev->dm.ps5_hdmi_resetup_work);
++	cancel_delayed_work_sync(&ps5_frl_fallback_work);
++	amdgpu_dm_ps5_usbc_stop(&adev->dm);
++#endif
++	drm_kms_helper_poll_disable(adev_to_drm(adev));
 +}
-+EXPORT_SYMBOL(hdmiControlEvents);
 +
- void hdmiSystemResume(void)
- {
- 	int mode = READ_ONCE(hdcp_mode);
-diff --git a/drivers/ps5/spcie.c b/drivers/ps5/spcie.c
-index 6c0538057..bc9199566 100644
---- a/drivers/ps5/spcie.c
-+++ b/drivers/ps5/spcie.c
-@@ -11,6 +11,11 @@
- #include <linux/delay.h>
- #include <linux/kfifo.h>
- 
-+/* The kernel that kexec'd this one left the picture on: no HDMI bridge reset. */
-+static bool keep_display;
-+module_param(keep_display, bool, 0444);
-+MODULE_PARM_DESC(keep_display, "Keep the HDMI output from the previous kernel (kexec): no bridge reset (default off)");
-+
- #define PCI_DEVICE_ID_SPCIE	0x9107
- #define SPCIE_SUBFUNC_ICC	12
- #define NUM_IRQS		16
-@@ -759,8 +764,12 @@ static int spcie_icc_init(struct spcie_dev *sdev)
- 
- 	/* Initialize HDMI */
- 	getHdmiConfiguration();
--	hdmiSystemResume();
--	sceHdmiInitVideoConfig();
-+	if (keep_display) {
-+		hdmiControlEvents();
-+	} else {
-+		hdmiSystemResume();
-+		sceHdmiInitVideoConfig();
-+	}
- 
- 	ret = misc_register(&icc_misc_device);
- 	if (ret)
-diff --git a/include/linux/ps5.h b/include/linux/ps5.h
-index 2d98a4401..7fb83dc26 100755
---- a/include/linux/ps5.h
-+++ b/include/linux/ps5.h
-@@ -68,6 +68,7 @@ int ps5_rtc_register(struct pci_dev *pdev);
- void ps5_rtc_unregister(struct pci_dev *pdev);
- 
- void hdmiSystemResume(void);
-+void hdmiControlEvents(void);
- int sceHdmiInitVideoConfig(void);
- int sceHdmiSetVideoConfig(const struct drm_display_mode *mode, unsigned int bpc, bool yuv422);
- struct ps5_hdmi_frl_config {
+ /**
+  * dm_hw_fini() - Teardown DC device
+  * @ip_block: Pointer to the amdgpu_ip_block for this hw instance.
 diff --git a/kernel/kexec_core.c b/kernel/kexec_core.c
 index dc770b9a6..819650bcd 100644
 --- a/kernel/kexec_core.c
