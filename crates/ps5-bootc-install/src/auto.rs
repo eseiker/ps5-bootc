@@ -7,9 +7,11 @@ use crate::{Res, env, log, me, usb, wait_for};
 use ps5_bootc_common::conf::{self, get, on};
 use ps5_bootc_common::root::{M2_ROOT, USB_ROOT};
 use ps5_bootc_registry::{find, find_layer};
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Command, Stdio, exit};
 use std::thread::sleep;
@@ -185,13 +187,83 @@ fn page(path: &str) -> (&'static str, Vec<u8>) {
             let log = text(LOG);
             let lines: Vec<&str> = log.lines().collect();
             let last = lines[lines.len().saturating_sub(80)..].join("\n").replace('&', "&amp;").replace('<', "&lt;");
+            let cancel = match installers().is_empty() {
+                true => "",
+                false => "<button formaction=\"cancel\">Cancel the install</button> ",
+            };
             let html = format!(
                 "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"10\">\
                  <title>ps5-bootc install</title><pre>{last}</pre>\
+                 <form method=\"post\">{cancel}<button formaction=\"reboot\">Restart into the PS5 OS</button></form>\
                  <p><a href=\"log.txt\">whole log</a> · <a href=\"wpa.txt\">Wi-Fi log</a></p>"
             );
             ("text/html", html.into_bytes())
         }
+    }
+}
+
+/// What the page did: in the log, and on the screen.
+fn note(msg: &str) {
+    let line = format!("ps5-bootc-install: {msg}\n");
+    for f in [LOG, "/dev/console"] {
+        if let Ok(mut f) = fs::OpenOptions::new().append(true).open(f) {
+            let _ = f.write_all(line.as_bytes());
+        }
+    }
+}
+
+/// (pid, parent) of every process.
+fn processes() -> Vec<(i32, i32)> {
+    let dirs = fs::read_dir("/proc").into_iter().flatten().flatten();
+    dirs.filter_map(|e| {
+        let s = fs::read_to_string(e.path().join("stat")).ok()?;
+        // pid (comm) state ppid: comm may hold spaces and parentheses.
+        let ppid = s.rsplit_once(") ")?.1.split(' ').nth(1)?.parse().ok()?;
+        Some((e.file_name().to_str()?.parse().ok()?, ppid))
+    })
+    .collect()
+}
+
+/// The running installs: this program's `auto`.
+fn installers() -> Vec<i32> {
+    let me = me();
+    let name = me.file_name();
+    let ours = |p: i32| {
+        let c = fs::read(format!("/proc/{p}/cmdline")).unwrap_or_default();
+        let mut a = c.split(|&b| b == 0);
+        let exe = a.next().map(|e| Path::new(OsStr::from_bytes(e)).file_name());
+        exe.flatten() == name && a.next() == Some(b"auto")
+    };
+    processes().into_iter().map(|(p, _)| p).filter(|&p| ours(p)).collect()
+}
+
+/// The installs, then all they started (bootc, mkfs, wpa_supplicant) but this page.
+fn cancel() {
+    let (all, me) = (processes(), std::process::id() as i32);
+    let mut kill = installers();
+    let mut i = 0;
+    while i < kill.len() {
+        let p = kill[i];
+        let new: Vec<i32> =
+            all.iter().filter(|&&(c, pp)| pp == p && c != me && !kill.contains(&c)).map(|c| c.0).collect();
+        kill.extend(new);
+        i += 1;
+    }
+    if kill.is_empty() {
+        return;
+    }
+    note("cancelled from the progress page");
+    for p in kill {
+        unsafe { libc::kill(p, libc::SIGKILL) };
+    }
+}
+
+/// A firmware reboot: the PS5 OS starts.
+fn reboot() {
+    note("restarting into the PS5 OS from the progress page");
+    unsafe {
+        libc::sync();
+        libc::reboot(libc::LINUX_REBOOT_CMD_RESTART);
     }
 }
 
@@ -204,7 +276,19 @@ pub fn serve_log() -> Res {
         if BufReader::new(&s).read_line(&mut line).is_err() {
             continue;
         }
-        let (kind, body) = page(line.split(' ').nth(1).unwrap_or("/"));
+        let mut w = line.split(' ');
+        let (method, path) = (w.next().unwrap_or(""), w.next().unwrap_or("/"));
+        if method == "POST" {
+            let _ = s.write_all(b"HTTP/1.0 303 See Other\r\nLocation: /\r\nContent-Length: 0\r\n\r\n");
+            let _ = s.flush();
+            match path {
+                "/cancel" => cancel(),
+                "/reboot" => reboot(),
+                _ => {}
+            }
+            continue;
+        }
+        let (kind, body) = page(path);
         let head =
             format!("HTTP/1.0 200 OK\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\n\r\n", body.len());
         let _ = s.write_all(head.as_bytes()).and_then(|_| s.write_all(&body));
