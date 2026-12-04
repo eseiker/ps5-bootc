@@ -71,7 +71,8 @@ if [ "$BACKEND" = migrate ]; then
     podman run --rm --privileged --pid=host -v /dev:/dev -v /var/lib/containers:/var/lib/containers \
         --security-opt label=type:unconfined_t -v "$W/m":/target "$IMAGE" \
         bootc install to-filesystem --bootloader=none --skip-fetch-check --root-mount-spec=LABEL=ps5root-m2 /target
-    # What the old install has of its own: a home, a user, a file added, one deleted.
+    # bootc leaves it read-only. What the old install has of its own: a home, a user, a file added, one deleted.
+    mount -o remount,rw "$W/m"
     deploy="$(echo "$W"/m/ostree/deploy/default/deploy/*.0)"
     mkdir -p "$W/m/ostree/deploy/default/var/home/ps5test"
     echo kept >"$W/m/ostree/deploy/default/var/home/ps5test/file"
