@@ -15,5 +15,11 @@ kargs = [
     "btusb.enable_autosuspend=0",
     # The FAT has the ESP type; boot-efi.mount mounts it, not gpt-auto.
     "systemd.gpt_auto=no",
+    # psboot's amdgpu keeps the menu's picture on into this kernel,
+    "psboot.ps5.keep_display=1",
+    # spcie keeps the HDMI bridge as it is when a picture is on,
+    "spcie.keep_display=1",
+    # and amdgpu takes that picture over without a modeset.
+    "amdgpu.seamless=1",
 ]
 match-architectures = ["x86_64"]

@@ -88,12 +88,13 @@ rollback.
 - `psboot.shell` opens a shell in stage-1 (serial console only).
 - `psboot.ui=text`: the menu as text on the console instead of a picture;
   `psboot.ui=kms` draws it through KMS rather than on `/dev/fb0` first.
-- `psboot.keep_display=1` (experimental): psboot's amdgpu does not shut down
-  for the kexec, so the menu's picture stays on and the OS kernel's log goes on
-  in it. `spcie.keep_display=1` for the OS (in `/boot/psboot/once` or the
-  entry's options) then keeps its HDMI bridge as it is, and `amdgpu.seamless=1`
-  takes the picture over without a modeset. These need a kernel with
-  `kernel/patches/ps5-keep-display-*.patch`.
+- `psboot.ps5.keep_display=1`, `spcie.keep_display=1` and `amdgpu.seamless=1`,
+  in the OS's kernel arguments (`10-ps5.toml`): psboot's amdgpu does not shut
+  down for the kexec, so the menu's picture stays on and the OS kernel's log goes
+  on in it; the OS's spcie keeps its HDMI bridge as it is and its amdgpu takes
+  the running display over without a modeset, both only when a picture is on.
+  psboot's own command line wins (`psboot.ps5.keep_display=0` turns it off).
+  The kernel side is `kernel/patches/ps5-keep-display-*.patch`.
 
 `ps5boot.<key>`, as these were spelled before, is still read in an existing
 `cmdline.txt`. Keep the file: without it the loader falls back to its built-in command
