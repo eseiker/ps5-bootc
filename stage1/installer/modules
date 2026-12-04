@@ -6,3 +6,5 @@ cmac        # Wi-Fi management frame keys (PMF)
 mt7921e     # Wi-Fi of the PS5 Slim (MediaTek MT7961)
 mt7925e     # Wi-Fi of the PS5 Pro (MediaTek MT7925)
 moal        nxp/pcieuartiw620*   # Wi-Fi of the first PS5 (NXP IW620); the loader passes its firmware
+hid-generic
+usbhid      # USB keyboards, for the shell an install that fails leaves
