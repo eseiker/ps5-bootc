@@ -174,11 +174,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [ostree, composefs]
+        backend: [ostree, composefs, migrate]
     steps:
       - uses: actions/checkout@v5
 
-      - name: bootc install from the runtime, to btrfs on ostree or ext4 on composefs
+      - name: bootc install from the runtime, to btrfs on ostree or ext4 on composefs, or the M.2 migration
         env:
           BACKEND: ${{ matrix.backend }}
           RUNTIME: ${{ needs.runtime.outputs.ref }}

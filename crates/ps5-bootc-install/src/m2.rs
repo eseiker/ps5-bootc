@@ -25,7 +25,7 @@ pub fn disk_path() -> String {
     env("PS5_BOOTC_INSTALL_DISK").unwrap_or_else(|| "/dev/nvme0n1".into())
 }
 
-fn open_disk(write: bool) -> Res<(Dev, u64)> {
+pub fn open_disk(write: bool) -> Res<(Dev, u64)> {
     let path = disk_path();
     let d = open(&path, "is the M.2 SSD in?", write)?;
     if d.block && sysfs(&path, "queue/logical_block_size").as_deref() != Some("512") {
@@ -50,7 +50,7 @@ fn zeros(f: &File, off: u64, len: u64) -> Res<bool> {
     Ok(true)
 }
 
-fn guid() -> Res<[u8; 16]> {
+pub fn guid() -> Res<[u8; 16]> {
     let mut g = [0; 16];
     File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut g)).map_err(|e| format!("/dev/urandom: {e}"))?;
     g[7] = g[7] & 0x0f | 0x40;
@@ -58,37 +58,38 @@ fn guid() -> Res<[u8; 16]> {
     Ok(g)
 }
 
-pub fn init(yes: bool) -> Res {
-    let path = disk_path();
-    let (d, last_lba) = open_disk(true)?;
-    // Never formatted by PS5 OS: it would ask to, erasing this.
-    if zeros(&d.f, 0, MBR_LBA * 512)? && zeros(&d.f, (last_lba + 1) * 512, TAIL * 512)? {
-        return Err(format!("{path} looks blank. Format it in PS5 OS first: Settings > Storage > M.2 SSD Storage."));
-    }
+/// Where init puts the root and the ESP after it: first, last LBA of the root, last of the ESP.
+pub fn layout(last_lba: u64) -> (u64, u64, u64) {
     let first = MBR_LBA + 1 + ENTRY_SECTORS + 1;
     let last = last_lba - ENTRY_SECTORS - 1;
     let start = first.div_ceil(2048) * 2048;
     let esp_end = (last + 1) / 2048 * 2048 - 1;
-    let end = esp_end - ESP_SECTORS;
-    let model = sysfs(&path, "device/model").map(|m| format!(" ({m})")).unwrap_or_default();
-    log(&format!("{path}{model} {} GiB", d.size >> 30));
-    log(&format!("partition 1: LBA {start}..{end} ({} GiB), named {M2_ROOT}", (end - start + 1) >> 21));
-    log(&format!("partition 2: LBA {}..{esp_end} (1 GiB), the ESP, named {M2_ESP}", end + 1));
-    confirm(yes, &format!("This erases what PS5 OS stored on {path} (games, apps) and Linux on it, if any."))?;
+    (start, esp_end - ESP_SECTORS, esp_end)
+}
 
+pub struct Part {
+    pub kind: [u8; 16],
+    pub guid: [u8; 16],
+    pub first: u64,
+    pub last: u64,
+    pub name: &'static str,
+}
+
+/// The GPT the PS5 kernel reads, at LBA 65537 and its backup at the end, as m2_init writes it.
+pub fn write_table(d: &Dev, last_lba: u64, parts: &[Part], disk_guid: [u8; 16]) -> Res {
+    let path = disk_path();
+    let (first, last) = (MBR_LBA + 1 + ENTRY_SECTORS + 1, last_lba - ENTRY_SECTORS - 1);
     let mut entries = vec![0; (ENTRIES * 128) as usize];
-    for (e, kind, first, last, name) in
-        [(0, gpt::ROOT_X86_64, start, end, M2_ROOT), (128, gpt::ESP, end + 1, esp_end, M2_ESP)]
-    {
-        entries[e..e + 16].copy_from_slice(&gpt::guid_bytes(kind));
-        entries[e + 16..e + 32].copy_from_slice(&guid()?);
-        put(&mut entries, e + 32, first, 8);
-        put(&mut entries, e + 40, last, 8);
-        for (i, c) in name.encode_utf16().enumerate() {
+    for (i, p) in parts.iter().enumerate() {
+        let e = i * 128;
+        entries[e..e + 16].copy_from_slice(&p.kind);
+        entries[e + 16..e + 32].copy_from_slice(&p.guid);
+        put(&mut entries, e + 32, p.first, 8);
+        put(&mut entries, e + 40, p.last, 8);
+        for (i, c) in p.name.encode_utf16().enumerate() {
             put(&mut entries, e + 56 + 2 * i, c as u64, 2);
         }
     }
-    let disk_guid = guid()?;
     let header = |my: u64, alt: u64, at: u64| {
         let mut h = vec![0; 512];
         h[..8].copy_from_slice(gpt::SIGNATURE);
@@ -121,7 +122,32 @@ pub fn init(yes: bool) -> Res {
     w(&entries, MBR_LBA + 2)?;
     w(&header(MBR_LBA + 1, last_lba, MBR_LBA + 2), MBR_LBA + 1)?;
     w(&mbr, MBR_LBA)?;
-    d.f.sync_all().map_err(|e| format!("{path}: fsync: {e}"))?;
+    d.f.sync_all().map_err(|e| format!("{path}: fsync: {e}"))
+}
+
+pub fn init(yes: bool) -> Res {
+    let path = disk_path();
+    let (d, last_lba) = open_disk(true)?;
+    // Never formatted by PS5 OS: it would ask to, erasing this.
+    if zeros(&d.f, 0, MBR_LBA * 512)? && zeros(&d.f, (last_lba + 1) * 512, TAIL * 512)? {
+        return Err(format!("{path} looks blank. Format it in PS5 OS first: Settings > Storage > M.2 SSD Storage."));
+    }
+    let (start, end, esp_end) = layout(last_lba);
+    let model = sysfs(&path, "device/model").map(|m| format!(" ({m})")).unwrap_or_default();
+    log(&format!("{path}{model} {} GiB", d.size >> 30));
+    log(&format!("partition 1: LBA {start}..{end} ({} GiB), named {M2_ROOT}", (end - start + 1) >> 21));
+    log(&format!("partition 2: LBA {}..{esp_end} (1 GiB), the ESP, named {M2_ESP}", end + 1));
+    confirm(yes, &format!("This erases what PS5 OS stored on {path} (games, apps) and Linux on it, if any."))?;
+    let mut parts = vec![
+        Part { kind: gpt::guid_bytes(gpt::ROOT_X86_64), guid: guid()?, first: start, last: end, name: M2_ROOT },
+        Part { kind: gpt::guid_bytes(gpt::ESP), guid: guid()?, first: end + 1, last: esp_end, name: M2_ESP },
+    ];
+    // As init made it before the ESP: for the migration's test.
+    if env("PS5_BOOTC_INSTALL_ESP").as_deref() == Some("0") {
+        parts.truncate(1);
+        parts[0].last = esp_end;
+    }
+    write_table(&d, last_lba, &parts, guid()?)?;
     if d.block {
         drop(d);
         let rr = File::open(&path).map(|f| unsafe { libc::ioctl(f.as_raw_fd(), BLKRRPART) });

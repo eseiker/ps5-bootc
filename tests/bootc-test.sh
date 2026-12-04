@@ -2,7 +2,9 @@
 # ps5-bootc-install install on a loop disk, through the runtime from ghcr.io:
 # ostree: btrfs on ostree. composefs: ext4 on composefs to an M.2 SSD's
 # layout, whose entries go to init's ESP; the image needs systemd-boot.
-# Usage: sudo env PS5_BOOTC_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-bootc-install> ostree|composefs <image>
+# migrate: an M.2 SSD's ext4 on ostree without the ESP to btrfs on composefs,
+# back, again, and finished.
+# Usage: sudo env PS5_BOOTC_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-bootc-install> ostree|composefs|migrate <image>
 set -euo pipefail
 BIN="$(realpath "$1")"
 BACKEND="$2"
@@ -52,18 +54,83 @@ fi
 truncate -s 40G "$W/disk.img"
 printf 'PS5 OS' | dd of="$W/disk.img" conv=notrunc status=none
 LOOP="$(losetup -P --show -f "$W/disk.img")"
-parts="$(PS5_BOOTC_INSTALL_DISK="$LOOP" "$BIN" init --yes)"
+export PS5_BOOTC_INSTALL_DISK="$LOOP"
+lba() { sed -nE "s/.*partition $1: LBA ([0-9]+)\.\.([0-9]+) .*/\1 \2/p" <<<"$parts"; }
+
+if [ "$BACKEND" = migrate ]; then
+    # init as it was before the ESP: the root to the end.
+    parts="$(PS5_BOOTC_INSTALL_ESP=0 "$BIN" init --yes)"
+    echo "$parts"
+    udevadm settle 2>/dev/null || sleep 1
+    read -r first _ < <(lba 1)
+    read -r _ last < <(lba 2)
+    addpart "$LOOP" 1 "$first" "$((last - first + 1))"
+    udevadm settle 2>/dev/null || sleep 1
+    mkfs.ext4 -q -L ps5root-m2 "${LOOP}p1"
+    mount "${LOOP}p1" "$W/m"
+    podman run --rm --privileged --pid=host -v /dev:/dev -v /var/lib/containers:/var/lib/containers \
+        --security-opt label=type:unconfined_t -v "$W/m":/target "$IMAGE" \
+        bootc install to-filesystem --bootloader=none --skip-fetch-check --root-mount-spec=LABEL=ps5root-m2 /target
+    # What the old install has of its own: a home, a user, a file added, one deleted.
+    deploy="$(echo "$W"/m/ostree/deploy/default/deploy/*.0)"
+    mkdir -p "$W/m/ostree/deploy/default/var/home/ps5test"
+    echo kept >"$W/m/ostree/deploy/default/var/home/ps5test/file"
+    echo 'ps5test:x:1500:1500::/var/home/ps5test:/bin/bash' >>"$deploy/etc/passwd"
+    echo added >"$deploy/etc/ps5-migrate-added"
+    [ -e "$deploy/usr/etc/shells" ] && rm "$deploy/etc/shells"
+    umount "$W/m"
+
+    check() {
+        [ "$(blkid -p -o value -s TYPE "${LOOP}p1")" = btrfs ]
+        [ "$(blkid -p -o value -s LABEL "${LOOP}p1")" = ps5root-m2 ]
+        [ "$(blkid -p -o value -s TYPE "${LOOP}p2")" = vfat ]
+        mount "${LOOP}p1" "$W/m"
+        ls "$W/m"
+        [ -d "$W/m/composefs" ] && [ -d "$W/m/ps5-ostree/ostree/deploy" ] && [ ! -e "$W/m/ostree/deploy" ]
+        [ "$(cat "$W/m/state/os/default/var/home/ps5test/file")" = kept ]
+        etc="$(echo "$W"/m/state/deploy/*/etc)"
+        grep -q '^ps5test:' "$etc/passwd"
+        grep -q added "$etc/ps5-migrate-added"
+        [ ! -e "$etc/shells" ]
+        umount "$W/m"
+        mount -o ro "${LOOP}p2" "$W/m"
+        entry="$(cat "$W"/m/loader/entries/*.conf)"
+        echo "$entry"
+        grep -q '^options .*root=LABEL=ps5root-m2 ' <<<"$entry"
+        grep -Eq '^options .*composefs(\.digest)?=' <<<"$entry"
+        umount "$W/m"
+    }
+    "$BIN" migrate --yes
+    check
+    "$BIN" migrate --rollback --yes
+    mount "${LOOP}p1" "$W/m"
+    [ -d "$W/m/ostree/deploy/default/var/home/ps5test" ] && [ ! -e "$W/m/state" ] && [ ! -e "$W/m/ps5-ostree" ]
+    umount "$W/m"
+    # Again, from btrfs on: what a run that stopped after btrfs-convert does.
+    "$BIN" migrate --yes
+    check
+    "$BIN" migrate --finish --yes
+    mount "${LOOP}p1" "$W/m"
+    [ ! -e "$W/m/ps5-ostree" ] && [ ! -e "$W/m/ext2_saved" ]
+    [ "$(cat "$W/m/state/os/default/var/home/ps5test/file")" = kept ]
+    umount "$W/m"
+    [ ! -e /run/ps5-install-runtime ]
+    echo "=== migration to btrfs on composefs ok ==="
+    exit 0
+fi
+
+parts="$("$BIN" init --yes)"
 echo "$parts"
 # udev re-reads the partitions of a disk a writer closed: before addpart.
 udevadm settle 2>/dev/null || sleep 1
 for n in 1 2; do
-    read -r first last < <(sed -nE "s/.*partition $n: LBA ([0-9]+)\.\.([0-9]+) .*/\1 \2/p" <<<"$parts")
+    read -r first last < <(lba $n)
     addpart "$LOOP" "$n" "$first" "$((last - first + 1))"
 done
 udevadm settle 2>/dev/null || sleep 1
 [ -z "$(blkid -p -o value -s PTTYPE "$LOOP")" ]
 "$BIN" udev "$(basename "$LOOP")p2" | tee /dev/stderr | grep -qx 'ID_PART_ENTRY_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
-PS5_BOOTC_INSTALL_DISK="$LOOP" PS5_BOOTC_INSTALL_EFI=none "$BIN" install --backend composefs --label ps5cfs --yes "$IMAGE"
+PS5_BOOTC_INSTALL_EFI=none "$BIN" install --backend composefs --label ps5cfs --yes "$IMAGE"
 [ "$(blkid -o value -s TYPE "${LOOP}p1")" = ext4 ]
 [ "$(blkid -o value -s LABEL "${LOOP}p1")" = ps5cfs ]
 [ "$(blkid -o value -s TYPE "${LOOP}p2")" = vfat ]

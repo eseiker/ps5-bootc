@@ -3,6 +3,7 @@
 mod auto;
 mod bootc;
 mod m2;
+mod migrate;
 mod net;
 mod root;
 mod usb;
@@ -38,6 +39,14 @@ drives too). Run it on a PS5 booted from the USB drive.
                          install: bootc's backend (default ostree); composefs
                          goes through bootc install and needs an ESP on the
                          root's disk (init makes one on the SSD)
+
+  ps5-bootc-install migrate [IMAGE]   turn the SSD's ext4 root on ostree into
+                                      btrfs on composefs, keeping /var and the
+                                      changes to /etc (IMAGE: default, the one
+                                      the old install follows)
+  ps5-bootc-install migrate --rollback
+                                      back to the old install, on btrfs
+  ps5-bootc-install migrate --finish  delete the old install and ext4's copy
 
   ps5-bootc-install udev NAME         udev's partition properties of a
                                       disk with the PS5's GPT (udev rule)
@@ -100,6 +109,11 @@ fn main() {
         ["install", ref image @ ..] if image.len() < 2 => {
             Root::new(&fs, &label, &backend, None).and_then(|r| m2::install(image.first().copied(), yes, dry, &r))
         }
+        ["migrate", "--rollback"] => migrate::rollback(yes),
+        ["migrate", "--finish"] => migrate::finish(yes),
+        ["migrate", ref image @ ..] if image.len() < 2 && !image.iter().any(|i| i.starts_with('-')) => {
+            Root::new("btrfs", &label, "composefs", None).and_then(|r| migrate::start(image.first().copied(), yes, &r))
+        }
         ["auto", root] => auto::run(root),
         ["serve-log"] => auto::serve_log(),
         [event @ ("deconfig" | "bound" | "renew" | "leasefail" | "nak")] => Ok(net::dhcp_event(event)),
@@ -115,14 +129,18 @@ fn main() {
 }
 
 fn confirm(yes: bool, what: &str) -> Res {
+    ask(yes, what, "ERASE")
+}
+
+fn ask(yes: bool, what: &str, word: &str) -> Res {
     if yes {
         return Ok(());
     }
-    print!("{what} Type ERASE to go on: ");
+    print!("{what} Type {word} to go on: ");
     let _ = std::io::stdout().flush();
     let mut answer = String::new();
     let _ = std::io::stdin().read_line(&mut answer);
-    (answer.trim() == "ERASE").then_some(()).ok_or_else(|| "nothing written".into())
+    (answer.trim() == word).then_some(()).ok_or_else(|| "nothing written".into())
 }
 
 fn sysfs(dev: &str, file: &str) -> Option<String> {
@@ -223,12 +241,17 @@ fn set_root_arg(dir: &Path, label: &str) -> Res<String> {
 
 /// Not /tmp: a user could have put a link there.
 fn with_mounted(dev: &str, f: impl FnOnce(&Path) -> Res) -> Res {
+    with_mounted_as(dev, &[], f)
+}
+
+/// [`with_mounted`] with mount's options, such as `-o ro`.
+fn with_mounted_as(dev: &str, opts: &[&str], f: impl FnOnce(&Path) -> Res) -> Res {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let m = Path::new("/run").join(format!("ps5-bootc-install.{}.{n}", std::process::id()));
     fs::create_dir_all("/run").and_then(|_| fs::create_dir(&m)).map_err(|e| format!("{}: {e}", m.display()))?;
     let dir = m.to_string_lossy().into_owned();
-    let r = run("mount", &[dev, &dir], 0).and_then(|_| {
+    let r = run("mount", &[opts, &[dev, &dir]].concat(), 0).and_then(|_| {
         let r = f(&m);
         r.and(run("umount", &[&dir], 0))
     });
