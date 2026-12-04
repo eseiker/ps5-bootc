@@ -91,7 +91,8 @@ rollback.
 - `psboot.keep_display=1` (experimental): psboot's amdgpu does not shut down
   for the kexec, so the menu's picture stays on and the OS kernel's log goes on
   in it. `spcie.keep_display=1` for the OS (in `/boot/psboot/once` or the
-  entry's options) then keeps its HDMI bridge as it is. Both need a kernel with
+  entry's options) then keeps its HDMI bridge as it is, and `amdgpu.seamless=1`
+  takes the picture over without a modeset. These need a kernel with
   `kernel/patches/ps5-keep-display-*.patch`.
 
 `ps5boot.<key>`, as these were spelled before, is still read in an existing
