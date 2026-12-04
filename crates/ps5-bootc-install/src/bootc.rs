@@ -121,18 +121,28 @@ fn written(part: &str) -> u64 {
 }
 
 /// bootc says nothing while it pulls off a terminal: what came in and went
-/// onto part, every 20 s while f runs.
+/// onto part, every 20 s while f runs, with the rates since the last time.
+/// Nothing says how much bootc will write: the registry has the compressed size only.
 fn watch<T>(image: &str, part: &str, f: impl FnOnce() -> T) -> T {
     let total = ps5_bootc_registry::size(image).ok().filter(|&t| t > 0);
     let (tx, rx) = mpsc::channel::<()>();
     let part = part.to_string();
     let t = thread::spawn(move || {
-        let (r0, w0, start) = (received(), written(&part), Instant::now());
+        let (r0, w0) = (received(), written(&part));
+        let (mut last, mut at) = ((0, 0), Instant::now());
         while rx.recv_timeout(Duration::from_secs(20)) == Err(RecvTimeoutError::Timeout) {
             let (r, w) = (received().saturating_sub(r0), written(&part).saturating_sub(w0));
+            let s = at.elapsed().as_secs_f64() * (1 << 20) as f64;
+            let rate = |now: u64, then: u64| now.saturating_sub(then) as f64 / s;
             let of = total.map_or(String::new(), |t| format!(" of {} MiB ({}%)", t >> 20, (r * 100 / t).min(100)));
-            let rate = r as f64 / start.elapsed().as_secs_f64() / (1 << 20) as f64;
-            log(&format!("downloaded {} MiB{of}, {rate:.1} MiB/s; {} MiB written to {part}", r >> 20, w >> 20));
+            log(&format!(
+                "download: {} MiB{of}, {:.1} MiB/s; write: {} MiB to {part}, {:.1} MiB/s",
+                r >> 20,
+                rate(r, last.0),
+                w >> 20,
+                rate(w, last.1)
+            ));
+            (last, at) = ((r, w), Instant::now());
         }
     });
     let r = f();
