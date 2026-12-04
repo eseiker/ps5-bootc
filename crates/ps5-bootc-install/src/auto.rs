@@ -178,15 +178,31 @@ fn blkid(part: &str) -> Res<(String, String)> {
     Ok((if t.is_empty() { "?".into() } else { t }, tag(&out, "LABEL")))
 }
 
+/// The kernel's log, as dmesg shows it.
+fn kernel_log() -> String {
+    let size = unsafe { libc::klogctl(10, std::ptr::null_mut(), 0) }.max(0) as usize;
+    let mut b = vec![0u8; size];
+    let n = unsafe { libc::klogctl(3, b.as_mut_ptr().cast(), size as _) }.max(0) as usize;
+    let log = String::from_utf8_lossy(&b[..n]);
+    // Each line starts with its level, as <6>.
+    let lines = log.lines().map(|l| l.strip_prefix('<').and_then(|l| l.split_once('>')).map_or(l, |(_, l)| l));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// The last n lines, for HTML.
+fn tail(text: &str, n: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(n)..].join("\n").replace('&', "&amp;").replace('<', "&lt;")
+}
+
 fn page(path: &str) -> (&'static str, Vec<u8>) {
     let text = |f: &str| String::from_utf8_lossy(&fs::read(f).unwrap_or_default()).replace('\r', "\n");
     match path {
         "/log.txt" => ("text/plain", text(LOG).into_bytes()),
         "/wpa.txt" => ("text/plain", text(WPA_LOG).into_bytes()),
+        "/kernel.txt" => ("text/plain", kernel_log().into_bytes()),
         _ => {
-            let log = text(LOG);
-            let lines: Vec<&str> = log.lines().collect();
-            let last = lines[lines.len().saturating_sub(80)..].join("\n").replace('&', "&amp;").replace('<', "&lt;");
+            let (last, kernel) = (tail(&text(LOG), 80), tail(&kernel_log(), 30));
             let cancel = match installers().is_empty() {
                 true => "",
                 false => "<button formaction=\"cancel\">Cancel the install</button> ",
@@ -195,7 +211,9 @@ fn page(path: &str) -> (&'static str, Vec<u8>) {
                 "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"10\">\
                  <title>ps5-bootc install</title><pre>{last}</pre>\
                  <form method=\"post\">{cancel}<button formaction=\"reboot\">Restart into the PS5 OS</button></form>\
-                 <p><a href=\"log.txt\">whole log</a> · <a href=\"wpa.txt\">Wi-Fi log</a></p>"
+                 <h3>Kernel</h3><pre>{kernel}</pre>\
+                 <p><a href=\"log.txt\">whole log</a> · <a href=\"kernel.txt\">kernel log</a> · \
+                 <a href=\"wpa.txt\">Wi-Fi log</a></p>"
             );
             ("text/html", html.into_bytes())
         }
