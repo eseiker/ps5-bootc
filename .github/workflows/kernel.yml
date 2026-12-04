@@ -33,7 +33,10 @@ on:
         type: boolean
         default: false
       tag:
-        description: push only ps5-kernel:<tag>, for an experiment from a branch (not latest)
+        description: an experiment from a branch - push only ps5-kernel(-ogc):<tag> and ps5-boot:<tag>, never latest
+        required: false
+      images:
+        description: with tag, also build these images as ps5-<name>:<tag> (comma-separated names, or all)
         required: false
 
 permissions:
@@ -51,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flavor: ${{ fromJSON(inputs.tag && '["ps5"]' || '["ps5", "ogc"]') }}
+        flavor: [ps5, ogc]
     steps:
       - uses: actions/checkout@v5
 
@@ -143,3 +146,21 @@ jobs:
             sudo podman tag "$IMAGE:latest" "$IMAGE:$t"
             sudo podman push "$IMAGE:$t"
           done
+
+  # The rest of an experiment: on main, boot and images follow by workflow_run.
+  experiment:
+    needs: kernel
+    if: inputs.tag != ''
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          IMAGES: ${{ inputs.images }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions/workflows"
+          gh api "$api/boot.yml/dispatches" -f ref="$GITHUB_REF_NAME" -f "inputs[kernel_tag]=$TAG"
+          [ -z "$IMAGES" ] ||
+            gh api "$api/images.yml/dispatches" -f ref="$GITHUB_REF_NAME" -f "inputs[kernel_tag]=$TAG" -f "inputs[only]=$IMAGES"
