@@ -53,6 +53,7 @@ install -m 0755 /src/stage1/init "$R/init"
 # psboot boots entries through it: UEFI for the OS (psboot.uefi=0: not).
 install -D -m 0644 /shim/uboot-shim "$R/usr/lib/psboot/uboot-shim"
 install -m 0644 /shim/efivars "$R/usr/lib/psboot/efivars"
+install -D -m 0644 /src/stage1/display-replay.txt "$R/usr/lib/ps5-boot/display-replay.txt"
 
 # Uncompressed for busybox insmod, in load order, into /modules/<list>.
 : > "$R/modules/modprobe.conf"
