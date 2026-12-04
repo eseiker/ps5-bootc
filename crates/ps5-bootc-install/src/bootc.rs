@@ -44,16 +44,22 @@ fn mounts_under(dir: &Path) -> Vec<PathBuf> {
     m.lines().filter_map(|l| l.split(' ').nth(1)).map(PathBuf::from).filter(|p| p.starts_with(dir)).collect()
 }
 
-/// Unmounts what is mounted under dir, deepest first; removes dir only when nothing is left.
-fn clean(dir: &Path) -> Res {
+/// Unmounts what is mounted under dir, deepest first: umount -R, which busybox has not.
+fn unmount(dir: &Path) -> Res {
     let mut m = mounts_under(dir);
     m.sort_by_key(|p| std::cmp::Reverse(p.as_os_str().len()));
     for p in &m {
         let _ = Command::new("umount").arg(p).status();
     }
-    if let Some(p) = mounts_under(dir).first() {
-        return Err(format!("{} is still mounted", p.display()));
+    match mounts_under(dir).first() {
+        Some(p) => Err(format!("{} is still mounted", p.display())),
+        None => Ok(()),
     }
+}
+
+/// Unmounts what is under dir; removes dir only when nothing is left.
+fn clean(dir: &Path) -> Res {
+    unmount(dir)?;
     match fs::remove_dir_all(dir) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(format!("{}: {e}", dir.display())),
         _ => Ok(()),
@@ -246,7 +252,7 @@ pub fn install(image: &str, part: &str, esp: Option<&str>, r: &Root, then: impl 
                 &["install", "mount", "--sysroot=/target", "--latest", "--read-only", "/deployment"],
             )?;
             let done = then(&d);
-            run("umount", &["-R", &d.to_string_lossy()], 0)?;
+            unmount(&d)?;
             done?;
         } else {
             // boot-efi.mount's mount point, as make-disk.sh.
