@@ -174,12 +174,6 @@ impl Plugin for Ps5 {
     }
 
     fn load_modules(&self, group: &str) -> Vec<String> {
-        if group == "menu" && psboot_core::option("ps5.dump_display").as_deref() == Some("1") {
-            match regdump::dump(Path::new(DUMP)) {
-                Ok(()) => log!("display registers dumped"),
-                Err(e) => log!("dump_display: {e}"),
-            }
-        }
         if group == "menu"
             && let Some(v) = psboot_core::option("ps5.replay_display")
             && let (a, Some(n)) =
@@ -187,6 +181,13 @@ impl Plugin for Ps5 {
             && n > 0
         {
             replay::replay(Path::new(REPLAY), a.unwrap_or(1), n);
+        }
+        // After a replay: what it left.
+        if group == "menu" && psboot_core::option("ps5.dump_display").as_deref() == Some("1") {
+            match regdump::dump(Path::new(DUMP)) {
+                Ok(()) => log!("display registers dumped"),
+                Err(e) => log!("dump_display: {e}"),
+            }
         }
         if group == "menu" && psboot_core::option("ps5.trace_display").as_deref() == Some("1") {
             static ONCE: std::sync::Once = std::sync::Once::new();
