@@ -10,7 +10,7 @@ W="$(mkdir -p "${1:-$ROOT/work/kernel}" && cd "${1:-$ROOT/work/kernel}" && pwd)"
 UPSTREAM_REPO="${UPSTREAM_REPO:-https://github.com/ps5-linux/ps5-linux-image.git}"
 UPSTREAM_REF="${UPSTREAM_REF:-main}"
 PATCHES_REPO="${PATCHES_REPO:-https://github.com/ps5-linux/ps5-linux-patches.git}"
-LINUX_REPO="${LINUX_REPO:-https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git}"
+LINUX_REPO="${LINUX_REPO:-https://github.com/gregkh/linux.git}"
 KERNEL_IMAGE="${KERNEL_IMAGE:-localhost/ps5-kernel}"
 PODMAN="${PODMAN:-podman}"
 
