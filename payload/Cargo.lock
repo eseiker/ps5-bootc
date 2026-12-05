@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-bootc"
-version = "0.2.27"
+version = "0.2.28"
 dependencies = [
  "ps5",
  "ps5-bootc-common",

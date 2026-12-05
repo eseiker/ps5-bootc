@@ -100,7 +100,7 @@ pub fn start(once: &str) -> Result<(), String> {
         elf.fill(0);
         return Err("no ELF loader on port 9021".into());
     };
-    ps5os::unmount_m2();
+    let m2 = ps5os::unmount_m2();
     let sent = sock.write_all(&elf);
     elf.fill(0);
     sent.map_err(|e| format!("send: {e}"))?;
@@ -109,8 +109,8 @@ pub fn start(once: &str) -> Result<(), String> {
     std::thread::spawn(move || {
         for line in BufReader::new(sock).lines().map_while(Result::ok) {
             log(&format!("loader: {}", line.trim_end()));
-            // "Going to rest mode in 5 seconds": PS5 OS may have mounted the M.2 again.
-            if line.contains("rest mode") {
+            // "Going to rest mode in 5 seconds": once more if the M.2 was busy.
+            if !m2 && line.contains("rest mode") {
                 ps5os::unmount_m2();
             }
         }
