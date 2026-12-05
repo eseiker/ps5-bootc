@@ -101,8 +101,13 @@ fn run(trace: &Path, from: usize, n: usize) -> io::Result<()> {
         // The gaps where amdgpu did other things, at most 100 ms.
         at += Duration::from_secs_f64((t - last).clamp(0.0, 0.1));
         last = *t;
-        while start.elapsed() < at {
-            if at - start.elapsed() > Duration::from_millis(2) {
+        // Duration subtraction panics below zero, and a panic aborts ps5boot (PID 1's child, so the menu).
+        loop {
+            let left = at.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            if left > Duration::from_millis(2) {
                 thread::sleep(Duration::from_millis(1));
             }
         }
