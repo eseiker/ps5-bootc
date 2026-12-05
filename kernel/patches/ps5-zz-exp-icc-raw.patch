@@ -1,0 +1,102 @@
+--- a/drivers/ps5/spcie.c
++++ b/drivers/ps5/spcie.c
+@@ -66,6 +66,22 @@
+ #define ICC_IOC_MAGIC		'I'
+ 
+ #define ICC_FAN_CHANGE_SERVO_PATTERN	_IOW(ICC_IOC_MAGIC, 1, u8)
++/* Experiment: a whole message, sent as it is; the reply comes back in its place. */
++#define ICC_QUERY_RAW	_IOWR(ICC_IOC_MAGIC, 0x40, u8[ICC_MSG_MAX_SIZE])
++
++/*
++ * Experiment: the PSP message the VBIOS sends to set the PHY's rate, from an
++ * SVM guest as transmitter_control runs (from the host it reads all ones).
++ */
++struct icc_psp_guest {
++	u32 arg;
++	u32 cmd;
++	u32 before;
++	u32 after;
++	u32 polls;
++};
++
++#define ICC_PSP_GUEST	_IOWR(ICC_IOC_MAGIC, 0x41, struct icc_psp_guest)
+ 
+ struct spcie_dev;
+ 
+@@ -669,6 +685,30 @@
+ 	return IRQ_HANDLED;
+ }
+ 
++/* MP0_SMN_C2PMSG_33/34 through MM_INDEX/MM_DATA, as the VBIOS does. */
++static u64 icc_psp_guest_fn(u64 base, u64 p, u64 a2, u64 a3)
++{
++	void __iomem *m = (void __iomem *)base;
++	struct icc_psp_guest *g = (struct icc_psp_guest *)p;
++	u32 v = 0;
++
++	writel(0x58184, m);
++	g->before = readl(m + 4);
++	writel(0x58188, m);
++	writel(g->arg, m + 4);
++	writel(0x58184, m);
++	writel(g->cmd, m + 4);
++	writel(0x58184, m);
++	for (g->polls = 0; g->polls < 100000; g->polls++) {
++		v = readl(m + 4);
++		if (v != ~0u && (v & BIT(31)))
++			break;
++		udelay(5);
++	}
++	g->after = v;
++	return 0;
++}
++
+ static long icc_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+ {
+ 	switch (cmd) {
+@@ -679,6 +719,45 @@
+ 			return -EFAULT;
+ 		return icc_fan_change_servo_pattern(pattern);
+ 	}
++	case ICC_PSP_GUEST:
++	{
++		struct icc_psp_guest g;
++		struct pci_dev *gpu = NULL;
++		void __iomem *m;
++
++		if (!capable(CAP_SYS_ADMIN))
++			return -EPERM;
++		if (copy_from_user(&g, (void __user *)arg, sizeof(g)))
++			return -EFAULT;
++		while ((gpu = pci_get_device(PCI_VENDOR_ID_ATI, PCI_ANY_ID, gpu)))
++			if ((gpu->class >> 16) == PCI_BASE_CLASS_DISPLAY)
++				break;
++		if (!gpu)
++			return -ENODEV;
++		m = ioremap(pci_resource_start(gpu, 5), PAGE_SIZE);
++		pci_dev_put(gpu);
++		if (!m)
++			return -ENOMEM;
++		svm_execute_guest((void *)icc_psp_guest_fn, (u64)m, (u64)&g, 0, 0);
++		iounmap(m);
++		return copy_to_user((void __user *)arg, &g, sizeof(g)) ? -EFAULT : 0;
++	}
++	case ICC_QUERY_RAW:
++	{
++		u8 *buf;
++		long ret;
++
++		if (!capable(CAP_SYS_ADMIN))
++			return -EPERM;
++		buf = memdup_user((void __user *)arg, ICC_MSG_MAX_SIZE);
++		if (IS_ERR(buf))
++			return PTR_ERR(buf);
++		ret = icc_query(buf, buf);
++		if (!ret && copy_to_user((void __user *)arg, buf, ICC_MSG_MAX_SIZE))
++			ret = -EFAULT;
++		kfree(buf);
++		return ret;
++	}
+ 
+ 	default:
+ 		return -ENOTTY;

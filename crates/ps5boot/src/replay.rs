@@ -49,6 +49,9 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// _IOWR('I', 0x41, struct icc_psp_guest): arg, cmd, before, after, polls.
+const ICC_PSP_GUEST: u32 = (3 << 30) | (20 << 16) | (0x49 << 8) | 0x41;
+
 const ICC_MSG_MAX_SIZE: usize = 0x7f0;
 /// _IOWR('I', 0x40, u8[ICC_MSG_MAX_SIZE])
 const ICC_QUERY_RAW: u32 = (3 << 30) | ((ICC_MSG_MAX_SIZE as u32) << 16) | (0x49 << 8) | 0x40;
@@ -58,6 +61,8 @@ enum Step {
     /// What amdgpu read: AUX replies and status polls move the hardware on.
     R(usize),
     I(Vec<u8>),
+    /// The PSP message (argument, command) from an SVM guest, as the VBIOS sends it: from here it reads all ones.
+    G(u32, u32),
     /// Until the bits under the mask are the value: the VBIOS's wait for the PSP (MP0 C2PMSG_33) to set the PHY's rate.
     /// A mask of 0 only logs the register.
     P(usize, u32, u32),
@@ -120,6 +125,7 @@ fn steps(trace: &Path, from: usize, n: usize, log: &mut Log) -> io::Result<()> {
             let (t, op, a) = (f.next()?.parse().ok()?, f.next()?, f.next()?);
             let step = match op {
                 "r" => Step::R(usize::from_str_radix(a, 16).ok()?),
+                "g" => Step::G(u32::from_str_radix(a, 16).ok()?, u32::from_str_radix(f.next()?, 16).ok()?),
                 "p" => Step::P(
                     usize::from_str_radix(a, 16).ok()?,
                     u32::from_str_radix(f.next()?, 16).ok()?,
@@ -183,6 +189,7 @@ fn steps(trace: &Path, from: usize, n: usize, log: &mut Log) -> io::Result<()> {
                 Step::W(a, v) => format!("{} w {a:05x} {v:08x}", i + 1),
                 Step::R(a) => format!("{} r {a:05x}", i + 1),
                 Step::P(a, ..) => format!("{} p {a:05x}", i + 1),
+                Step::G(..) => format!("{} g", i + 1),
                 Step::I(_) => format!("{} i", i + 1),
             });
         }
@@ -207,6 +214,19 @@ fn steps(trace: &Path, from: usize, n: usize, log: &mut Log) -> io::Result<()> {
                 // What follows needs it: the PHY's clock, without which its registers hang the PS5.
                 if *m != 0 && !done(got) {
                     return Err(io::Error::other(format!("step {}: {a:05x} stayed {got:08x}", i + 1)));
+                }
+            }
+            Step::G(arg, cmd) => {
+                let mut g = [*arg, *cmd, 0, 0, 0];
+                let r = icc.as_ref().map_err(|e| io::Error::new(e.kind(), e.to_string())).and_then(|f| {
+                    match unsafe { libc::ioctl(f.as_raw_fd(), ICC_PSP_GUEST as libc::Ioctl, g.as_mut_ptr()) } {
+                        0 => Ok(()),
+                        _ => Err(io::Error::last_os_error()),
+                    }
+                });
+                log.line(&format!("step {}: psp {r:?}: {:08x} before, {:08x} after {} polls", i + 1, g[2], g[3], g[4]));
+                if r.is_err() || g[3] == u32::MAX || g[3] & 1 << 31 == 0 {
+                    return Err(io::Error::other(format!("step {}: the PSP did not answer", i + 1)));
                 }
             }
             Step::W(..) | Step::R(..) | Step::P(..) => {}
