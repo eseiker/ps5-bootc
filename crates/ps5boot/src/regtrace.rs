@@ -1,6 +1,6 @@
 //! psboot.ps5.trace_display=1: every register amdgpu reads and writes from its load in stage-1, where
-//! it lights the screen after the loader. The steps U-Boot is to repeat, as
-//! `<seconds> <r|w> <dword offset> <value>` lines.
+//! it lights the screen after the loader, and the ICC messages it sends the HDMI bridge on the way.
+//! The steps U-Boot is to repeat, as `<seconds> <r|w> <dword offset> <value>` and `<seconds> i <bytes>` lines.
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
 use std::{fs, ptr};
@@ -21,7 +21,10 @@ pub fn start() -> io::Result<()> {
     }
     set("buffer_size_kb", "16384")?;
     set("options/overwrite", "0")?;
-    set("set_event", "amdgpu:amdgpu_device_wreg:mod:amdgpu amdgpu:amdgpu_device_rreg:mod:amdgpu")?;
+    // The whole message, up to ICC_MSG_MAX_SIZE, and its length (struct icc_msg).
+    let words: String = (0..4).map(|i| format!(" b{i}=+{}(%di):x64[64]", i * 512)).collect();
+    set("kprobe_events", &format!("p:ps5/icc icc_query len=+8(%di):x16{words}"))?;
+    set("set_event", "amdgpu:amdgpu_device_wreg:mod:amdgpu amdgpu:amdgpu_device_rreg:mod:amdgpu ps5:icc")?;
     set("tracing_on", "1")
 }
 
@@ -31,6 +34,10 @@ pub fn stop(to: &Path) -> io::Result<()> {
     let mut out = BufWriter::new(fs::File::create(to)?);
     for l in BufReader::new(fs::File::open(Path::new(T).join("trace"))?).lines() {
         let l = l?;
+        if let Some((head, ev)) = l.split_once(": icc: ") {
+            writeln!(out, "{} i {}", head.rsplit(' ').next().unwrap_or(""), icc(ev))?;
+            continue;
+        }
         let Some((head, ev)) = l.split_once(": amdgpu_device_") else {
             if l.contains("entries") {
                 writeln!(out, "{l}")?;
@@ -44,5 +51,17 @@ pub fn stop(to: &Path) -> io::Result<()> {
         writeln!(out, "{ts} {} {reg:05x} {v}", &op[..1])?;
     }
     out.into_inner()?.sync_all()?;
-    set("set_event", "")
+    set("set_event", "")?;
+    set("kprobe_events", "")
+}
+
+/// `(icc_query+0x0/..) len=0x40 b0={0x..,..} b1=..` as the message's bytes in hex.
+fn icc(ev: &str) -> String {
+    let len = ev.split_once("len=0x").and_then(|(_, r)| usize::from_str_radix(r.split(' ').next()?, 16).ok());
+    let bytes: Vec<u8> = ev
+        .split(['{', '}', ','])
+        .filter_map(|w| u64::from_str_radix(w.trim().strip_prefix("0x")?, 16).ok())
+        .flat_map(u64::to_le_bytes)
+        .collect();
+    bytes[..len.unwrap_or(0).min(bytes.len())].iter().map(|b| format!("{b:02x}")).collect()
 }
