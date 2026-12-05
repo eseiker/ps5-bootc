@@ -117,19 +117,31 @@ pub fn unmount_m2() {
         log(&format!("M.2 SSD left mounted: no mount table: {}", std::io::Error::last_os_error()));
         return;
     }
+    let (mut done, mut seen) = (vec![], vec![]);
     for m in buf.chunks(SIZE).take(n as usize) {
         let name = |o: usize| std::ffi::CStr::from_bytes_until_nul(&m[o..o + 88]).ok();
         let (Some(from), Some(on)) = (name(296), name(384)) else { continue };
         let dev = from.to_bytes();
         let dev = dev.strip_prefix(b"/dev/").unwrap_or(dev);
+        let (from_s, on_s) = (from.to_string_lossy(), on.to_string_lossy());
         if !(dev.starts_with(b"ssd") && matches!(dev.get(3), Some(b'1'..=b'9'))) {
+            let line = format!("{from_s} on {on_s}");
+            if from.to_bytes().starts_with(b"/dev/") && !seen.contains(&line) {
+                seen.push(line);
+            }
             continue;
         }
-        let (from, on_s) = (from.to_string_lossy(), on.to_string_lossy());
         if unsafe { unmount(on.as_ptr(), 0) } == 0 {
-            log(&format!("unmounted {on_s} ({from}): PS5 OS will not repair the M.2 SSD after Linux"));
+            done.push(format!("unmounted {on_s} ({from_s})"));
         } else {
-            log(&format!("{on_s} ({from}) stays mounted: {}", std::io::Error::last_os_error()));
+            done.push(format!("{on_s} ({from_s}) stays mounted: {}", std::io::Error::last_os_error()));
         }
     }
+    let msg = if done.is_empty() {
+        format!("M.2 SSD: no PS5 OS volume on it is mounted. Mounts: {}", seen.join(", "))
+    } else {
+        format!("M.2 SSD: {}", done.join("; "))
+    };
+    log(&msg);
+    toast(&msg);
 }

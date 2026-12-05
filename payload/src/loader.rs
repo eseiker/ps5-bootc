@@ -109,6 +109,10 @@ pub fn start(once: &str) -> Result<(), String> {
     std::thread::spawn(move || {
         for line in BufReader::new(sock).lines().map_while(Result::ok) {
             log(&format!("loader: {}", line.trim_end()));
+            // "Going to rest mode in 5 seconds": PS5 OS may have mounted the M.2 again.
+            if line.contains("rest mode") {
+                ps5os::unmount_m2();
+            }
         }
     });
     Ok(())
