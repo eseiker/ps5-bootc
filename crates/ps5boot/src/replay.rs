@@ -59,6 +59,7 @@ enum Step {
     R(usize),
     I(Vec<u8>),
     /// Until the bits under the mask are the value: the VBIOS's wait for the PSP (MP0 C2PMSG_33) to set the PHY's rate.
+    /// A mask of 0 only logs the register.
     P(usize, u32, u32),
 }
 
@@ -196,13 +197,15 @@ fn steps(trace: &Path, from: usize, n: usize, log: &mut Log) -> io::Result<()> {
             Step::P(a, m, v) if (a + 1) * 4 <= len => {
                 let since = Instant::now();
                 let mut got = unsafe { ptr::read_volatile(regs.add(*a)) };
-                while got & m != *v && since.elapsed() < Duration::from_millis(500) {
+                // All ones: nothing answered the read.
+                let done = |g: u32| g & m == *v && g != u32::MAX;
+                while !done(got) && since.elapsed() < Duration::from_millis(500) {
                     thread::sleep(Duration::from_micros(100));
                     got = unsafe { ptr::read_volatile(regs.add(*a)) };
                 }
                 log.line(&format!("step {}: {got:08x} after {:?}", i + 1, since.elapsed()));
                 // What follows needs it: the PHY's clock, without which its registers hang the PS5.
-                if got & m != *v {
+                if !done(got) {
                     return Err(io::Error::other(format!("step {}: {a:05x} stayed {got:08x}", i + 1)));
                 }
             }
