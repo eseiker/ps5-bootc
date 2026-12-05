@@ -102,7 +102,9 @@ pub fn inside_code(root: &Path, cmd: &str, args: &[&str]) -> Res<i32> {
         .env("TERM", "dumb")
         .env("LANG", "C.UTF-8")
         // bootctl checks the ESP's partition type with libblkid, which cannot read the M.2 SSD's table.
-        .env("SYSTEMD_RELAX_ESP_CHECKS", "1");
+        .env("SYSTEMD_RELAX_ESP_CHECKS", "1")
+        // An SELinux host where bootc still cannot enter install_t: permissive while it installs.
+        .env("BOOTC_SETENFORCE0_FALLBACK", "1");
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     unsafe {
         c.pre_exec(move || {
@@ -189,6 +191,8 @@ pub fn with_runtime(runtime: &str, f: impl FnOnce(&Path) -> Res) -> Res {
             ("proc", ["-t", "proc", "proc"]),
             ("sys", ["-t", "sysfs", "sysfs"]),
             ("sys/fs/cgroup", ["-t", "cgroup2", "cgroup2"]),
+            // Without nosuid, which /run has: SELinux lets bootc's copy of itself there enter install_t.
+            ("tmp", ["-t", "tmpfs", "tmpfs"]),
         ] {
             let at = root.join(at);
             fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
