@@ -14,4 +14,4 @@ pub fn dump(_dir: &std::path::Path) {}
 pub fn unmount_m2() {}
 pub fn m2_report() {}
 pub fn power_report() {}
-pub fn power_watch() {}
+pub fn remount_internal_ro() {}
