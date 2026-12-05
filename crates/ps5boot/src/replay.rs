@@ -2,8 +2,8 @@
 //! (`<seconds> w <dword offset> <value>`) and HDMI bridge messages (`<seconds> i <bytes>`, through
 //! the experiment kernel's ICC_QUERY_RAW) of a trace again at their pace, then colour bars in the
 //! buffer they scan out, held for 10 s. Whether U-Boot can light the screen the same way.
-//! The power LED shows how far it got (blue 1, white 2, orange 4): 1 started, 3 setup written,
-//! 4 stream on, 5 surface set, 6 bars drawn, 7 done (amdgpu loads next).
+//! psboot.ps5.replay_display=<n> replays only the first n steps. The power LED (blue 1, white 2,
+//! orange 4) counts 1 to 7 through the steps replayed, to find the step a hang is in.
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -41,10 +41,10 @@ fn led(icc: &io::Result<fs::File>, c: u8) {
 }
 
 /// Gives up waiting after 15 s and lets amdgpu load.
-pub fn replay(trace: &Path) {
+pub fn replay(trace: &Path, n: usize) {
     let trace = trace.to_path_buf();
     let (tx, rx) = std::sync::mpsc::channel();
-    thread::spawn(move || tx.send(run(&trace)));
+    thread::spawn(move || tx.send(run(&trace, n)));
     match rx.recv_timeout(Duration::from_secs(15)) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => crate::log!("replay_display: {e}"),
@@ -52,7 +52,7 @@ pub fn replay(trace: &Path) {
     }
 }
 
-fn run(trace: &Path) -> io::Result<()> {
+fn run(trace: &Path, n: usize) -> io::Result<()> {
     let steps: Vec<(f64, Step)> = fs::read_to_string(trace)?
         .lines()
         .filter_map(|l| {
@@ -68,6 +68,8 @@ fn run(trace: &Path) -> io::Result<()> {
             Some((t, step))
         })
         .collect();
+    let all = n <= 1 || n >= steps.len();
+    let steps = &steps[..if all { steps.len() } else { n }];
     let bar = fs::OpenOptions::new().read(true).write(true).open(crate::regdump::gpu()?.join("resource5"))?;
     let len = bar.metadata()?.len() as usize;
     let regs = map(&bar, 0, len, libc::PROT_READ | libc::PROT_WRITE)?;
@@ -77,17 +79,11 @@ fn run(trace: &Path) -> io::Result<()> {
     let (start, mut at, mut last) = (Instant::now(), Duration::ZERO, steps.first().map_or(0.0, |s| s.0));
     let mut reg = std::collections::HashMap::new();
     let mut failed = 0;
-    for (t, step) in &steps {
-        // Where the trace's amdgpu is: DISPCLK set, the DP stream on, HUBP0's surface set.
-        let stage = match step {
-            Step::W(0x124, _) if shown < 3 => 3,
-            Step::W(0x55cc, v) if v & 1 != 0 => 4,
-            Step::W(0x3aca, _) => 5,
-            _ => shown,
-        };
-        if stage != shown {
-            led(&icc, stage);
-            shown = stage;
+    for (i, (t, step)) in steps.iter().enumerate() {
+        let c = 1 + (i * 7 / steps.len()) as u8;
+        if c != shown {
+            led(&icc, c);
+            shown = c;
         }
         // The gaps where amdgpu did other things, at most 100 ms.
         at += Duration::from_secs_f64((t - last).clamp(0.0, 0.1));
@@ -121,6 +117,9 @@ fn run(trace: &Path) -> io::Result<()> {
     let (fb, pitch, h) =
         ((get(0x3acb) << 32) | get(0x3aca), (get(0x3ac7) + 1) as usize, (get(0x3aaa) >> 16 & 0x3fff) as usize);
     crate::log!("display replayed: {} steps; buffer at {fb:#x}, {pitch} px pitch, {h} lines", steps.len());
+    if !all {
+        return Ok(());
+    }
     if fb != 0 && h != 0 {
         let mem = fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_SYNC).open("/dev/mem")?;
         let px = map(&mem, fb, pitch * h * 4, libc::PROT_WRITE)?;
@@ -131,8 +130,6 @@ fn run(trace: &Path) -> io::Result<()> {
             }
         }
     }
-    led(&icc, 6);
     thread::sleep(Duration::from_secs(10));
-    led(&icc, 7);
     Ok(())
 }

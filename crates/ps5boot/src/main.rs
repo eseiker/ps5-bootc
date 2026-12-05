@@ -24,7 +24,7 @@ const BT_SYNC: &str = "/ps5-bt-sync.json";
 const DUMP: &str = "/tmp/display-psboot.txt";
 /// psboot.ps5.trace_display=1: amdgpu's register accesses as it lights the screen.
 const TRACE: &str = "/tmp/amdgpu-psboot.txt";
-/// psboot.ps5.replay_display=1: the writes that light the screen, from a trace (an experiment build has it).
+/// psboot.ps5.replay_display=1 (or <n>: the first n steps): the writes that light the screen, from a trace (an experiment build has it).
 const REPLAY: &str = "/usr/lib/ps5-boot/display-replay.txt";
 const PREFIX: &str = "ps5boot";
 /// The DualSense's buttons for the menu: this initramfs has no profiles of psboot's pad plugin.
@@ -180,8 +180,10 @@ impl Plugin for Ps5 {
                 Err(e) => log!("dump_display: {e}"),
             }
         }
-        if group == "menu" && psboot_core::option("ps5.replay_display").as_deref() == Some("1") {
-            replay::replay(Path::new(REPLAY));
+        if group == "menu"
+            && let Some(n) = psboot_core::option("ps5.replay_display").and_then(|n| n.parse().ok())
+        {
+            replay::replay(Path::new(REPLAY), n);
         }
         if group == "menu" && psboot_core::option("ps5.trace_display").as_deref() == Some("1") {
             static ONCE: std::sync::Once = std::sync::Once::new();
