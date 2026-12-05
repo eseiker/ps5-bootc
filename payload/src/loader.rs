@@ -86,6 +86,7 @@ pub fn start(once: &str) -> Result<(), String> {
     if !put? {
         log("this ps5-linux-loader takes no files for Linux");
     }
+    ps5os::drop_pads();
     let mut sock = None;
     for _ in 0..20 {
         match TcpStream::connect("127.0.0.1:9021") {
