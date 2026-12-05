@@ -4,6 +4,7 @@
 //! buffer they scan out, held for 5 s. Whether U-Boot can light the screen the same way.
 //! psboot.ps5.replay_display=<n> replays only the first n steps, <a>-<n> too. The power LED (blue 1,
 //! white 2, orange 4) counts 1 to 7 through steps a to n, to find the step a hang is in.
+//! psboot.ps5.replay_log=<a>-<b> logs each step from a to b before it runs (slowly: each line reaches the disk).
 //! psboot.ps5.replay_icc=0 sends no bridge messages; after the first that fails it sends no more.
 //! What happened goes to replay.log beside the boot files on the FAT as it happens: a hang keeps it too.
 use std::os::fd::AsRawFd;
@@ -75,12 +76,12 @@ fn led(icc: &io::Result<fs::File>, c: u8) {
     }
 }
 
-/// Gives up waiting after 15 s and lets amdgpu load.
+/// Gives up waiting after 60 s and lets amdgpu load.
 pub fn replay(trace: &Path, from: usize, n: usize) {
     let trace = trace.to_path_buf();
     let (tx, rx) = std::sync::mpsc::channel();
     thread::spawn(move || tx.send(run(&trace, from, n)));
-    match rx.recv_timeout(Duration::from_secs(20)) {
+    match rx.recv_timeout(Duration::from_secs(60)) {
         Ok(r) => {
             // psboot mounts it read-only later, which a read-write mount of it refuses.
             crate::fat::close();
@@ -88,12 +89,13 @@ pub fn replay(trace: &Path, from: usize, n: usize) {
                 crate::log!("replay_display: {e}");
             }
         }
-        Err(_) => crate::log!("replay_display: still running after 20 s"),
+        Err(_) => crate::log!("replay_display: still running after 60 s"),
     }
 }
 
-fn skipped() -> Vec<(usize, usize)> {
-    let v = psboot_core::option("ps5.replay_skip").unwrap_or_default();
+/// psboot.ps5.<key>=<a>-<b>,...
+fn ranges(key: &str) -> Vec<(usize, usize)> {
+    let v = psboot_core::option(key).unwrap_or_default();
     v.split(',')
         .filter_map(|r| r.split_once('-'))
         .filter_map(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
@@ -137,7 +139,10 @@ fn steps(trace: &Path, from: usize, n: usize, log: &mut Log) -> io::Result<()> {
     let (start, mut at, mut last) = (Instant::now(), Duration::ZERO, steps.first().map_or(0.0, |s| s.0));
     let mut reg = std::collections::HashMap::new();
     let mut failed = false;
-    let skip = skipped();
+    let skip = ranges("ps5.replay_skip");
+    // Each step there before it runs: the last line is the one that hung.
+    let each = ranges("ps5.replay_log");
+    let within = |r: &[(usize, usize)], i: usize| r.iter().any(|&(a, b)| (a..=b).contains(&(i + 1)));
     for (i, (t, step)) in steps.iter().enumerate() {
         let from = from.clamp(1, steps.len()) - 1;
         let c = 1 + (i.saturating_sub(from) * 7 / (steps.len() - from)) as u8;
@@ -162,8 +167,15 @@ fn steps(trace: &Path, from: usize, n: usize, log: &mut Log) -> io::Result<()> {
                 thread::sleep(Duration::from_millis(1));
             }
         }
-        if skip.iter().any(|&(a, b)| (a..=b).contains(&(i + 1))) {
+        if within(&skip, i) {
             continue;
+        }
+        if within(&each, i) {
+            log.line(&match step {
+                Step::W(a, v) => format!("{} w {a:05x} {v:08x}", i + 1),
+                Step::R(a) => format!("{} r {a:05x}", i + 1),
+                Step::I(_) => format!("{} i", i + 1),
+            });
         }
         match step {
             Step::W(a, v) if (a + 1) * 4 <= len => {
