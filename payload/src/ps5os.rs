@@ -11,6 +11,7 @@ unsafe extern "C" {
     fn sceRegMgrGetInt(key: i64, v: *mut i32) -> i32;
     fn sceRegMgrGetStr(key: i64, v: *mut u8, n: i32) -> i32;
     fn sceRegMgrGetBin(key: i64, v: *mut u8, n: i32) -> i32;
+    fn sceRegMgrSetBin(key: i64, v: *const u8, n: i32) -> i32;
 }
 
 pub fn toast(msg: &str) {
@@ -259,6 +260,8 @@ pub fn unmount_m2() {
 }
 
 /// PS5 OS's power entries in the registry (keys from ps5-payload-dev/regdump). Reads only.
+const STANDBY_START: i64 = 42076416;
+
 fn power_state() -> String {
     const INTS: [(&str, i64); 7] = [
         ("shutdown_status", 42077696),
@@ -280,7 +283,7 @@ fn power_state() -> String {
         })
         .collect();
     let mut b = [0u8; 8];
-    out.push(match unsafe { sceRegMgrGetBin(42076416, b.as_mut_ptr(), 8) } {
+    out.push(match unsafe { sceRegMgrGetBin(STANDBY_START, b.as_mut_ptr(), 8) } {
         0 => format!("standby_start={}", b.iter().map(|c| format!("{c:02x}")).collect::<String>()),
         e => format!("standby_start=err{:#x}", e as u32),
     });
@@ -323,6 +326,14 @@ pub fn power_watch() {
             if now != last {
                 power_note("changed");
                 last = now;
+                // Rest mode records when it started; a cold boot that finds it set may be
+                // what PS5 OS calls not turned off properly. Put back the value it has awake.
+                let mut b = [0u8; 8];
+                if unsafe { sceRegMgrGetBin(STANDBY_START, b.as_mut_ptr(), 8) } == 0 && b != [0; 8] {
+                    let r = unsafe { sceRegMgrSetBin(STANDBY_START, [0u8; 8].as_ptr(), 8) };
+                    power_note(&format!("standby_start set to 0: {:#x}", r as u32));
+                    last = power_state();
+                }
             }
         }
     });
