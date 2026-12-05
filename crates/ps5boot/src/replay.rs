@@ -2,6 +2,8 @@
 //! (`<seconds> w <dword offset> <value>`) and HDMI bridge messages (`<seconds> i <bytes>`, through
 //! the experiment kernel's ICC_QUERY_RAW) of a trace again at their pace, then colour bars in the
 //! buffer they scan out, held for 10 s. Whether U-Boot can light the screen the same way.
+//! The power LED shows how far it got (blue 1, white 2, orange 4): 1 started, 3 setup written,
+//! 4 stream on, 5 surface set, 6 bars drawn, 7 done (amdgpu loads next).
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -22,7 +24,35 @@ enum Step {
     I(Vec<u8>),
 }
 
-pub fn replay(trace: &Path) -> io::Result<()> {
+/// The LED as the shim's icc_led sets it.
+fn led(icc: &io::Result<fs::File>, c: u8) {
+    let mut buf = [0u8; ICC_MSG_MAX_SIZE];
+    buf[1] = 9;
+    buf[2] = 0x20;
+    buf[8] = 12 + 25;
+    buf[12] = 3;
+    for i in 0..3 {
+        let on = if c & 1 << i != 0 { 0xff } else { 0 };
+        buf[16 + 7 * i..23 + 7 * i].copy_from_slice(&[0x10 + i as u8, 1, 2, on, 5, 3, 0]);
+    }
+    if let Ok(f) = icc {
+        unsafe { libc::ioctl(f.as_raw_fd(), ICC_QUERY_RAW, buf.as_mut_ptr()) };
+    }
+}
+
+/// Gives up waiting after 15 s and lets amdgpu load.
+pub fn replay(trace: &Path) {
+    let trace = trace.to_path_buf();
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || tx.send(run(&trace)));
+    match rx.recv_timeout(Duration::from_secs(15)) {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => crate::log!("replay_display: {e}"),
+        Err(_) => crate::log!("replay_display: still running after 15 s"),
+    }
+}
+
+fn run(trace: &Path) -> io::Result<()> {
     let steps: Vec<(f64, Step)> = fs::read_to_string(trace)?
         .lines()
         .filter_map(|l| {
@@ -42,10 +72,26 @@ pub fn replay(trace: &Path) -> io::Result<()> {
     let len = bar.metadata()?.len() as usize;
     let regs = map(&bar, 0, len, libc::PROT_READ | libc::PROT_WRITE)?;
     let icc = fs::File::open("/dev/icc");
+    led(&icc, 1);
+    let mut shown = 1;
     let (start, mut at, mut last) = (Instant::now(), Duration::ZERO, steps.first().map_or(0.0, |s| s.0));
     let mut reg = std::collections::HashMap::new();
     let mut failed = 0;
     for (t, step) in &steps {
+        // Where the trace's amdgpu was: setup and EDID, clocks to stream on, then the surface.
+        let stage = if *t > 11.9 {
+            5
+        } else if *t > 10.2041 {
+            4
+        } else if *t > 10.14 {
+            3
+        } else {
+            1
+        };
+        if stage != shown {
+            led(&icc, stage);
+            shown = stage;
+        }
         // The gaps where amdgpu did other things, at most 100 ms.
         at += Duration::from_secs_f64((t - last).clamp(0.0, 0.1));
         last = *t;
@@ -71,7 +117,7 @@ pub fn replay(trace: &Path) -> io::Result<()> {
         }
     }
     if failed > 0 {
-        crate::log!("replay_display: {failed} ICC messages failed ({:?})", icc.err());
+        crate::log!("replay_display: {failed} ICC messages failed ({:?})", icc.as_ref().err());
     }
     let get = |a: usize| *reg.get(&a).unwrap_or(&0) as u64;
     // HUBP0's surface address, pitch and viewport.
@@ -88,6 +134,8 @@ pub fn replay(trace: &Path) -> io::Result<()> {
             }
         }
     }
+    led(&icc, 6);
     thread::sleep(Duration::from_secs(10));
+    led(&icc, 7);
     Ok(())
 }

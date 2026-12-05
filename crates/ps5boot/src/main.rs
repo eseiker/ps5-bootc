@@ -181,7 +181,7 @@ impl Plugin for Ps5 {
             }
         }
         if group == "menu" && psboot_core::option("ps5.replay_display").as_deref() == Some("1") {
-            replay::replay(Path::new(REPLAY)).unwrap_or_else(|e| log!("replay_display: {e}"));
+            replay::replay(Path::new(REPLAY));
         }
         if group == "menu" && psboot_core::option("ps5.trace_display").as_deref() == Some("1") {
             static ONCE: std::sync::Once = std::sync::Once::new();
