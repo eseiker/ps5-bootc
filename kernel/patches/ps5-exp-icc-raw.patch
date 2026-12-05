@@ -1,0 +1,34 @@
+--- a/drivers/ps5/spcie.c
++++ b/drivers/ps5/spcie.c
+@@ -66,6 +66,8 @@
+ #define ICC_IOC_MAGIC		'I'
+ 
+ #define ICC_FAN_CHANGE_SERVO_PATTERN	_IOW(ICC_IOC_MAGIC, 1, u8)
++/* Experiment: a whole message, sent as it is; the reply comes back in its place. */
++#define ICC_QUERY_RAW	_IOWR(ICC_IOC_MAGIC, 0x40, u8[ICC_MSG_MAX_SIZE])
+ 
+ struct spcie_dev;
+ 
+@@ -679,6 +681,22 @@
+ 			return -EFAULT;
+ 		return icc_fan_change_servo_pattern(pattern);
+ 	}
++	case ICC_QUERY_RAW:
++	{
++		u8 *buf;
++		long ret;
++
++		if (!capable(CAP_SYS_ADMIN))
++			return -EPERM;
++		buf = memdup_user((void __user *)arg, ICC_MSG_MAX_SIZE);
++		if (IS_ERR(buf))
++			return PTR_ERR(buf);
++		ret = icc_query(buf, buf);
++		if (!ret && copy_to_user((void __user *)arg, buf, ICC_MSG_MAX_SIZE))
++			ret = -EFAULT;
++		kfree(buf);
++		return ret;
++	}
+ 
+ 	default:
+ 		return -ENOTTY;
