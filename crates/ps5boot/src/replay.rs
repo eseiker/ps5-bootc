@@ -1,11 +1,11 @@
 //! psboot.ps5.replay_display=1 (an experiment): before amdgpu loads, the display register writes
 //! (`<seconds> w <dword offset> <value>`, with its reads of named registers as `r` lines) and HDMI bridge messages (`<seconds> i <bytes>`, through
 //! the experiment kernel's ICC_QUERY_RAW) of a trace again at their pace, then colour bars in the
-//! buffer they scan out, held for 10 s. Whether U-Boot can light the screen the same way.
+//! buffer they scan out, held for 5 s. Whether U-Boot can light the screen the same way.
 //! psboot.ps5.replay_display=<n> replays only the first n steps, <a>-<n> too. The power LED (blue 1,
 //! white 2, orange 4) counts 1 to 7 through steps a to n, to find the step a hang is in.
 //! psboot.ps5.replay_icc=0 sends no bridge messages; after the first that fails it sends no more.
-//! What happened goes to LOG as it happens, kept in /var with the kernel's log.
+//! What happened goes to the root's /var/lib/ps5-bootc/replay.log as it happens: a hang keeps it too.
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -17,12 +17,16 @@ fn map(f: &fs::File, at: u64, len: usize, prot: i32) -> io::Result<*mut u32> {
     if m == libc::MAP_FAILED { Err(io::Error::last_os_error()) } else { Ok(m.cast()) }
 }
 
-pub const LOG: &str = "/tmp/replay.log";
+const DISK: &str = "/replay";
 
-/// A line in LOG, on the disk at once: the next step may hang.
+/// The log on the root, written through at once: the next step may hang the PS5.
 struct Log(Option<fs::File>, Instant);
 
 impl Log {
+    fn open() -> Self {
+        Log(disk_log().map_err(|e| crate::log!("replay_display: no log: {e}")).ok(), Instant::now())
+    }
+
     fn line(&mut self, s: &str) {
         use io::Write;
         if let Some(f) = &mut self.0 {
@@ -30,6 +34,29 @@ impl Log {
             let _ = f.sync_data();
         }
     }
+}
+
+/// The first deployment's /var/lib/ps5-bootc on the root (as ps5boot finds it without psboot.root=), else its top.
+fn disk_log() -> io::Result<fs::File> {
+    use ps5_bootc_common::root::{M2_ROOT, USB_ROOT};
+    let find = || [USB_ROOT, M2_ROOT].iter().find_map(|l| psboot::disk::find(&format!("LABEL={l}")));
+    let dev = (0..20)
+        .find_map(|_| {
+            find().or_else(|| {
+                thread::sleep(Duration::from_millis(500));
+                None
+            })
+        })
+        .ok_or(io::ErrorKind::NotFound)?;
+    fs::create_dir_all(DISK)?;
+    psboot::disk::mount_at(&dev, DISK, 0)?;
+    let dir = fs::read_dir(Path::new(DISK).join("ostree/deploy"))
+        .ok()
+        .and_then(|d| d.flatten().next())
+        .map(|e| e.path().join("var/lib/ps5-bootc"))
+        .filter(|d| d.is_dir())
+        .unwrap_or_else(|| DISK.into());
+    fs::File::create(dir.join("replay.log"))
 }
 
 fn hex(b: &[u8]) -> String {
@@ -68,10 +95,15 @@ pub fn replay(trace: &Path, from: usize, n: usize) {
     let trace = trace.to_path_buf();
     let (tx, rx) = std::sync::mpsc::channel();
     thread::spawn(move || tx.send(run(&trace, from, n)));
-    match rx.recv_timeout(Duration::from_secs(15)) {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => crate::log!("replay_display: {e}"),
-        Err(_) => crate::log!("replay_display: still running after 15 s"),
+    match rx.recv_timeout(Duration::from_secs(20)) {
+        Ok(r) => {
+            // psboot mounts the root read-only later, which a read-write mount of it refuses.
+            psboot::disk::umount(c"/replay");
+            if let Err(e) = r {
+                crate::log!("replay_display: {e}");
+            }
+        }
+        Err(_) => crate::log!("replay_display: still running after 20 s"),
     }
 }
 
@@ -84,7 +116,7 @@ fn skipped() -> Vec<(usize, usize)> {
 }
 
 fn run(trace: &Path, from: usize, n: usize) -> io::Result<()> {
-    let mut log = Log(fs::File::create(LOG).ok(), Instant::now());
+    let mut log = Log::open();
     let r = steps(trace, from, n, &mut log);
     log.line(&format!("end: {r:?}"));
     r
@@ -124,6 +156,9 @@ fn steps(trace: &Path, from: usize, n: usize, log: &mut Log) -> io::Result<()> {
     for (i, (t, step)) in steps.iter().enumerate() {
         let from = from.clamp(1, steps.len()) - 1;
         let c = 1 + (i.saturating_sub(from) * 7 / (steps.len() - from)) as u8;
+        if i % 500 == 0 {
+            log.line(&format!("step {}", i + 1));
+        }
         if c != shown {
             log.line(&format!("step {}: led {c}", i + 1));
             led(&icc, c);
@@ -187,6 +222,7 @@ fn steps(trace: &Path, from: usize, n: usize, log: &mut Log) -> io::Result<()> {
     if !all {
         return Ok(());
     }
+    log.line("colour bars");
     if fb != 0 && h != 0 {
         let mem = fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_SYNC).open("/dev/mem")?;
         let px = map(&mem, fb, pitch * h * 4, libc::PROT_WRITE)?;
@@ -197,7 +233,7 @@ fn steps(trace: &Path, from: usize, n: usize, log: &mut Log) -> io::Result<()> {
             }
         }
     }
-    log.line("colour bars");
-    thread::sleep(Duration::from_secs(10));
+    log.line("colour bars drawn");
+    thread::sleep(Duration::from_secs(5));
     Ok(())
 }

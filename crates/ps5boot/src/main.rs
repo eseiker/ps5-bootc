@@ -26,6 +26,21 @@ const DUMP: &str = "/tmp/display-psboot.txt";
 const TRACE: &str = "/tmp/amdgpu-psboot.txt";
 /// psboot.ps5.replay_display=1 (or [<a>-]<n>: the first n steps): the writes that light the screen, from a trace (an experiment build has it).
 const REPLAY: &str = "/usr/lib/ps5-boot/display-replay.txt";
+/// Before psboot looks at the disks (the replay's log has the root read-write) and before amdgpu,
+/// whichever comes first: the other waits.
+fn replay_once() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Some(v) = psboot_core::option("ps5.replay_display")
+            && let (a, Some(n)) =
+                v.split_once('-').map_or((Some(1), v.parse().ok()), |(a, n)| (a.parse().ok(), n.parse().ok()))
+            && n > 0
+        {
+            replay::replay(Path::new(REPLAY), a.unwrap_or(1), n);
+        }
+    });
+}
+
 const KLOG: &str = "/tmp/psboot-dmesg.txt";
 
 /// The kernel's log buffer, as dmesg prints it raw.
@@ -174,6 +189,10 @@ impl Plugin for Ps5 {
         "ps5"
     }
 
+    fn early(&self, _o: &Opts) {
+        replay_once();
+    }
+
     /// The installer runs instead; or this initramfs has no drivers for a menu.
     fn no_menu(&self) -> bool {
         install_conf().is_some() || !self.has_modules("menu")
@@ -185,13 +204,8 @@ impl Plugin for Ps5 {
     }
 
     fn load_modules(&self, group: &str) -> Vec<String> {
-        if group == "menu"
-            && let Some(v) = psboot_core::option("ps5.replay_display")
-            && let (a, Some(n)) =
-                v.split_once('-').map_or((Some(1), v.parse().ok()), |(a, n)| (a.parse().ok(), n.parse().ok()))
-            && n > 0
-        {
-            replay::replay(Path::new(REPLAY), a.unwrap_or(1), n);
+        if group == "menu" {
+            replay_once();
         }
         // After a replay: what it left.
         if group == "menu" && psboot_core::option("ps5.dump_display").as_deref() == Some("1") {
@@ -260,11 +274,8 @@ impl Plugin for Ps5 {
                 Err(e) => log!("trace_display: {e}"),
             }
         }
-        if Path::new(replay::LOG).exists() {
-            firmware::keep(var, "the replay's log", Path::new(replay::LOG), "lib/ps5-bootc/replay.log", 0o644);
-            if klog(Path::new(KLOG)).is_ok() {
-                firmware::keep(var, "psboot's kernel log", Path::new(KLOG), "lib/ps5-bootc/psboot-dmesg.txt", 0o644);
-            }
+        if psboot_core::option("ps5.replay_display").is_some() && klog(Path::new(KLOG)).is_ok() {
+            firmware::keep(var, "psboot's kernel log", Path::new(KLOG), "lib/ps5-bootc/psboot-dmesg.txt", 0o644);
         }
         if Path::new(DUMP).exists() {
             firmware::keep(var, "the display registers", Path::new(DUMP), "lib/ps5-bootc/display-psboot.txt", 0o644);
