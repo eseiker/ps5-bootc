@@ -193,6 +193,11 @@ impl Plugin for Ps5 {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| regtrace::start().unwrap_or_else(|e| log!("trace_display: {e}")));
         }
+        // psboot.ps5.replay_only=1: no screen drivers after it, so the menu times out into the OS
+        // and the dump reaches /var.
+        if group == "menu" && psboot_core::option("ps5.replay_only").as_deref() == Some("1") {
+            return vec![];
+        }
         if self.has_modules(group) { ps5_bootc_common::kmod::load(&list(group)) } else { vec![] }
     }
 
