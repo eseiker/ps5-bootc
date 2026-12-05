@@ -96,6 +96,7 @@ fn main() {
         log(&format!("Wi-Fi in the PS5 settings: {}", ssid.as_deref().unwrap_or("none")));
         let _ = SSID.set(ssid);
     });
+    std::thread::spawn(ps5os::m2_report);
     // A few workers: the PS5 browser can leave a response unsent for a minute.
     let server = std::sync::Arc::new(server);
     let workers: Vec<_> = (0..4)
