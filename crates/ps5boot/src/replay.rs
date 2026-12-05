@@ -17,7 +17,7 @@ fn map(f: &fs::File, at: u64, len: usize, prot: i32) -> io::Result<*mut u32> {
 
 const ICC_MSG_MAX_SIZE: usize = 0x7f0;
 /// _IOWR('I', 0x40, u8[ICC_MSG_MAX_SIZE])
-const ICC_QUERY_RAW: libc::c_ulong = (3 << 30) | ((ICC_MSG_MAX_SIZE as libc::c_ulong) << 16) | (0x49 << 8) | 0x40;
+const ICC_QUERY_RAW: u32 = (3 << 30) | ((ICC_MSG_MAX_SIZE as u32) << 16) | (0x49 << 8) | 0x40;
 
 enum Step {
     W(usize, u32),
@@ -36,7 +36,7 @@ fn led(icc: &io::Result<fs::File>, c: u8) {
         buf[16 + 7 * i..23 + 7 * i].copy_from_slice(&[0x10 + i as u8, 1, 2, on, 5, 3, 0]);
     }
     if let Ok(f) = icc {
-        unsafe { libc::ioctl(f.as_raw_fd(), ICC_QUERY_RAW, buf.as_mut_ptr()) };
+        unsafe { libc::ioctl(f.as_raw_fd(), ICC_QUERY_RAW as libc::Ioctl, buf.as_mut_ptr()) };
     }
 }
 
@@ -109,9 +109,9 @@ fn run(trace: &Path) -> io::Result<()> {
             Step::I(msg) => {
                 let mut buf = [0u8; ICC_MSG_MAX_SIZE];
                 buf[..msg.len().min(ICC_MSG_MAX_SIZE)].copy_from_slice(&msg[..msg.len().min(ICC_MSG_MAX_SIZE)]);
-                let ok = icc
-                    .as_ref()
-                    .is_ok_and(|f| unsafe { libc::ioctl(f.as_raw_fd(), ICC_QUERY_RAW, buf.as_mut_ptr()) } == 0);
+                let ok = icc.as_ref().is_ok_and(
+                    |f| unsafe { libc::ioctl(f.as_raw_fd(), ICC_QUERY_RAW as libc::Ioctl, buf.as_mut_ptr()) } == 0,
+                );
                 failed += usize::from(!ok);
             }
         }
