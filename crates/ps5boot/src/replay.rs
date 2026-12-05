@@ -58,6 +58,8 @@ enum Step {
     /// What amdgpu read: AUX replies and status polls move the hardware on.
     R(usize),
     I(Vec<u8>),
+    /// Until the bits under the mask are the value: the VBIOS's wait for the PSP (MP0 C2PMSG_33) to set the PHY's rate.
+    P(usize, u32, u32),
 }
 
 /// The LED as the shim's icc_led sets it.
@@ -117,6 +119,11 @@ fn steps(trace: &Path, from: usize, n: usize, log: &mut Log) -> io::Result<()> {
             let (t, op, a) = (f.next()?.parse().ok()?, f.next()?, f.next()?);
             let step = match op {
                 "r" => Step::R(usize::from_str_radix(a, 16).ok()?),
+                "p" => Step::P(
+                    usize::from_str_radix(a, 16).ok()?,
+                    u32::from_str_radix(f.next()?, 16).ok()?,
+                    u32::from_str_radix(f.next()?, 16).ok()?,
+                ),
                 "w" => Step::W(usize::from_str_radix(a, 16).ok()?, u32::from_str_radix(f.next()?, 16).ok()?),
                 "i" => Step::I(
                     (0..a.len() / 2).filter_map(|i| u8::from_str_radix(&a[i * 2..i * 2 + 2], 16).ok()).collect(),
@@ -174,6 +181,7 @@ fn steps(trace: &Path, from: usize, n: usize, log: &mut Log) -> io::Result<()> {
             log.line(&match step {
                 Step::W(a, v) => format!("{} w {a:05x} {v:08x}", i + 1),
                 Step::R(a) => format!("{} r {a:05x}", i + 1),
+                Step::P(a, ..) => format!("{} p {a:05x}", i + 1),
                 Step::I(_) => format!("{} i", i + 1),
             });
         }
@@ -185,7 +193,20 @@ fn steps(trace: &Path, from: usize, n: usize, log: &mut Log) -> io::Result<()> {
             Step::R(a) if (a + 1) * 4 <= len => {
                 unsafe { ptr::read_volatile(regs.add(*a)) };
             }
-            Step::W(..) | Step::R(..) => {}
+            Step::P(a, m, v) if (a + 1) * 4 <= len => {
+                let since = Instant::now();
+                let mut got = unsafe { ptr::read_volatile(regs.add(*a)) };
+                while got & m != *v && since.elapsed() < Duration::from_millis(500) {
+                    thread::sleep(Duration::from_micros(100));
+                    got = unsafe { ptr::read_volatile(regs.add(*a)) };
+                }
+                log.line(&format!("step {}: {got:08x} after {:?}", i + 1, since.elapsed()));
+                // What follows needs it: the PHY's clock, without which its registers hang the PS5.
+                if got & m != *v {
+                    return Err(io::Error::other(format!("step {}: {a:05x} stayed {got:08x}", i + 1)));
+                }
+            }
+            Step::W(..) | Step::R(..) | Step::P(..) => {}
             Step::I(_) if !send_icc => {}
             Step::I(msg) => {
                 let Ok(f) = &icc else { continue };
