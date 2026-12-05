@@ -5,7 +5,7 @@
 //! psboot.ps5.replay_display=<n> replays only the first n steps, <a>-<n> too. The power LED (blue 1,
 //! white 2, orange 4) counts 1 to 7 through steps a to n, to find the step a hang is in.
 //! psboot.ps5.replay_icc=0 sends no bridge messages; after the first that fails it sends no more.
-//! What happened goes to the root's /var/lib/ps5-bootc/replay.log as it happens: a hang keeps it too.
+//! What happened goes to replay.log beside the boot files on the FAT as it happens: a hang keeps it too.
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -17,46 +17,31 @@ fn map(f: &fs::File, at: u64, len: usize, prot: i32) -> io::Result<*mut u32> {
     if m == libc::MAP_FAILED { Err(io::Error::last_os_error()) } else { Ok(m.cast()) }
 }
 
-const DISK: &str = "/replay";
-
-/// The log on the root, written through at once: the next step may hang the PS5.
+/// The log next to the boot files, written through at once: the next step may hang the PS5.
 struct Log(Option<fs::File>, Instant);
 
 impl Log {
     fn open() -> Self {
-        Log(disk_log().map_err(|e| crate::log!("replay_display: no log: {e}")).ok(), Instant::now())
+        // The USB drive may not be there yet.
+        let f = (0..20).find_map(|_| {
+            crate::fat::create("replay.log").ok().or_else(|| {
+                thread::sleep(Duration::from_millis(500));
+                None
+            })
+        });
+        if f.is_none() {
+            crate::log!("replay_display: no FAT for the log");
+        }
+        Log(f, Instant::now())
     }
 
     fn line(&mut self, s: &str) {
         use io::Write;
         if let Some(f) = &mut self.0 {
             let _ = writeln!(f, "{:8.3} {s}", self.1.elapsed().as_secs_f64());
-            let _ = f.sync_data();
+            let _ = f.sync_all();
         }
     }
-}
-
-/// The first deployment's /var/lib/ps5-bootc on the root (as ps5boot finds it without psboot.root=), else its top.
-fn disk_log() -> io::Result<fs::File> {
-    use ps5_bootc_common::root::{M2_ROOT, USB_ROOT};
-    let find = || [USB_ROOT, M2_ROOT].iter().find_map(|l| psboot::disk::find(&format!("LABEL={l}")));
-    let dev = (0..20)
-        .find_map(|_| {
-            find().or_else(|| {
-                thread::sleep(Duration::from_millis(500));
-                None
-            })
-        })
-        .ok_or(io::ErrorKind::NotFound)?;
-    fs::create_dir_all(DISK)?;
-    psboot::disk::mount_at(&dev, DISK, 0)?;
-    let dir = fs::read_dir(Path::new(DISK).join("ostree/deploy"))
-        .ok()
-        .and_then(|d| d.flatten().next())
-        .map(|e| e.path().join("var/lib/ps5-bootc"))
-        .filter(|d| d.is_dir())
-        .unwrap_or_else(|| DISK.into());
-    fs::File::create(dir.join("replay.log"))
 }
 
 fn hex(b: &[u8]) -> String {
@@ -97,8 +82,8 @@ pub fn replay(trace: &Path, from: usize, n: usize) {
     thread::spawn(move || tx.send(run(&trace, from, n)));
     match rx.recv_timeout(Duration::from_secs(20)) {
         Ok(r) => {
-            // psboot mounts the root read-only later, which a read-write mount of it refuses.
-            psboot::disk::umount(c"/replay");
+            // psboot mounts it read-only later, which a read-write mount of it refuses.
+            crate::fat::close();
             if let Err(e) = r {
                 crate::log!("replay_display: {e}");
             }

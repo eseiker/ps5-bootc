@@ -26,7 +26,7 @@ const DUMP: &str = "/tmp/display-psboot.txt";
 const TRACE: &str = "/tmp/amdgpu-psboot.txt";
 /// psboot.ps5.replay_display=1 (or [<a>-]<n>: the first n steps): the writes that light the screen, from a trace (an experiment build has it).
 const REPLAY: &str = "/usr/lib/ps5-boot/display-replay.txt";
-/// Before psboot looks at the disks (the replay's log has the root read-write) and before amdgpu,
+/// Before psboot looks at the disks (the replay's log has the FAT read-write) and before amdgpu,
 /// whichever comes first: the other waits.
 fn replay_once() {
     static ONCE: std::sync::Once = std::sync::Once::new();

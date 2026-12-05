@@ -33,6 +33,21 @@ fn mount_fat() -> Option<(PathBuf, &'static str, String)> {
     None
 }
 
+/// `name` next to the boot files, read-write until [`close`]: what an experiment leaves even when the PS5 hangs.
+pub fn create(name: &str) -> std::io::Result<fs::File> {
+    let (_, dir, _) = mount_fat().ok_or(std::io::ErrorKind::NotFound)?;
+    if !remount_rw_at(c"/fat") {
+        umount(c"/fat");
+        return Err(std::io::ErrorKind::ReadOnlyFilesystem.into());
+    }
+    fs::File::create(Path::new(FAT).join(dir).join(name))
+}
+
+pub fn close() {
+    unsafe { libc::sync() };
+    umount(c"/fat");
+}
+
 /// Every root's BLS entries into ps5boot-entries.txt on the FAT.
 /// Returns how ps5boot.efi= names the FAT, for Linux to mount it on /boot/efi.
 pub fn write_entries(roots: &[Root]) -> Option<String> {
