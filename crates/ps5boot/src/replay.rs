@@ -89,6 +89,7 @@ fn run(trace: &Path, from: usize, n: usize) -> io::Result<()> {
     let (start, mut at, mut last) = (Instant::now(), Duration::ZERO, steps.first().map_or(0.0, |s| s.0));
     let mut reg = std::collections::HashMap::new();
     let mut failed = 0;
+    let skip = skipped();
     for (i, (t, step)) in steps.iter().enumerate() {
         let from = from.clamp(1, steps.len()) - 1;
         let c = 1 + (i.saturating_sub(from) * 7 / (steps.len() - from)) as u8;
@@ -104,7 +105,7 @@ fn run(trace: &Path, from: usize, n: usize) -> io::Result<()> {
                 thread::sleep(Duration::from_millis(1));
             }
         }
-        if skip(i + 1) {
+        if skip.iter().any(|&(a, b)| (a..=b).contains(&(i + 1))) {
             continue;
         }
         match step {
