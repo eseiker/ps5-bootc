@@ -54,6 +54,13 @@ pub fn replay(trace: &Path, from: usize, n: usize) {
     }
 }
 
+fn skip(step: usize) -> bool {
+    let v = psboot_core::option("ps5.replay_skip").unwrap_or_default();
+    v.split(',')
+        .filter_map(|r| r.split_once('-'))
+        .any(|(a, b)| a.parse().is_ok_and(|a: usize| a <= step) && b.parse().is_ok_and(|b: usize| step <= b))
+}
+
 fn run(trace: &Path, from: usize, n: usize) -> io::Result<()> {
     let steps: Vec<(f64, Step)> = fs::read_to_string(trace)?
         .lines()
@@ -96,6 +103,9 @@ fn run(trace: &Path, from: usize, n: usize) -> io::Result<()> {
             if at - start.elapsed() > Duration::from_millis(2) {
                 thread::sleep(Duration::from_millis(1));
             }
+        }
+        if skip(i + 1) {
+            continue;
         }
         match step {
             Step::W(a, v) if (a + 1) * 4 <= len => {
