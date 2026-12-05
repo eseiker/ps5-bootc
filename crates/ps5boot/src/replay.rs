@@ -2,8 +2,8 @@
 //! (`<seconds> w <dword offset> <value>`) and HDMI bridge messages (`<seconds> i <bytes>`, through
 //! the experiment kernel's ICC_QUERY_RAW) of a trace again at their pace, then colour bars in the
 //! buffer they scan out, held for 10 s. Whether U-Boot can light the screen the same way.
-//! psboot.ps5.replay_display=<n> replays only the first n steps. The power LED (blue 1, white 2,
-//! orange 4) counts 1 to 7 through the steps replayed, to find the step a hang is in.
+//! psboot.ps5.replay_display=<n> replays only the first n steps, <a>-<n> too. The power LED (blue 1,
+//! white 2, orange 4) counts 1 to 7 through steps a to n, to find the step a hang is in.
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -41,10 +41,10 @@ fn led(icc: &io::Result<fs::File>, c: u8) {
 }
 
 /// Gives up waiting after 15 s and lets amdgpu load.
-pub fn replay(trace: &Path, n: usize) {
+pub fn replay(trace: &Path, from: usize, n: usize) {
     let trace = trace.to_path_buf();
     let (tx, rx) = std::sync::mpsc::channel();
-    thread::spawn(move || tx.send(run(&trace, n)));
+    thread::spawn(move || tx.send(run(&trace, from, n)));
     match rx.recv_timeout(Duration::from_secs(15)) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => crate::log!("replay_display: {e}"),
@@ -52,7 +52,7 @@ pub fn replay(trace: &Path, n: usize) {
     }
 }
 
-fn run(trace: &Path, n: usize) -> io::Result<()> {
+fn run(trace: &Path, from: usize, n: usize) -> io::Result<()> {
     let steps: Vec<(f64, Step)> = fs::read_to_string(trace)?
         .lines()
         .filter_map(|l| {
@@ -80,7 +80,8 @@ fn run(trace: &Path, n: usize) -> io::Result<()> {
     let mut reg = std::collections::HashMap::new();
     let mut failed = 0;
     for (i, (t, step)) in steps.iter().enumerate() {
-        let c = 1 + (i * 7 / steps.len()) as u8;
+        let from = from.clamp(1, steps.len()) - 1;
+        let c = 1 + (i.saturating_sub(from) * 7 / (steps.len() - from)) as u8;
         if c != shown {
             led(&icc, c);
             shown = c;
