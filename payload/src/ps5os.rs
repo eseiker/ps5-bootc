@@ -105,29 +105,17 @@ unsafe extern "C" {
 }
 
 /// The mount table: (from, on) of each mount.
-// struct statfs of the SDK (FreeBSD 11): 472 bytes, flags at 8, type, from and on names at 280,
-// 296 and 384.
-const STATFS: usize = 472;
-
-/// The mount table, as struct statfs.
-fn fsstat() -> Vec<u8> {
+fn mounts() -> Vec<(String, std::ffi::CString)> {
+    // struct statfs of the SDK (FreeBSD 11): 472 bytes, names of 88 at 296 and 384.
+    const SIZE: usize = 472;
     const MNT_NOWAIT: i32 = 2;
     let n = unsafe { getfsstat(std::ptr::null_mut(), 0, MNT_NOWAIT) };
-    let mut buf = vec![0u8; (n.max(0) as usize + 16) * STATFS];
+    let mut buf = vec![0u8; (n.max(0) as usize + 16) * SIZE];
     let n = unsafe { getfsstat(buf.as_mut_ptr(), buf.len() as i64, MNT_NOWAIT) };
-    buf.truncate(n.max(0) as usize * STATFS);
-    buf
-}
-
-fn statfs_name(m: &[u8], o: usize, n: usize) -> Option<std::ffi::CString> {
-    std::ffi::CStr::from_bytes_until_nul(&m[o..o + n]).ok().map(|c| c.to_owned())
-}
-
-/// The mount table: (from, on) of each mount.
-fn mounts() -> Vec<(String, std::ffi::CString)> {
-    fsstat()
-        .chunks(STATFS)
-        .filter_map(|m| Some((statfs_name(m, 296, 88)?.to_string_lossy().into_owned(), statfs_name(m, 384, 88)?)))
+    let name = |m: &[u8], o: usize| std::ffi::CStr::from_bytes_until_nul(&m[o..o + 88]).ok().map(|c| c.to_owned());
+    buf.chunks(SIZE)
+        .take(n.max(0) as usize)
+        .filter_map(|m| Some((name(m, 296)?.to_string_lossy().into_owned(), name(m, 384)?)))
         .collect()
 }
 
@@ -266,79 +254,5 @@ pub fn unmount_m2() {
         let h = holders(&on_s);
         log(&format!("M.2 SSD: {on_s} ({from}) stays mounted: {err}; in use by: {}", h.join("; ")));
         toast(&format!("M.2 busy: {}", h.first().map_or(err.to_string(), |h| h.clone())));
-    }
-}
-
-const POWER_LOG: &str = "/data/ps5-bootc-power.log";
-
-/// Appends to /data/ps5-bootc-power.log, synced: it has to outlast rest mode and Linux.
-fn power_note(what: &str) {
-    use std::io::Write;
-    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(POWER_LOG) {
-        let _ = writeln!(f, "{t} {what}");
-        let _ = f.sync_all();
-    }
-    unsafe { sync() };
-}
-
-/// At start: the notes of the last Linux start.
-pub fn power_report() {
-    let old = std::fs::read_to_string(POWER_LOG).unwrap_or_default();
-    for l in old.lines().rev().take(16).collect::<Vec<_>>().into_iter().rev() {
-        log(&format!("power before: {l}"));
-    }
-}
-
-/// Experiment (LICIA's choice, 2026-12-05): PS5 OS warns that it was not turned off properly
-/// after Linux, maybe because its internal SSD volumes (ssd0) stay dirty across rest mode.
-/// Right before rest mode, make each one read-only, never forced, which marks it clean. The
-/// volume holding the note file goes last.
-pub fn remount_internal_ro() {
-    #[repr(C)]
-    struct Iovec {
-        base: *const u8,
-        len: usize,
-    }
-    unsafe extern "C" {
-        fn nmount(iov: *const Iovec, n: u32, flags: i32) -> i32;
-    }
-    const MNT_RDONLY: u64 = 1;
-    const MNT_UPDATE: i32 = 0x1_0000;
-    type C = std::ffi::CString;
-    unsafe { sync() };
-    let mut vols: Vec<(String, C, C, C)> = fsstat()
-        .chunks(STATFS)
-        .filter(|m| u64::from_ne_bytes(m[8..16].try_into().unwrap()) & MNT_RDONLY == 0)
-        .filter_map(|m| {
-            let (ty, from, on) = (statfs_name(m, 280, 16)?, statfs_name(m, 296, 88)?, statfs_name(m, 384, 88)?);
-            let f = from.to_string_lossy().into_owned();
-            f.strip_prefix("/dev/").unwrap_or(&f).starts_with("ssd0").then_some((f, ty, from, on))
-        })
-        .collect();
-    let holds_log = |on: &C| {
-        let on = on.to_string_lossy();
-        on == "/" || inside(POWER_LOG, &on)
-    };
-    vols.sort_by_key(|(_, _, _, on)| (holds_log(on), std::cmp::Reverse(on.as_bytes().len())));
-    power_note(&format!("rest mode: {} read-write volumes on ssd0", vols.len()));
-    for (f, ty, from, on) in vols {
-        let on_s = on.to_string_lossy().into_owned();
-        power_note(&format!("ro {on_s} ({f}, {}): trying", ty.to_string_lossy()));
-        let iov = |c: &std::ffi::CStr| Iovec { base: c.as_ptr().cast(), len: c.to_bytes_with_nul().len() };
-        let v = [
-            iov(c"fstype"),
-            iov(&ty),
-            iov(c"fspath"),
-            iov(&on),
-            iov(c"from"),
-            iov(&from),
-            iov(c"ro"),
-            Iovec { base: std::ptr::null(), len: 0 },
-        ];
-        let r = unsafe { nmount(v.as_ptr(), v.len() as u32, MNT_UPDATE | MNT_RDONLY as i32) };
-        let res = if r == 0 { "read-only".to_string() } else { std::io::Error::last_os_error().to_string() };
-        log(&format!("{on_s}: {res}"));
-        power_note(&format!("ro {on_s}: {res}"));
     }
 }
