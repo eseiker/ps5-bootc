@@ -12,3 +12,4 @@ pub fn networks() -> Vec<(String, Option<String>)> {
 }
 pub fn dump(_dir: &std::path::Path) {}
 pub fn unmount_m2() {}
+pub fn m2_report() {}

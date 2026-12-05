@@ -97,51 +97,140 @@ pub fn dump(dir: &std::path::Path) {
     }
 }
 
-/// Unmounts PS5 OS's volumes on the M.2 SSD (ssd1..9; ssd0 is the internal one), as
-/// shcheglovnd/ps5-m2unmount does. Linux starts from rest mode, so PS5 OS never
-/// unmounts them, and without this its next boot repairs the M.2. Never forced.
-pub fn unmount_m2() {
-    unsafe extern "C" {
-        fn sync();
-        fn getfsstat(buf: *mut u8, size: i64, mode: i32) -> i32;
-        fn unmount(dir: *const std::ffi::c_char, flags: i32) -> i32;
-    }
+unsafe extern "C" {
+    fn sync();
+    fn getfsstat(buf: *mut u8, size: i64, mode: i32) -> i32;
+    fn unmount(dir: *const std::ffi::c_char, flags: i32) -> i32;
+    fn sysctl(name: *const i32, namelen: u32, old: *mut u8, oldlen: *mut usize, new: *const u8, newlen: usize) -> i32;
+}
+
+/// The mount table: (from, on) of each mount.
+fn mounts() -> Vec<(String, std::ffi::CString)> {
     // struct statfs of the SDK (FreeBSD 11): 472 bytes, names of 88 at 296 and 384.
     const SIZE: usize = 472;
     const MNT_NOWAIT: i32 = 2;
-    unsafe { sync() };
     let n = unsafe { getfsstat(std::ptr::null_mut(), 0, MNT_NOWAIT) };
     let mut buf = vec![0u8; (n.max(0) as usize + 16) * SIZE];
     let n = unsafe { getfsstat(buf.as_mut_ptr(), buf.len() as i64, MNT_NOWAIT) };
-    if n < 0 {
-        log(&format!("M.2 SSD left mounted: no mount table: {}", std::io::Error::last_os_error()));
-        return;
+    let name = |m: &[u8], o: usize| std::ffi::CStr::from_bytes_until_nul(&m[o..o + 88]).ok().map(|c| c.to_owned());
+    buf.chunks(SIZE)
+        .take(n.max(0) as usize)
+        .filter_map(|m| Some((name(m, 296)?.to_string_lossy().into_owned(), name(m, 384)?)))
+        .collect()
+}
+
+/// PS5 OS's volumes on the M.2 SSD: ssd1..9 (ssd0 is the internal one).
+fn m2_mounts() -> Vec<(String, std::ffi::CString)> {
+    let m2 = |from: &str| {
+        let d = from.strip_prefix("/dev/").unwrap_or(from).as_bytes();
+        d.starts_with(b"ssd") && matches!(d.get(3), Some(b'1'..=b'9'))
+    };
+    mounts().into_iter().filter(|(from, _)| m2(from)).collect()
+}
+
+fn sysctl_bytes(mib: &[i32]) -> Option<Vec<u8>> {
+    let mut len = 0;
+    unsafe { sysctl(mib.as_ptr(), mib.len() as u32, std::ptr::null_mut(), &mut len, std::ptr::null(), 0) };
+    let mut buf = vec![0u8; len + 64 * 1024];
+    len = buf.len();
+    (unsafe { sysctl(mib.as_ptr(), mib.len() as u32, buf.as_mut_ptr(), &mut len, std::ptr::null(), 0) } == 0).then(
+        || {
+            buf.truncate(len);
+            buf
+        },
+    )
+}
+
+/// Records of a kern.proc sysctl, each led by its size.
+fn records(buf: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut rest = buf;
+    std::iter::from_fn(move || {
+        let len = i32::from_ne_bytes(rest.get(..4)?.try_into().ok()?) as usize;
+        let (r, next) = (rest.get(..len.max(4))?, &rest[len.max(4)..]);
+        rest = next;
+        (len > 0).then_some(r)
+    })
+}
+
+/// What keeps `on` busy: mounts inside it or from it, and processes with files (or their
+/// working directory) in it.
+fn holders(on: &str) -> Vec<String> {
+    let inside = |p: &str| p.strip_prefix(on).is_some_and(|r| r.is_empty() || r.starts_with('/'));
+    let mut out: Vec<String> = mounts()
+        .iter()
+        .map(|(from, o)| (from, o.to_string_lossy()))
+        .filter(|(from, o)| *o != on && (inside(o) || inside(from)))
+        .map(|(from, o)| format!("mount {from} on {o}"))
+        .collect();
+    // kinfo_proc as this kernel has it (ps5-payload-dev/shsrv): pid at 72, name at 447.
+    const CTL_KERN: i32 = 1;
+    const KERN_PROC: i32 = 14;
+    const KERN_PROC_PROC: i32 = 8;
+    const KERN_PROC_FILEDESC: i32 = 33;
+    let Some(procs) = sysctl_bytes(&[CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0]) else {
+        out.push(format!("no process list: {}", std::io::Error::last_os_error()));
+        return out;
+    };
+    let needle = on.as_bytes();
+    for p in records(&procs).filter(|p| p.len() >= 464) {
+        let pid = i32::from_ne_bytes(p[72..76].try_into().unwrap());
+        let name = std::ffi::CStr::from_bytes_until_nul(&p[447..464]).map(|c| c.to_string_lossy()).unwrap_or_default();
+        let Some(files) = sysctl_bytes(&[CTL_KERN, KERN_PROC, KERN_PROC_FILEDESC, pid]) else { continue };
+        // A path anywhere in a kinfo_file record: its layout is left alone.
+        let mut paths: Vec<String> = records(&files)
+            .filter_map(|f| {
+                let at = f.windows(needle.len()).position(|w| w == needle)?;
+                let path = std::ffi::CStr::from_bytes_until_nul(&f[at..]).ok()?.to_string_lossy().into_owned();
+                inside(&path).then_some(path)
+            })
+            .collect();
+        paths.sort();
+        paths.dedup();
+        if !paths.is_empty() {
+            out.push(format!("{name} ({pid}): {}", paths.join(" ")));
+        }
     }
-    let (mut done, mut seen) = (vec![], vec![]);
-    for m in buf.chunks(SIZE).take(n as usize) {
-        let name = |o: usize| std::ffi::CStr::from_bytes_until_nul(&m[o..o + 88]).ok();
-        let (Some(from), Some(on)) = (name(296), name(384)) else { continue };
-        let dev = from.to_bytes();
-        let dev = dev.strip_prefix(b"/dev/").unwrap_or(dev);
-        let (from_s, on_s) = (from.to_string_lossy(), on.to_string_lossy());
-        if !(dev.starts_with(b"ssd") && matches!(dev.get(3), Some(b'1'..=b'9'))) {
-            let line = format!("{from_s} on {on_s}");
-            if from.to_bytes().starts_with(b"/dev/") && !seen.contains(&line) {
-                seen.push(line);
-            }
+    out
+}
+
+/// At start: whether PS5 OS has the M.2 SSD mounted and what keeps it busy. Reads only.
+pub fn m2_report() {
+    for (from, on) in m2_mounts() {
+        let on = on.to_string_lossy();
+        let h = holders(&on);
+        log(&format!(
+            "M.2 SSD: PS5 OS has {from} on {on}; in use by: {}",
+            if h.is_empty() { "nothing".into() } else { h.join("; ") }
+        ));
+    }
+}
+
+/// Unmounts PS5 OS's volumes on the M.2 SSD, as shcheglovnd/ps5-m2unmount does. Linux
+/// starts from rest mode, so PS5 OS never unmounts them, and without this its next boot
+/// repairs the M.2. Never forced.
+pub fn unmount_m2() {
+    unsafe { sync() };
+    let found = m2_mounts();
+    if found.is_empty() {
+        let seen: Vec<String> = mounts()
+            .into_iter()
+            .filter(|(f, _)| f.starts_with("/dev/"))
+            .map(|(f, o)| format!("{f} on {}", o.to_string_lossy()))
+            .collect();
+        let msg = format!("M.2: not mounted. Mounts: {}", seen.join(", "));
+        log(&msg);
+        toast(&msg);
+    }
+    for (from, on) in found {
+        let on_s = on.to_string_lossy();
+        if unsafe { unmount(on.as_ptr(), 0) } == 0 {
+            log(&format!("M.2 SSD: unmounted {on_s} ({from})"));
+            toast(&format!("M.2 unmounted: {on_s}"));
             continue;
         }
-        if unsafe { unmount(on.as_ptr(), 0) } == 0 {
-            done.push(format!("unmounted {on_s} ({from_s})"));
-        } else {
-            done.push(format!("{on_s} ({from_s}) stays mounted: {}", std::io::Error::last_os_error()));
-        }
+        let err = std::io::Error::last_os_error();
+        let h = holders(&on_s);
+        log(&format!("M.2 SSD: {on_s} ({from}) stays mounted: {err}; in use by: {}", h.join("; ")));
+        toast(&format!("M.2 busy: {}", h.first().map_or(err.to_string(), |h| h.clone())));
     }
-    let msg = if done.is_empty() {
-        format!("M.2 SSD: no PS5 OS volume on it is mounted. Mounts: {}", seen.join(", "))
-    } else {
-        format!("M.2 SSD: {}", done.join("; "))
-    };
-    log(&msg);
-    toast(&msg);
 }
