@@ -4,6 +4,8 @@
 //! buffer they scan out, held for 10 s. Whether U-Boot can light the screen the same way.
 //! psboot.ps5.replay_display=<n> replays only the first n steps, <a>-<n> too. The power LED (blue 1,
 //! white 2, orange 4) counts 1 to 7 through steps a to n, to find the step a hang is in.
+//! psboot.ps5.replay_icc=0 sends no bridge messages; after the first that fails it sends no more.
+//! What happened goes to LOG as it happens, kept in /var with the kernel's log.
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -13,6 +15,25 @@ use std::{fs, io, ptr, thread};
 fn map(f: &fs::File, at: u64, len: usize, prot: i32) -> io::Result<*mut u32> {
     let m = unsafe { libc::mmap(ptr::null_mut(), len, prot, libc::MAP_SHARED, f.as_raw_fd(), at as i64) };
     if m == libc::MAP_FAILED { Err(io::Error::last_os_error()) } else { Ok(m.cast()) }
+}
+
+pub const LOG: &str = "/tmp/replay.log";
+
+/// A line in LOG, on the disk at once: the next step may hang.
+struct Log(Option<fs::File>, Instant);
+
+impl Log {
+    fn line(&mut self, s: &str) {
+        use io::Write;
+        if let Some(f) = &mut self.0 {
+            let _ = writeln!(f, "{:8.3} {s}", self.1.elapsed().as_secs_f64());
+            let _ = f.sync_data();
+        }
+    }
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 const ICC_MSG_MAX_SIZE: usize = 0x7f0;
@@ -63,6 +84,13 @@ fn skipped() -> Vec<(usize, usize)> {
 }
 
 fn run(trace: &Path, from: usize, n: usize) -> io::Result<()> {
+    let mut log = Log(fs::File::create(LOG).ok(), Instant::now());
+    let r = steps(trace, from, n, &mut log);
+    log.line(&format!("end: {r:?}"));
+    r
+}
+
+fn steps(trace: &Path, from: usize, n: usize, log: &mut Log) -> io::Result<()> {
     let steps: Vec<(f64, Step)> = fs::read_to_string(trace)?
         .lines()
         .filter_map(|l| {
@@ -85,16 +113,19 @@ fn run(trace: &Path, from: usize, n: usize) -> io::Result<()> {
     let len = bar.metadata()?.len() as usize;
     let regs = map(&bar, 0, len, libc::PROT_READ | libc::PROT_WRITE)?;
     let icc = fs::File::open("/dev/icc");
+    let mut send_icc = psboot_core::option("ps5.replay_icc").as_deref() != Some("0");
+    log.line(&format!("steps {from}-{}, bar {len:#x}, icc {:?}, sending {send_icc}", steps.len(), icc.as_ref().err()));
     led(&icc, 1);
     let mut shown = 1;
     let (start, mut at, mut last) = (Instant::now(), Duration::ZERO, steps.first().map_or(0.0, |s| s.0));
     let mut reg = std::collections::HashMap::new();
-    let mut failed = 0;
+    let mut failed = false;
     let skip = skipped();
     for (i, (t, step)) in steps.iter().enumerate() {
         let from = from.clamp(1, steps.len()) - 1;
         let c = 1 + (i.saturating_sub(from) * 7 / (steps.len() - from)) as u8;
         if c != shown {
+            log.line(&format!("step {}: led {c}", i + 1));
             led(&icc, c);
             shown = c;
         }
@@ -123,24 +154,36 @@ fn run(trace: &Path, from: usize, n: usize) -> io::Result<()> {
                 unsafe { ptr::read_volatile(regs.add(*a)) };
             }
             Step::W(..) | Step::R(..) => {}
+            Step::I(_) if !send_icc => {}
             Step::I(msg) => {
+                let Ok(f) = &icc else { continue };
+                let k = msg.len().min(ICC_MSG_MAX_SIZE);
                 let mut buf = [0u8; ICC_MSG_MAX_SIZE];
-                buf[..msg.len().min(ICC_MSG_MAX_SIZE)].copy_from_slice(&msg[..msg.len().min(ICC_MSG_MAX_SIZE)]);
-                let ok = icc.as_ref().is_ok_and(
-                    |f| unsafe { libc::ioctl(f.as_raw_fd(), ICC_QUERY_RAW as libc::Ioctl, buf.as_mut_ptr()) } == 0,
-                );
-                failed += usize::from(!ok);
+                buf[..k].copy_from_slice(&msg[..k]);
+                log.line(&format!("step {}: icc {}", i + 1, hex(&msg[..k.min(32)])));
+                let sent = Instant::now();
+                let r = unsafe { libc::ioctl(f.as_raw_fd(), ICC_QUERY_RAW as libc::Ioctl, buf.as_mut_ptr()) };
+                let e = if r == 0 { None } else { Some(io::Error::last_os_error()) };
+                let reply = usize::from(u16::from_le_bytes([buf[8], buf[9]])).clamp(12, 32);
+                log.line(&format!("  {e:?} in {:?}, reply {}", sent.elapsed(), hex(&buf[..reply])));
+                if e.is_some() {
+                    // A timeout holds the channel 12 s, and the power button and amdgpu wait behind it.
+                    failed = true;
+                    send_icc = false;
+                }
             }
         }
     }
-    if failed > 0 {
-        crate::log!("replay_display: {failed} ICC messages failed ({:?})", icc.as_ref().err());
+    if failed {
+        crate::log!("replay_display: an ICC message failed, sent no more");
     }
     let get = |a: usize| *reg.get(&a).unwrap_or(&0) as u64;
     // HUBP0's surface address, pitch and viewport.
     let (fb, pitch, h) =
         ((get(0x3acb) << 32) | get(0x3aca), (get(0x3ac7) + 1) as usize, (get(0x3aaa) >> 16 & 0x3fff) as usize);
-    crate::log!("display replayed: {} steps; buffer at {fb:#x}, {pitch} px pitch, {h} lines", steps.len());
+    let s = format!("display replayed: {} steps; buffer at {fb:#x}, {pitch} px pitch, {h} lines", steps.len());
+    log.line(&s);
+    crate::log!("{s}");
     if !all {
         return Ok(());
     }
@@ -154,6 +197,7 @@ fn run(trace: &Path, from: usize, n: usize) -> io::Result<()> {
             }
         }
     }
+    log.line("colour bars");
     thread::sleep(Duration::from_secs(10));
     Ok(())
 }

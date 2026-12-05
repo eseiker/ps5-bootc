@@ -26,6 +26,17 @@ const DUMP: &str = "/tmp/display-psboot.txt";
 const TRACE: &str = "/tmp/amdgpu-psboot.txt";
 /// psboot.ps5.replay_display=1 (or [<a>-]<n>: the first n steps): the writes that light the screen, from a trace (an experiment build has it).
 const REPLAY: &str = "/usr/lib/ps5-boot/display-replay.txt";
+const KLOG: &str = "/tmp/psboot-dmesg.txt";
+
+/// The kernel's log buffer, as dmesg prints it raw.
+fn klog(to: &Path) -> std::io::Result<()> {
+    let mut buf = vec![0u8; 1 << 20];
+    let n = unsafe { libc::klogctl(3, buf.as_mut_ptr().cast(), buf.len() as i32) };
+    if n < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    fs::write(to, &buf[..n as usize])
+}
 const PREFIX: &str = "ps5boot";
 /// The DualSense's buttons for the menu: this initramfs has no profiles of psboot's pad plugin.
 const PAD: &str = "\
@@ -247,6 +258,12 @@ impl Plugin for Ps5 {
                     0o644,
                 ),
                 Err(e) => log!("trace_display: {e}"),
+            }
+        }
+        if Path::new(replay::LOG).exists() {
+            firmware::keep(var, "the replay's log", Path::new(replay::LOG), "lib/ps5-bootc/replay.log", 0o644);
+            if klog(Path::new(KLOG)).is_ok() {
+                firmware::keep(var, "psboot's kernel log", Path::new(KLOG), "lib/ps5-bootc/psboot-dmesg.txt", 0o644);
             }
         }
         if Path::new(DUMP).exists() {
