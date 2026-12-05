@@ -97,6 +97,7 @@ fn main() {
         let _ = SSID.set(ssid);
     });
     std::thread::spawn(ps5os::m2_report);
+    std::thread::spawn(ps5os::power_report);
     // A few workers: the PS5 browser can leave a response unsent for a minute.
     let server = std::sync::Arc::new(server);
     let workers: Vec<_> = (0..4)

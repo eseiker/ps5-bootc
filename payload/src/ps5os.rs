@@ -10,6 +10,7 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn sceRegMgrGetInt(key: i64, v: *mut i32) -> i32;
     fn sceRegMgrGetStr(key: i64, v: *mut u8, n: i32) -> i32;
+    fn sceRegMgrGetBin(key: i64, v: *mut u8, n: i32) -> i32;
 }
 
 pub fn toast(msg: &str) {
@@ -255,4 +256,74 @@ pub fn unmount_m2() {
         log(&format!("M.2 SSD: {on_s} ({from}) stays mounted: {err}; in use by: {}", h.join("; ")));
         toast(&format!("M.2 busy: {}", h.first().map_or(err.to_string(), |h| h.clone())));
     }
+}
+
+/// PS5 OS's power entries in the registry (keys from ps5-payload-dev/regdump). Reads only.
+fn power_state() -> String {
+    const INTS: [(&str, i64); 7] = [
+        ("shutdown_status", 42077696),
+        ("power_history", 42076928),
+        ("session_count", 42077440),
+        ("suspend_to_ram", 42076160),
+        ("spwakeup", 42077184),
+        ("bootcount", 17235968),
+        ("update_reboot_flag", 41944064),
+    ];
+    let mut out: Vec<String> = INTS
+        .iter()
+        .map(|&(n, k)| {
+            let mut v = 0;
+            match unsafe { sceRegMgrGetInt(k, &mut v) } {
+                0 => format!("{n}={v:#x}"),
+                e => format!("{n}=err{:#x}", e as u32),
+            }
+        })
+        .collect();
+    let mut b = [0u8; 8];
+    out.push(match unsafe { sceRegMgrGetBin(42076416, b.as_mut_ptr(), 8) } {
+        0 => format!("standby_start={}", b.iter().map(|c| format!("{c:02x}")).collect::<String>()),
+        e => format!("standby_start=err{:#x}", e as u32),
+    });
+    out.join(" ")
+}
+
+const POWER_LOG: &str = "/data/ps5-bootc-power.log";
+
+/// Appends the power entries to /data/ps5-bootc-power.log, synced: it has to outlast
+/// rest mode and Linux.
+fn power_note(when: &str) -> String {
+    use std::io::Write;
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let line = format!("{t} {when}: {}", power_state());
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(POWER_LOG) {
+        let _ = writeln!(f, "{line}");
+        let _ = f.sync_all();
+    }
+    unsafe { sync() };
+    line
+}
+
+/// At start: the power entries noted before (the last Linux start among them), then now.
+pub fn power_report() {
+    let old = std::fs::read_to_string(POWER_LOG).unwrap_or_default();
+    for l in old.lines().rev().take(12).collect::<Vec<_>>().into_iter().rev() {
+        log(&format!("power before: {l}"));
+    }
+    log(&format!("power now: {}", power_note("payload start")));
+}
+
+/// From Start Linux until rest mode: note the power entries whenever they change.
+pub fn power_watch() {
+    let mut last = power_state();
+    log(&format!("power: {}", power_note("start linux")));
+    std::thread::spawn(move || {
+        for _ in 0..600 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let now = power_state();
+            if now != last {
+                power_note("changed");
+                last = now;
+            }
+        }
+    });
 }

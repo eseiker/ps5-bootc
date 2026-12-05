@@ -101,6 +101,7 @@ pub fn start(once: &str) -> Result<(), String> {
         return Err("no ELF loader on port 9021".into());
     };
     ps5os::unmount_m2();
+    ps5os::power_watch();
     let sent = sock.write_all(&elf);
     elf.fill(0);
     sent.map_err(|e| format!("send: {e}"))?;
