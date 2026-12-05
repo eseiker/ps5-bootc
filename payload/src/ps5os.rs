@@ -221,21 +221,11 @@ pub fn m2_report() {
 
 /// Unmounts PS5 OS's volumes on the M.2 SSD, mounts of them first (shcheglovnd/ps5-m2unmount
 /// unmounts the volume alone). Linux starts from rest mode, so PS5 OS never unmounts them,
-/// and without this its next boot repairs the M.2. Never forced.
-pub fn unmount_m2() {
+/// and without this its next boot repairs the M.2. Never forced. False if one stays mounted.
+pub fn unmount_m2() -> bool {
     unsafe { sync() };
-    let found = m2_mounts();
-    if found.is_empty() {
-        let seen: Vec<String> = mounts()
-            .into_iter()
-            .filter(|(f, _)| f.starts_with("/dev/"))
-            .map(|(f, o)| format!("{f} on {}", o.to_string_lossy()))
-            .collect();
-        let msg = format!("M.2: not mounted. Mounts: {}", seen.join(", "));
-        log(&msg);
-        toast(&msg);
-    }
-    for (from, on) in found {
+    let mut ok = true;
+    for (from, on) in m2_mounts() {
         let on_s = on.to_string_lossy();
         for (f, o) in inner_mounts(&on_s) {
             let r = if unsafe { unmount(o.as_ptr(), 0) } == 0 {
@@ -247,12 +237,11 @@ pub fn unmount_m2() {
         }
         if unsafe { unmount(on.as_ptr(), 0) } == 0 {
             log(&format!("M.2 SSD: unmounted {on_s} ({from})"));
-            toast(&format!("M.2 unmounted: {on_s}"));
-            continue;
+        } else {
+            let err = std::io::Error::last_os_error();
+            log(&format!("M.2 SSD: {on_s} ({from}) stays mounted: {err}; in use by: {}", holders(&on_s).join("; ")));
+            ok = false;
         }
-        let err = std::io::Error::last_os_error();
-        let h = holders(&on_s);
-        log(&format!("M.2 SSD: {on_s} ({from}) stays mounted: {err}; in use by: {}", h.join("; ")));
-        toast(&format!("M.2 busy: {}", h.first().map_or(err.to_string(), |h| h.clone())));
     }
+    ok
 }
