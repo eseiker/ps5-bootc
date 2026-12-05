@@ -154,14 +154,28 @@ fn records(buf: &[u8]) -> impl Iterator<Item = &[u8]> {
 
 /// What keeps `on` busy: mounts inside it or from it, and processes with files (or their
 /// working directory) in it.
-fn holders(on: &str) -> Vec<String> {
-    let inside = |p: &str| p.strip_prefix(on).is_some_and(|r| r.is_empty() || r.starts_with('/'));
-    let mut out: Vec<String> = mounts()
-        .iter()
-        .map(|(from, o)| (from, o.to_string_lossy()))
-        .filter(|(from, o)| *o != on && (inside(o) || inside(from)))
-        .map(|(from, o)| format!("mount {from} on {o}"))
+fn inside(p: &str, dir: &str) -> bool {
+    p.strip_prefix(dir).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+}
+
+/// Mounts inside `on` or of a path in it (nullfs, such as /mnt/original_m2 of /mnt/ext1),
+/// the deepest first.
+fn inner_mounts(on: &str) -> Vec<(String, std::ffi::CString)> {
+    let mut m: Vec<_> = mounts()
+        .into_iter()
+        .filter(|(from, o)| {
+            let o = o.to_string_lossy();
+            o != on && (inside(&o, on) || inside(from, on))
+        })
         .collect();
+    m.sort_by_key(|(_, o)| std::cmp::Reverse(o.as_bytes().len()));
+    m
+}
+
+fn holders(on: &str) -> Vec<String> {
+    let inside = |p: &str| inside(p, on);
+    let mut out: Vec<String> =
+        inner_mounts(on).iter().map(|(from, o)| format!("mount {from} on {}", o.to_string_lossy())).collect();
     // kinfo_proc as this kernel has it (ps5-payload-dev/shsrv): pid at 72, name at 447.
     const CTL_KERN: i32 = 1;
     const KERN_PROC: i32 = 14;
@@ -205,9 +219,9 @@ pub fn m2_report() {
     }
 }
 
-/// Unmounts PS5 OS's volumes on the M.2 SSD, as shcheglovnd/ps5-m2unmount does. Linux
-/// starts from rest mode, so PS5 OS never unmounts them, and without this its next boot
-/// repairs the M.2. Never forced.
+/// Unmounts PS5 OS's volumes on the M.2 SSD, mounts of them first (shcheglovnd/ps5-m2unmount
+/// unmounts the volume alone). Linux starts from rest mode, so PS5 OS never unmounts them,
+/// and without this its next boot repairs the M.2. Never forced.
 pub fn unmount_m2() {
     unsafe { sync() };
     let found = m2_mounts();
@@ -223,6 +237,14 @@ pub fn unmount_m2() {
     }
     for (from, on) in found {
         let on_s = on.to_string_lossy();
+        for (f, o) in inner_mounts(&on_s) {
+            let r = if unsafe { unmount(o.as_ptr(), 0) } == 0 {
+                "unmounted".into()
+            } else {
+                format!("stays: {}", std::io::Error::last_os_error())
+            };
+            log(&format!("M.2 SSD: {f} on {}: {r}", o.to_string_lossy()));
+        }
         if unsafe { unmount(on.as_ptr(), 0) } == 0 {
             log(&format!("M.2 SSD: unmounted {on_s} ({from})"));
             toast(&format!("M.2 unmounted: {on_s}"));
