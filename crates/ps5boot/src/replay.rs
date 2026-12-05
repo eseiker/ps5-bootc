@@ -54,11 +54,12 @@ pub fn replay(trace: &Path, from: usize, n: usize) {
     }
 }
 
-fn skip(step: usize) -> bool {
+fn skipped() -> Vec<(usize, usize)> {
     let v = psboot_core::option("ps5.replay_skip").unwrap_or_default();
     v.split(',')
         .filter_map(|r| r.split_once('-'))
-        .any(|(a, b)| a.parse().is_ok_and(|a: usize| a <= step) && b.parse().is_ok_and(|b: usize| step <= b))
+        .filter_map(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
+        .collect()
 }
 
 fn run(trace: &Path, from: usize, n: usize) -> io::Result<()> {
