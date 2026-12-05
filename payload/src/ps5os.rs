@@ -309,10 +309,46 @@ fn power_note(when: &str) -> String {
 /// At start: the power entries noted before (the last Linux start among them), then now.
 pub fn power_report() {
     let old = std::fs::read_to_string(POWER_LOG).unwrap_or_default();
-    for l in old.lines().rev().take(12).collect::<Vec<_>>().into_iter().rev() {
+    for l in old.lines().rev().take(20).collect::<Vec<_>>().into_iter().rev() {
         log(&format!("power before: {l}"));
     }
     log(&format!("power now: {}", power_note("payload start")));
+    let top: Vec<String> = std::fs::read_dir("/system_data")
+        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
+    log(&format!("/system_data: {}", top.join(" ")));
+    log(&format!("{REG_DIR}: {}", reg_files(None)));
+}
+
+/// Where PS5 OS keeps its registry, as PS4 does.
+const REG_DIR: &str = "/system_data/settings";
+
+/// The registry files: size, modification time and, with `find`, where it occurs.
+fn reg_files(find: Option<&[u8]>) -> String {
+    let Ok(dir) = std::fs::read_dir(REG_DIR) else { return format!("no {REG_DIR}") };
+    let mut out: Vec<String> = dir
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok().filter(|m| m.is_file())?;
+            let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let mut l = format!("{} {}b@{t}", e.file_name().to_string_lossy(), m.len());
+            if let Some(n) = find.filter(|_| m.len() <= 64 << 20) {
+                let at: Vec<String> = std::fs::read(e.path())
+                    .unwrap_or_default()
+                    .windows(n.len())
+                    .enumerate()
+                    .filter(|(_, w)| *w == n)
+                    .map(|(i, _)| format!("{i:#x}"))
+                    .collect();
+                if !at.is_empty() {
+                    l += &format!(" has it at {}", at.join(","));
+                }
+            }
+            Some(l)
+        })
+        .collect();
+    out.sort();
+    out.join(", ")
 }
 
 /// From Start Linux until rest mode: note the power entries whenever they change.
@@ -330,9 +366,20 @@ pub fn power_watch() {
                 // what PS5 OS calls not turned off properly. Put back the value it has awake.
                 let mut b = [0u8; 8];
                 if unsafe { sceRegMgrGetBin(STANDBY_START, b.as_mut_ptr(), 8) } == 0 && b != [0; 8] {
+                    // Whether it reaches the registry files on disk.
+                    power_note(&format!("files before: {}", reg_files(Some(&b))));
                     let r = unsafe { sceRegMgrSetBin(STANDBY_START, [0u8; 8].as_ptr(), 8) };
                     power_note(&format!("standby_start set to 0: {:#x}", r as u32));
                     last = power_state();
+                    let mut files = String::new();
+                    for _ in 0..25 {
+                        let f = reg_files(Some(&b));
+                        if f != files {
+                            power_note(&format!("files: {f}"));
+                            files = f;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                    }
                 }
             }
         }
