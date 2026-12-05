@@ -11,7 +11,6 @@ unsafe extern "C" {
     fn sceRegMgrGetInt(key: i64, v: *mut i32) -> i32;
     fn sceRegMgrGetStr(key: i64, v: *mut u8, n: i32) -> i32;
     fn sceRegMgrGetBin(key: i64, v: *mut u8, n: i32) -> i32;
-    fn sceRegMgrSetBin(key: i64, v: *const u8, n: i32) -> i32;
 }
 
 pub fn toast(msg: &str) {
@@ -259,128 +258,108 @@ pub fn unmount_m2() {
     }
 }
 
-/// PS5 OS's power entries in the registry (keys from ps5-payload-dev/regdump). Reads only.
+/// The registry entries PS5 OS has without an index: name, key, type (0 int, 1 string,
+/// 2 binary), size. From ps5-payload-dev/regdump's regmgr.h, without passwords, keys and accounts.
+const REG_KEYS: &str = include_str!("regkeys.txt");
 const STANDBY_START: i64 = 42076416;
 
-fn power_state() -> String {
-    const INTS: [(&str, i64); 7] = [
-        ("shutdown_status", 42077696),
-        ("power_history", 42076928),
-        ("session_count", 42077440),
-        ("suspend_to_ram", 42076160),
-        ("spwakeup", 42077184),
-        ("bootcount", 17235968),
-        ("update_reboot_flag", 41944064),
-    ];
-    let mut out: Vec<String> = INTS
+/// Every entry of REG_KEYS: ints as they are, strings and binaries as a hash, so that no
+/// secret reaches the log.
+fn reg_snapshot() -> Vec<(&'static str, String)> {
+    let mut buf = vec![0u8; 2048];
+    REG_KEYS
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split(' ');
+            let (name, key, typ, size) = (w.next()?, w.next()?.parse::<i64>().ok()?, w.next()?, w.next()?);
+            let n = size.parse::<usize>().ok()?.clamp(1, buf.len());
+            let v = if typ == "0" {
+                let mut v = 0;
+                match unsafe { sceRegMgrGetInt(key, &mut v) } {
+                    0 => format!("{v:#x}"),
+                    e => format!("err{:#x}", e as u32),
+                }
+            } else {
+                buf.fill(0);
+                let r = match typ {
+                    "1" => unsafe { sceRegMgrGetStr(key, buf.as_mut_ptr(), n as i32) },
+                    _ => unsafe { sceRegMgrGetBin(key, buf.as_mut_ptr(), n as i32) },
+                };
+                match r {
+                    0 => {
+                        let h = buf[..n]
+                            .iter()
+                            .fold(0xcbf2_9ce4_8422_2325u64, |h, &c| (h ^ c as u64).wrapping_mul(0x100_0000_01b3));
+                        let zero = buf[..n].iter().all(|&c| c == 0);
+                        if zero { "zero".into() } else { format!("h{h:016x}") }
+                    }
+                    e => format!("err{:#x}", e as u32),
+                }
+            };
+            Some((name, v))
+        })
+        .collect()
+}
+
+fn reg_diff(old: &[(impl AsRef<str>, String)], new: &[(&str, String)]) -> String {
+    let d: Vec<String> = new
         .iter()
-        .map(|&(n, k)| {
-            let mut v = 0;
-            match unsafe { sceRegMgrGetInt(k, &mut v) } {
-                0 => format!("{n}={v:#x}"),
-                e => format!("{n}=err{:#x}", e as u32),
-            }
+        .filter_map(|(n, v)| {
+            let o = old.iter().find(|(on, _)| on.as_ref() == *n).map(|(_, v)| v.as_str());
+            (o != Some(v.as_str())).then(|| format!("{n} {}->{v}", o.unwrap_or("?")))
         })
         .collect();
-    let mut b = [0u8; 8];
-    out.push(match unsafe { sceRegMgrGetBin(STANDBY_START, b.as_mut_ptr(), 8) } {
-        0 => format!("standby_start={}", b.iter().map(|c| format!("{c:02x}")).collect::<String>()),
-        e => format!("standby_start=err{:#x}", e as u32),
-    });
-    out.join(" ")
+    if d.is_empty() { "no change".into() } else { d.join(", ") }
 }
 
 const POWER_LOG: &str = "/data/ps5-bootc-power.log";
+const REG_SNAP: &str = "/data/ps5-bootc-reg.txt";
 
-/// Appends the power entries to /data/ps5-bootc-power.log, synced: it has to outlast
-/// rest mode and Linux.
-fn power_note(when: &str) -> String {
+/// Appends to /data/ps5-bootc-power.log, synced: it has to outlast rest mode and Linux.
+fn power_note(what: &str) {
     use std::io::Write;
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let line = format!("{t} {when}: {}", power_state());
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(POWER_LOG) {
-        let _ = writeln!(f, "{line}");
+        let _ = writeln!(f, "{t} {what}");
         let _ = f.sync_all();
     }
     unsafe { sync() };
-    line
 }
 
-/// At start: the power entries noted before (the last Linux start among them), then now.
+/// At start: the notes from before (the last Linux start among them), and what changed in
+/// the registry since the payload last started.
 pub fn power_report() {
     let old = std::fs::read_to_string(POWER_LOG).unwrap_or_default();
-    for l in old.lines().rev().take(20).collect::<Vec<_>>().into_iter().rev() {
+    for l in old.lines().rev().take(8).collect::<Vec<_>>().into_iter().rev() {
         log(&format!("power before: {l}"));
     }
-    log(&format!("power now: {}", power_note("payload start")));
-    let top: Vec<String> = std::fs::read_dir("/system_data")
-        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
-        .unwrap_or_default();
-    log(&format!("/system_data: {}", top.join(" ")));
-    log(&format!("{REG_DIR}: {}", reg_files(None)));
-}
-
-/// Where PS5 OS keeps its registry, as PS4 does.
-const REG_DIR: &str = "/system_data/settings";
-
-/// The registry files: size, modification time and, with `find`, where it occurs.
-fn reg_files(find: Option<&[u8]>) -> String {
-    let Ok(dir) = std::fs::read_dir(REG_DIR) else { return format!("no {REG_DIR}") };
-    let mut out: Vec<String> = dir
-        .flatten()
-        .filter_map(|e| {
-            let m = e.metadata().ok().filter(|m| m.is_file())?;
-            let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            let mut l = format!("{} {}b@{t}", e.file_name().to_string_lossy(), m.len());
-            if let Some(n) = find.filter(|_| m.len() <= 64 << 20) {
-                let at: Vec<String> = std::fs::read(e.path())
-                    .unwrap_or_default()
-                    .windows(n.len())
-                    .enumerate()
-                    .filter(|(_, w)| *w == n)
-                    .map(|(i, _)| format!("{i:#x}"))
-                    .collect();
-                if !at.is_empty() {
-                    l += &format!(" has it at {}", at.join(","));
-                }
-            }
-            Some(l)
-        })
+    let now = reg_snapshot();
+    let prev: Vec<(String, String)> = std::fs::read_to_string(REG_SNAP)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once(' ').map(|(n, v)| (n.to_string(), v.to_string())))
         .collect();
-    out.sort();
-    out.join(", ")
+    let d = if prev.is_empty() { "first snapshot".into() } else { reg_diff(&prev, &now) };
+    log(&format!("registry since the last payload start: {d}"));
+    power_note(&format!("payload start, registry since the last start: {d}"));
+    let text: String = now.iter().map(|(n, v)| format!("{n} {v}\n")).collect();
+    let _ = std::fs::write(REG_SNAP, text);
 }
 
-/// From Start Linux until rest mode: note the power entries whenever they change.
+/// From Start Linux until rest mode: what rest mode changes in the registry.
 pub fn power_watch() {
-    let mut last = power_state();
-    log(&format!("power: {}", power_note("start linux")));
+    let start = reg_snapshot();
+    power_note("start linux");
     std::thread::spawn(move || {
         for _ in 0..600 {
             std::thread::sleep(std::time::Duration::from_millis(100));
-            let now = power_state();
-            if now != last {
-                power_note("changed");
-                last = now;
-                // Rest mode records when it started; a cold boot that finds it set may be
-                // what PS5 OS calls not turned off properly. Put back the value it has awake.
-                let mut b = [0u8; 8];
-                if unsafe { sceRegMgrGetBin(STANDBY_START, b.as_mut_ptr(), 8) } == 0 && b != [0; 8] {
-                    // Whether it reaches the registry files on disk.
-                    power_note(&format!("files before: {}", reg_files(Some(&b))));
-                    let r = unsafe { sceRegMgrSetBin(STANDBY_START, [0u8; 8].as_ptr(), 8) };
-                    power_note(&format!("standby_start set to 0: {:#x}", r as u32));
-                    last = power_state();
-                    let mut files = String::new();
-                    for _ in 0..25 {
-                        let f = reg_files(Some(&b));
-                        if f != files {
-                            power_note(&format!("files: {f}"));
-                            files = f;
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(200));
-                    }
-                }
+            let mut b = [0u8; 8];
+            if unsafe { sceRegMgrGetBin(STANDBY_START, b.as_mut_ptr(), 8) } == 0 && b != [0; 8] {
+                let rest = reg_snapshot();
+                power_note(&format!("rest mode, registry since start linux: {}", reg_diff(&start, &rest)));
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                power_note(&format!("1 s later: {}", reg_diff(&rest, &reg_snapshot())));
+                return;
             }
         }
     });
