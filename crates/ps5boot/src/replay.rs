@@ -68,7 +68,7 @@ fn run(trace: &Path, from: usize, n: usize) -> io::Result<()> {
             Some((t, step))
         })
         .collect();
-    let all = n <= 1 || n >= steps.len();
+    let all = n == 1 || n >= steps.len();
     let steps = &steps[..if all { steps.len() } else { n }];
     let bar = fs::OpenOptions::new().read(true).write(true).open(crate::regdump::gpu()?.join("resource5"))?;
     let len = bar.metadata()?.len() as usize;

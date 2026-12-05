@@ -184,6 +184,7 @@ impl Plugin for Ps5 {
             && let Some(v) = psboot_core::option("ps5.replay_display")
             && let (a, Some(n)) =
                 v.split_once('-').map_or((Some(1), v.parse().ok()), |(a, n)| (a.parse().ok(), n.parse().ok()))
+            && n > 0
         {
             replay::replay(Path::new(REPLAY), a.unwrap_or(1), n);
         }
