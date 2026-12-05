@@ -96,3 +96,40 @@ pub fn dump(dir: &std::path::Path) {
         log("could not export the Bluetooth pairings");
     }
 }
+
+/// Unmounts PS5 OS's volumes on the M.2 SSD (ssd1..9; ssd0 is the internal one), as
+/// shcheglovnd/ps5-m2unmount does. Linux starts from rest mode, so PS5 OS never
+/// unmounts them, and without this its next boot repairs the M.2. Never forced.
+pub fn unmount_m2() {
+    unsafe extern "C" {
+        fn sync();
+        fn getfsstat(buf: *mut u8, size: i64, mode: i32) -> i32;
+        fn unmount(dir: *const std::ffi::c_char, flags: i32) -> i32;
+    }
+    // struct statfs of the SDK (FreeBSD 11): 472 bytes, names of 88 at 296 and 384.
+    const SIZE: usize = 472;
+    const MNT_NOWAIT: i32 = 2;
+    unsafe { sync() };
+    let n = unsafe { getfsstat(std::ptr::null_mut(), 0, MNT_NOWAIT) };
+    let mut buf = vec![0u8; (n.max(0) as usize + 16) * SIZE];
+    let n = unsafe { getfsstat(buf.as_mut_ptr(), buf.len() as i64, MNT_NOWAIT) };
+    if n < 0 {
+        log(&format!("M.2 SSD left mounted: no mount table: {}", std::io::Error::last_os_error()));
+        return;
+    }
+    for m in buf.chunks(SIZE).take(n as usize) {
+        let name = |o: usize| std::ffi::CStr::from_bytes_until_nul(&m[o..o + 88]).ok();
+        let (Some(from), Some(on)) = (name(296), name(384)) else { continue };
+        let dev = from.to_bytes();
+        let dev = dev.strip_prefix(b"/dev/").unwrap_or(dev);
+        if !(dev.starts_with(b"ssd") && matches!(dev.get(3), Some(b'1'..=b'9'))) {
+            continue;
+        }
+        let (from, on_s) = (from.to_string_lossy(), on.to_string_lossy());
+        if unsafe { unmount(on.as_ptr(), 0) } == 0 {
+            log(&format!("unmounted {on_s} ({from}): PS5 OS will not repair the M.2 SSD after Linux"));
+        } else {
+            log(&format!("{on_s} ({from}) stays mounted: {}", std::io::Error::last_os_error()));
+        }
+    }
+}

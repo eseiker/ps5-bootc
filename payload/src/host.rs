@@ -11,3 +11,4 @@ pub fn networks() -> Vec<(String, Option<String>)> {
     vec![("home \"5G\"".into(), Some("pass\\word".into())), ("open".into(), None)]
 }
 pub fn dump(_dir: &std::path::Path) {}
+pub fn unmount_m2() {}
