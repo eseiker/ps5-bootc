@@ -78,15 +78,12 @@ fn run(trace: &Path) -> io::Result<()> {
     let mut reg = std::collections::HashMap::new();
     let mut failed = 0;
     for (t, step) in &steps {
-        // Where the trace's amdgpu was: setup and EDID, clocks to stream on, then the surface.
-        let stage = if *t > 11.9 {
-            5
-        } else if *t > 10.2041 {
-            4
-        } else if *t > 10.14 {
-            3
-        } else {
-            1
+        // Where the trace's amdgpu is: DISPCLK set, the DP stream on, HUBP0's surface set.
+        let stage = match step {
+            Step::W(0x124, _) if shown < 3 => 3,
+            Step::W(0x55cc, v) if v & 1 != 0 => 4,
+            Step::W(0x3aca, _) => 5,
+            _ => shown,
         };
         if stage != shown {
             led(&icc, stage);
