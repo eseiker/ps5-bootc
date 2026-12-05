@@ -1,5 +1,5 @@
 //! psboot.ps5.replay_display=1 (an experiment): before amdgpu loads, the display register writes
-//! (`<seconds> w <dword offset> <value>`) and HDMI bridge messages (`<seconds> i <bytes>`, through
+//! (`<seconds> w <dword offset> <value>`, with its reads of named registers as `r` lines) and HDMI bridge messages (`<seconds> i <bytes>`, through
 //! the experiment kernel's ICC_QUERY_RAW) of a trace again at their pace, then colour bars in the
 //! buffer they scan out, held for 10 s. Whether U-Boot can light the screen the same way.
 //! psboot.ps5.replay_display=<n> replays only the first n steps, <a>-<n> too. The power LED (blue 1,
@@ -21,6 +21,8 @@ const ICC_QUERY_RAW: u32 = (3 << 30) | ((ICC_MSG_MAX_SIZE as u32) << 16) | (0x49
 
 enum Step {
     W(usize, u32),
+    /// What amdgpu read: AUX replies and status polls move the hardware on.
+    R(usize),
     I(Vec<u8>),
 }
 
@@ -59,6 +61,7 @@ fn run(trace: &Path, from: usize, n: usize) -> io::Result<()> {
             let mut f = l.split_whitespace();
             let (t, op, a) = (f.next()?.parse().ok()?, f.next()?, f.next()?);
             let step = match op {
+                "r" => Step::R(usize::from_str_radix(a, 16).ok()?),
                 "w" => Step::W(usize::from_str_radix(a, 16).ok()?, u32::from_str_radix(f.next()?, 16).ok()?),
                 "i" => Step::I(
                     (0..a.len() / 2).filter_map(|i| u8::from_str_radix(&a[i * 2..i * 2 + 2], 16).ok()).collect(),
@@ -99,7 +102,10 @@ fn run(trace: &Path, from: usize, n: usize) -> io::Result<()> {
                 unsafe { ptr::write_volatile(regs.add(*a), *v) };
                 reg.insert(*a, *v);
             }
-            Step::W(..) => {}
+            Step::R(a) if (a + 1) * 4 <= len => {
+                unsafe { ptr::read_volatile(regs.add(*a)) };
+            }
+            Step::W(..) | Step::R(..) => {}
             Step::I(msg) => {
                 let mut buf = [0u8; ICC_MSG_MAX_SIZE];
                 buf[..msg.len().min(ICC_MSG_MAX_SIZE)].copy_from_slice(&msg[..msg.len().min(ICC_MSG_MAX_SIZE)]);
