@@ -199,13 +199,13 @@ fn steps(trace: &Path, from: usize, n: usize, log: &mut Log) -> io::Result<()> {
                 let mut got = unsafe { ptr::read_volatile(regs.add(*a)) };
                 // All ones: nothing answered the read.
                 let done = |g: u32| g & m == *v && g != u32::MAX;
-                while !done(got) && since.elapsed() < Duration::from_millis(500) {
+                while *m != 0 && !done(got) && since.elapsed() < Duration::from_millis(500) {
                     thread::sleep(Duration::from_micros(100));
                     got = unsafe { ptr::read_volatile(regs.add(*a)) };
                 }
                 log.line(&format!("step {}: {got:08x} after {:?}", i + 1, since.elapsed()));
                 // What follows needs it: the PHY's clock, without which its registers hang the PS5.
-                if !done(got) {
+                if *m != 0 && !done(got) {
                     return Err(io::Error::other(format!("step {}: {a:05x} stayed {got:08x}", i + 1)));
                 }
             }
