@@ -1,1 +1,1 @@
-root=LABEL=ps5root rw rootwait console=ttyTitania0 console=tty0 idle=halt preempt=full
+console=ttyTitania0 console=tty0 idle=halt preempt=full
