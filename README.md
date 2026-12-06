@@ -26,7 +26,8 @@ stage-1 on psboot-stub, the same kind of EFI application psboot is on a PC.
 U-Boot starts it (anything the loader appends goes after stage-1 in its
 initrd), and stage-1 kexecs the OS with UEFI still there:
 `/sys/firmware/efi`, `efibootmgr` and EFI variables, which persist in
-`/boot/psboot/ubootefi.var` on the root.
+`psboot/ubootefi.var` on the file system the entries are on (`/boot/psboot`
+on the root, or at the top of an ESP mounted as /boot).
 
 On a PS5 Slim the shim (`stage1/shim`, the PS5's part of psboot's U-Boot
 shim) lights the TV itself before U-Boot: it replays what spcie and amdgpu
