@@ -67,17 +67,14 @@ pub fn install_conf() -> Result<(String, String), String> {
     image.map(|i| (conf, i)).ok_or_else(|| "no image picked for the M.2 SSD (image= in /data/ps5-bootc.conf)".into())
 }
 
-/// Settings that stay in /data/ps5-bootc.conf: Linux gets the Wi-Fi in memory ([`typed_wifi`]).
+/// Settings that stay in /data/ps5-bootc.conf: Linux gets the Wi-Fi and the time in memory ([`typed_wifi`],
+/// [`crate::handoff`]).
 const NOT_FOR_INSTALLER: [&str; 3] = ["time", "wifi_ssid", "wifi_psk"];
 
-/// The installer's settings from the payload's, without the Wi-Fi, and the time.
+/// The installer's settings from the payload's, without the Wi-Fi.
 pub fn installer(conf: &str) -> String {
     let keep = |l: &&str| l.split_once('=').is_none_or(|(k, _)| !NOT_FOR_INSTALLER.contains(&k.trim()));
-    let mut conf: Vec<String> = conf.lines().filter(keep).map(str::to_string).collect();
-    // Linux on the PS5 has no clock before the network, and TLS needs one.
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    conf.push(format!("time={now}"));
-    conf.iter().map(|l| format!("{l}\n")).collect()
+    conf.lines().filter(keep).map(|l| format!("{l}\n")).collect()
 }
 
 /// The Wi-Fi typed on the page: (name, passphrase).

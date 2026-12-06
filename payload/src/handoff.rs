@@ -133,6 +133,9 @@ pub fn archive(dir: &Path, from_data: bool) -> Vec<u8> {
     let viola: Vec<_> = VIOLA.iter().map(|n| format!("lib/firmware/amdgpu/viola_{n}.bin")).collect();
     let viola: Option<Vec<_>> = viola.into_iter().map(|n| read(dir, &n, 1 << 20).map(|b| (n, 0o100644, b))).collect();
     files.extend(viola.unwrap_or_default());
+    // Linux on the PS5 has no clock before the network, and the installer's TLS needs one.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    files.push(("ps5-bootc-install.time".into(), 0o100644, format!("{now}\n").into_bytes()));
     files.push(("psboot/connection.json".into(), 0o100600, connection(devices)));
     let refs: Vec<_> = files.iter().map(|(n, m, b)| (n.as_str(), *m, b.as_slice())).collect();
     let out = cpio(&refs);

@@ -362,7 +362,7 @@ fn payload() {
     // The Wi-Fi goes to Linux in memory, never into a boot file.
     assert!(!conf.contains("wifi_") && !holds(&read(&p("fs/data/ps5-linux/initrd.img")), b"secret"));
     assert!(!conf.contains("x/old"));
-    assert!(conf.lines().any(|l| l.strip_prefix("time=").is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit()))));
+    assert!(!conf.contains("time="), "the time goes to Linux in memory");
     assert_eq!(data_cmdline().trim_end(), "root=LABEL=ps5root rw console=tty0 psboot.root=LABEL=ps5root-m2");
     assert!(manifest("latest"));
 
@@ -380,7 +380,10 @@ fn payload() {
     assert!(log(&w).contains("installer settings from /data/ps5-bootc.conf"));
     let conf = settings("boot/install.img");
     assert!(has(&conf, "dryrun=1") && !conf.contains("wifi_"));
-    assert_eq!(conf.lines().filter(|l| l.starts_with("time=")).count(), 1);
+    let ino = || std::os::unix::fs::MetadataExt::ino(&fs::metadata(p("fs/data/ps5-linux/initrd.img")).unwrap());
+    let before = ino();
+    assert!(!job(&w, "linux", "{}"));
+    assert_eq!(ino(), before, "the same settings: initrd.img stays as it is");
     let bad =
         ureq::post(format!("{API}settings")).header("Content-Type", "application/json").send(r#"{"wifi_ssid":"a\nb"}"#);
     assert!(matches!(bad, Err(ureq::Error::StatusCode(400))));
@@ -457,8 +460,11 @@ fn payload() {
     let a = files(&got);
     assert_eq!(
         names(&a),
-        "ps5-bt-sync.json\nlib\nlib/firmware\nlib/firmware/nxp\nlib/firmware/nxp/pcieuartiw620_combo_v1.bin\npsboot\npsboot/connection.json\n"
+        "ps5-bt-sync.json\nlib\nlib/firmware\nlib/firmware/nxp\nlib/firmware/nxp/pcieuartiw620_combo_v1.bin\nps5-bootc-install.time\npsboot\npsboot/connection.json\n"
     );
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
+    let time: u64 = cpio_file(&w, &a, "ps5-bootc-install.time").strip_suffix('\n').unwrap().parse().unwrap();
+    assert!(time.abs_diff(now) < 600, "the time for the installer, in memory");
     assert_eq!(cpio_file(&w, &a, "lib/firmware/nxp/pcieuartiw620_combo_v1.bin"), "wifi");
     let conn: Value = serde_json::from_str(&cpio_file(&w, &a, "psboot/connection.json")).unwrap();
     let pad = serde_json::json!([{
@@ -492,7 +498,7 @@ fn payload() {
     );
     fs::write(p("fs/mnt/usb0/ps5-bt-sync.json"), "{}").unwrap();
     let got = sent(&format!(r#"{{"root":"PARTUUID={uuid}","entry":"c0ffee.0"}}"#));
-    let names_usb = "ps5-bt-sync.json\npsboot\npsboot/connection.json\n";
+    let names_usb = "ps5-bt-sync.json\nps5-bootc-install.time\npsboot\npsboot/connection.json\n";
     assert_eq!(names(&files(&got)), names_usb, "a USB drive: the pairings in memory, Linux reads the rest itself");
     assert!(!p("fs/mnt/usb0/ps5-bt-sync.json").exists(), "a stale copy on the USB drive is gone");
     // Also as a stage-1 from before psboot.<key> reads them.
