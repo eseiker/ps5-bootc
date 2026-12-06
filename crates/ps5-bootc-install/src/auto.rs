@@ -1,7 +1,7 @@
 //! The installer stage-1 runs (README): the M.2 SSD, or with target=usb
 //! the USB drive. Exit 2: no network, stage-1 reboots.
 use crate::config::{Fat, config};
-use crate::m2::{disk_path, esp, init, install, part_name};
+use crate::m2::{self, disk_path, esp, init, install, part_name};
 use crate::net::{ADDR, WPA_LOG, network};
 use crate::root::Root;
 use crate::{Res, log, me, usb, wait_for};
@@ -141,8 +141,7 @@ fn load_modules() {
 }
 
 fn prepare_disk(image: &str, backend: Backend) -> Res {
-    let disk = disk_path();
-    let part = format!("{disk}p1");
+    let (disk, part) = (disk_path()?, m2::part(1)?);
     if !wait_for(DEVICE_WAIT, || Path::new(&disk).exists()) {
         return Err(format!("no M.2 SSD ({disk})"));
     }
