@@ -68,6 +68,8 @@ line. In it:
 - `psboot.shell` opens a shell in stage-1 (serial console only).
 - Any other argument is added to the deployment's, for one start. Lasting
   ones belong in `build/rootfs/usr/lib/bootc/kargs.d/10-ps5.toml`.
+- The kernel's CPU mitigations are on; for games, `mitigations=off` here
+  turns them off (or `sudo rpm-ostree kargs --append=mitigations=off`).
 
 The older `ps5boot.<key>` spelling is still read.
 
