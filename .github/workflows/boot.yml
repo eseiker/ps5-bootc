@@ -1,7 +1,6 @@
 name: boot
 
-# ghcr.io/<owner>/ps5-boot (:latest, :pr-<n>, :<kernel_tag> from a dispatch): boot files only, for the payload's "Update boot files".
-# ghcr.io/<owner>/ps5-install-runtime (:latest, :<key>, :pr-<n>): what ps5-bootc-install runs bootc install in.
+# ps5-boot (the boot files, for the payload) and ps5-install-runtime (what ps5-bootc-install runs bootc install in).
 
 on:
   push:

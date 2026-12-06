@@ -1,18 +1,6 @@
 #!/bin/bash
-# Builds the linux-ps5 pacman package from the repack.sh output, for the
-# Arch Linux variants (build/family-pacman.sh). Packed by hand with bsdtar
-# the way makepkg does it, as ps5-linux-image's kernel-builder-arch does:
-# makepkg will not run as root, and there is nothing to build.
-#
-# One package holds what the RPMs split into kernel-ps5-core, -modules and
-# ps5-platform. It provides "linux" and conflicts with it, so pacman swaps
-# the stock kernel out and will not pull it back in.
-#
-# Needs bsdtar and zstd; build.sh runs it in an Arch container.
-# Usage: pacman.sh <rootfs> <out-dir>
-# Env:
-#   RELEASE  release, as for the RPMs; pkgrel is the part before the
-#            first "." (default: 0.local)
+# The linux-ps5 pacman package from repack.sh's output, packed with bsdtar as makepkg would (makepkg will not run as root).
+# Usage: pacman.sh <rootfs> <out-dir>   Env: RELEASE (pkgrel is its part before the first ".", default: 0.local)
 set -euo pipefail
 
 R="$(cd "$1" && pwd)"
