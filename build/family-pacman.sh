@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Arch Linux bootc images (bootcrew's arch-bootc and images built on it).
 # Sourced by build.sh.
 

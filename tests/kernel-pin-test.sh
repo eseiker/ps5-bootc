@@ -1,44 +1,24 @@
 #!/bin/bash
-# The kernel-ps5 RPMs from a fake tree, with dnf: the swap drops the stock
-# kernel and its kmods, keeps what needs "a kernel", and later refuses
-# anything that needs the stock one. Runs itself in Fedora with --inside.
+# The kernel-ps5 RPMs with dnf: the swap drops the stock kernel and its kmods,
+# keeps what needs "a kernel", and later refuses anything that needs the stock one.
 # Usage: sudo tests/kernel-pin-test.sh
+# shellcheck disable=SC2329 # functions that check runs
 set -euo pipefail
+# shellcheck source=tests/lib.sh
+. "$(dirname "$0")/lib.sh"
+[ "${1:-}" = --inside ] ||
+    run_inside "${TEST_IMAGE:-quay.io/fedora/fedora:45}" 'dnf -y -q install rpm-build createrepo_c >/dev/null'
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
-ROOT="$(dirname "$HERE")"
-
-if [ "${1:-}" != --inside ]; then
-    PODMAN="${PODMAN:-podman}"
-    exec "$PODMAN" run --rm -v "$ROOT:/src:ro" \
-        "${TEST_IMAGE:-quay.io/fedora/fedora:45}" \
-        bash -c 'dnf -y -q install rpm-build createrepo_c >/dev/null && bash /src/tests/kernel-pin-test.sh --inside'
-fi
-
-W="$(mktemp -d)"
-trap 'rm -rf "$W"' EXIT
+workdir
 STOCK=6.17.9-300.fc44.x86_64
-KVER=7.3.3-ps5
 
 echo "=== fake kernel tree ==="
-# shellcheck source=tests/fake-kernel.sh
-. "$HERE/fake-kernel.sh"
-fake_kernel "$W" "$KVER"
+fake_kernel "$W"
 RPM_RELEASE=1.test bash "$ROOT/kernel/rpm.sh" "$W/rootfs" "$W/ps5" >/dev/null 2>"$W/rpmbuild.log" ||
     { cat "$W/rpmbuild.log" >&2; exit 1; }
 
 echo "=== stand-in packages ==="
-fake() { # <name> <version> <release> [preamble lines...]
-    local n="$1" v="$2" r="$3" l
-    shift 3
-    {
-        printf 'Name: %s\nVersion: %s\nRelease: %s\nSummary: %s\nLicense: MIT\nAutoReqProv: no\n' "$n" "$v" "$r" "$n"
-        for l in "$@"; do echo "$l"; done
-        printf '%%description\n%s\n%%files\n' "$n"
-    } > "$W/$n.spec"
-    rpmbuild -bb --quiet --target x86_64 --define "_topdir $W/fake" --define "_rpmdir $W/repo" \
-        --define '_build_id_links none' "$W/$n.spec" >/dev/null 2>&1
-}
+fake() { fake_rpm "$W" "$@"; }
 fake kernel-core 6.17.9 300.fc44 "Provides: kernel = 6.17.9-300.fc44" \
     "Provides: kernel-uname-r = $STOCK" "Provides: kernel-core-uname-r = $STOCK"
 fake kernel-modules-core 6.17.9 300.fc44 "Requires: kernel-core-uname-r = $STOCK" \
@@ -65,10 +45,6 @@ newroot() { # a root holding the given stand-in packages
     echo "$r"
 }
 installed() { rpm --root "$1" -qa --qf '%{NAME}\n' | sort | tr '\n' ' '; }
-fail=0
-check() { # <description> <condition result>
-    if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi
-}
 
 echo "=== build-time swap ==="
 cd "$W/repo/x86_64"
@@ -78,15 +54,12 @@ cd /
 "${DNF[@]}" --installroot "$r" --disablerepo='*' install --allowerasing "$W"/ps5/*.rpm >/dev/null
 got="$(installed "$r")"
 echo "installed: $got"
-want="kernel-ps5 kernel-ps5-core kernel-ps5-modules needs-kernel needs-kernel-modules ps5-platform "
-check "swap leaves only the PS5 kernel and packages that need any kernel" "$([ "$got" = "$want" ]; echo $?)"
-check "files are in place" "$([ -f "$r/usr/lib/modules/$KVER/vmlinuz" ] &&
-    [ -f "$r/usr/lib/modules/$KVER/extra/ps5-iw620/moal.ko" ] &&
-    [ -f "$r/usr/lib/ps5-boot/stage1.img" ] &&
-    [ -x "$r/usr/libexec/ps5/ps5-bt-quiet" ]; echo $?)"
-check "depmod output is not shipped" "$([ ! -e "$r/usr/lib/modules/$KVER/modules.dep" ]; echo $?)"
-check "rpm -V is clean" "$(rpm --root "$r" -V kernel-ps5 kernel-ps5-core kernel-ps5-modules ps5-platform >&2; echo $?)"
-check "ps5-platform is protected" "$(grep -qx ps5-platform "$r/etc/dnf/protected.d/ps5-platform.conf"; echo $?)"
+check "swap leaves only the PS5 kernel and packages that need any kernel" \
+    [ "$got" = "kernel-ps5 kernel-ps5-core kernel-ps5-modules needs-kernel needs-kernel-modules ps5-platform " ]
+check "files are in place" kernel_files_in_place "$r"
+check "depmod output is not shipped" [ ! -e "$r/usr/lib/modules/$KVER/modules.dep" ]
+check "rpm -V is clean" rpm --root "$r" -V kernel-ps5 kernel-ps5-core kernel-ps5-modules ps5-platform
+check "ps5-platform is protected" grep -qx ps5-platform "$r/etc/dnf/protected.d/ps5-platform.conf"
 
 echo "=== layering after the swap ==="
 base="$(newroot "$W"/ps5/*.rpm)"
@@ -98,12 +71,10 @@ layer() { # <package>: 0 installed, 99 installed with the stock kernel, else ref
     echo "$rc"
 }
 for p in needs-kernel needs-kernel-modules; do
-    check "$p installs without the stock kernel" "$(layer "$p")"
+    check "$p installs without the stock kernel" installs "$p"
 done
 for p in kmod-v4l2loopback akmods kernel kernel-core; do
-    rc="$(layer "$p")"
-    check "$p is refused" "$([ "$rc" != 0 ] && [ "$rc" != 99 ] && grep -q conflict "$W/layer-$p.log"; echo $?)"
-    [ "$rc" = 0 ] || [ "$rc" = 99 ] && sed 's/^/    /' "$W/layer-$p.log"
+    check "$p is refused" refused "$p"
 done
 
-exit $fail
+exit "$fail"

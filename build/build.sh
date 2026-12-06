@@ -28,10 +28,11 @@ use_homed_firstboot() {
 # Some bases' dracut config adds VM display drivers the PS5 kernel does not
 # build (debian-bootc), and dracut fails on a missing add_drivers module.
 keep_dracut_drivers_we_have() {
-    local kver m keep=
+    local kver m drivers keep=''
     kver="$(ps5_kver)"
-    for m in $(cat /usr/lib/dracut/dracut.conf.d/*.conf /etc/dracut.conf.d/*.conf 2>/dev/null |
-        sed -n 's/^[[:space:]]*add_drivers+=[[:space:]]*"\(.*\)"/\1/p'); do
+    mapfile -t drivers < <(sed -n 's/^[[:space:]]*add_drivers+=[[:space:]]*"\(.*\)"/\1/p' \
+        /usr/lib/dracut/dracut.conf.d/*.conf /etc/dracut.conf.d/*.conf 2>/dev/null | grep -o '[^[:space:]]\+')
+    for m in "${drivers[@]}"; do
         m="${m//-/_}"
         if find "/usr/lib/modules/$kver" -name "$m.ko*" -o -name "${m//_/-}.ko*" | grep -q . ||
             grep -qE "/(${m}|${m//_/-})\.ko\$" "/usr/lib/modules/$kver/modules.builtin" 2>/dev/null; then

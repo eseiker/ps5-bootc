@@ -1,30 +1,19 @@
 #!/bin/bash
-# kernel-pin-test.sh for the linux-ps5 .deb: in a throwaway Debian
-# container, offline, with stand-ins for the stock kernel from a local repo.
+# The linux-ps5 .deb with apt, offline, against stand-ins for the stock kernel.
 # Usage: sudo tests/kernel-pin-deb-test.sh
+# shellcheck disable=SC2329 # functions that check runs
 set -euo pipefail
-
-HERE="$(cd "$(dirname "$0")" && pwd)"
-ROOT="$(dirname "$HERE")"
-
-if [ "${1:-}" != --inside ]; then
-    PODMAN="${PODMAN:-podman}"
-    exec "$PODMAN" run --rm --platform linux/amd64 -v "$ROOT:/src:ro" \
-        "${TEST_IMAGE:-docker.io/library/debian:trixie}" \
-        bash /src/tests/kernel-pin-deb-test.sh --inside
-fi
+# shellcheck source=tests/lib.sh
+. "$(dirname "$0")/lib.sh"
+[ "${1:-}" = --inside ] || run_inside "${TEST_IMAGE:-docker.io/library/debian:trixie}"
 
 export DEBIAN_FRONTEND=noninteractive
-W="$(mktemp -d)"
+workdir
 chmod 755 "$W" # apt fetches as _apt
-trap 'rm -rf "$W"' EXIT
 STOCK=6.12.9-ia
-KVER=7.3.3-ps5
 
 echo "=== fake kernel tree ==="
-# shellcheck source=tests/fake-kernel.sh
-. "$HERE/fake-kernel.sh"
-fake_kernel "$W" "$KVER"
+fake_kernel "$W"
 RELEASE=1 bash "$ROOT/kernel/deb.sh" "$W/rootfs" "$W/ps5" >/dev/null
 
 echo "=== stand-in packages ==="
@@ -56,12 +45,14 @@ rm -f /etc/apt/sources.list.d/* /etc/apt/sources.list
 echo "deb [trusted=yes] file:$W/repo ./" > /etc/apt/sources.list.d/fake.list
 apt-get -qq update 2>/dev/null # warns about the missing compressed indexes
 
-fail=0
-check() { # <description> <condition result>
-    if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi
-}
 fakes() { dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' 2>/dev/null |
     awk '$1 == "ii" && $2 ~ /^(linux-|needs-)/ { print $2 }' | sort | tr '\n' ' '; }
+conffiles() { dpkg-query -W -f '${Conffiles}' linux-ps5 | grep -q /etc/ps5-bt-sync.conf; }
+apt_installs() { apt-get -qq install -y "$1" >/dev/null && [ "$(fakes)" = "$2" ]; }
+apt_refused() { # <package> <installed after>: not installed, for linux-ps5's conflict, and nothing else changed
+    ! apt-get -qq install -y "$1" >"$W/$1.log" 2>&1 &&
+        grep -q 'linux-ps5.* Conflicts' "$W/$1.log" && [ "$(fakes)" = "$2" ]
+}
 
 echo "=== build-time swap ==="
 apt-get -qq install -y linux-image-ia-x64v1 linux-modules-gpu needs-linux-image >/dev/null
@@ -69,23 +60,18 @@ apt-get -qq install -y linux-image-ia-x64v1 linux-modules-gpu needs-linux-image 
 apt-get -qq install -y "$W"/ps5/linux-ps5_*.deb >/dev/null
 got="$(fakes)"
 echo "installed: $got"
-check "swap leaves only the PS5 kernel and packages that need any kernel" \
-    "$([ "$got" = "linux-ps5 needs-linux-image " ]; echo $?)"
-check "files are in place" "$([ -f "/usr/lib/modules/$KVER/vmlinuz" ] &&
-    [ -f "/usr/lib/modules/$KVER/extra/ps5-iw620/moal.ko" ] &&
-    [ -f /usr/lib/ps5-boot/stage1.img ] &&
-    [ -x /usr/libexec/ps5/ps5-bt-quiet ] &&
-    [ ! -e "/usr/lib/modules/$STOCK" ]; echo $?)"
-check "depmod output is not shipped" "$([ ! -e "/usr/lib/modules/$KVER/modules.dep" ]; echo $?)"
-check "dpkg --verify is clean" "$(dpkg --verify linux-ps5; echo $?)"
-check "files in /etc are conffiles" "$(dpkg-query -W -f '${Conffiles}' linux-ps5 | grep -q /etc/ps5-bt-sync.conf; echo $?)"
+check "swap leaves only the PS5 kernel and packages that need any kernel" [ "$got" = "linux-ps5 needs-linux-image " ]
+check "files are in place" kernel_files_in_place ""
+check "the stock kernel is gone" [ ! -e "/usr/lib/modules/$STOCK" ]
+check "depmod output is not shipped" [ ! -e "/usr/lib/modules/$KVER/modules.dep" ]
+check "dpkg --verify is clean" dpkg --verify linux-ps5
+check "files in /etc are conffiles" conffiles
 
 echo "=== layering after the swap ==="
-check "needs-linux-image2 installs without a stock kernel" \
-    "$(apt-get -qq install -y needs-linux-image2 >/dev/null && [ "$(fakes)" = "linux-ps5 needs-linux-image needs-linux-image2 " ]; echo $?)"
+after="linux-ps5 needs-linux-image needs-linux-image2 "
+check "needs-linux-image2 installs without a stock kernel" apt_installs needs-linux-image2 "$after"
 for p in linux-image-amd64 linux-image-ia-x64v1; do
-    check "$p is refused" "$(! apt-get -qq install -y "$p" >"$W/$p.log" 2>&1 &&
-        grep -q 'linux-ps5.* Conflicts' "$W/$p.log" && [ "$(fakes)" = "linux-ps5 needs-linux-image needs-linux-image2 " ]; echo $?)"
+    check "$p is refused" apt_refused "$p" "$after"
 done
 
-exit $fail
+exit "$fail"
