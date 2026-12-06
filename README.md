@@ -28,9 +28,14 @@ initrd), and stage-1 kexecs the OS with UEFI still there:
 `/sys/firmware/efi`, `efibootmgr` and EFI variables, which persist in
 `/boot/psboot/ubootefi.var` on the root.
 
-Nothing is on the TV until a kernel's amdgpu is up, so until then the power
-LED shows the step the boot is at (`stage1/shim`, the PS5's part of psboot's
-U-Boot shim, through the Salina's ICC). In U-Boot: blue (preboot), white
+On a PS5 Slim the shim (`stage1/shim`, the PS5's part of psboot's U-Boot
+shim) lights the TV itself before U-Boot: it replays what spcie and amdgpu
+did in psboot's stage (`display-replay.txt`), draws the logo, and hands the
+screen to U-Boot, which leaves it as it is, then to psboot's kernel
+(`spcie.keep_display=1 amdgpu.seamless=1` added to its command line) and,
+through a BGRT, to the OS. `psboot.ps5.shim_display=0` turns it off. Until a
+picture is on, the power LED shows the step the boot is at (through the
+Salina's ICC). In U-Boot: blue (preboot), white
 (bootcmd), orange (ESP found), blue+white (blkmap created), blue+orange (ESP
 mapped), white+orange (EFI set up), all three (bootefi), off (no bootefi
 ran). Then in psboot-stub: blue (started), white (addons read), blue+white
@@ -299,7 +304,8 @@ ps5-bootc only packages other people's work:
 - [ps5-linux](https://github.com/ps5-linux) (theflow, c0w, resulknad and
   [contributors](https://github.com/ps5-linux/ps5-linux-loader#credits)):
   the kernel patches, image builder and helpers, IW620 driver, loader and
-  logo.
+  logo (the penguin in the boot logo, `stage1/shim/logo.svg`, with bootc's
+  container from [containers/common](https://github.com/containers/common/tree/main/logos)).
 - [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) by
   john-tornblom, [ps5-rust](https://github.com/neokuze/ps5-rust) by
   neokuze, and the Rust crates in `payload/Cargo.lock`.
