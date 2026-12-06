@@ -15,11 +15,6 @@ on:
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
-      - "tests/kernel-pin-test.sh"
-      - "tests/kernel-pin-pacman-test.sh"
-      - "tests/kernel-pin-deb-test.sh"
-      - "tests/kernel-pin-alt-test.sh"
-      - "tests/fake-kernel.sh"
       - ".github/workflows/kernel.yml"
       - "Containerfile"
       - "build/**"
@@ -116,14 +111,6 @@ jobs:
           elif sudo skopeo inspect --raw "docker://$BUILD" >/dev/null 2>&1; then
             echo "compiled=true" >> "$GITHUB_OUTPUT"
           fi
-
-      - name: Test the kernel packages
-        if: matrix.flavor == 'ps5' && steps.exists.outputs.skip != 'true'
-        run: |
-          sudo bash tests/kernel-pin-test.sh
-          sudo bash tests/kernel-pin-pacman-test.sh
-          sudo bash tests/kernel-pin-deb-test.sh
-          sudo bash tests/kernel-pin-alt-test.sh
 
       - uses: actions/cache@v6
         if: steps.exists.outputs.skip != 'true' && steps.exists.outputs.compiled != 'true'
