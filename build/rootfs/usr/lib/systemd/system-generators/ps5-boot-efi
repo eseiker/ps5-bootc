@@ -1,15 +1,23 @@
 #!/bin/sh
-# A mount for ps5boot.efi= (UUID=, PARTUUID=): the ESP on the root's disk,
-# else the FAT stage-1 started from. None when neither is there.
+# A mount for psboot.efi= (or ps5boot.efi=; UUID=, PARTUUID= or /dev/...): the
+# ESP on the root's disk, else the FAT stage-1 started from. None without it.
+set -f
 efi=
-for a in $(cat /proc/cmdline); do
-    case "$a" in ps5boot.efi=*) efi="${a#ps5boot.efi=}" ;; esac
+read -r cmdline < /proc/cmdline
+for a in $cmdline; do
+    case "$a" in psboot.efi=* | ps5boot.efi=*) efi="${a#*.efi=}" ;; esac
 done
 case "$efi" in
     UUID=*) what="/dev/disk/by-uuid/${efi#UUID=}" ;;
     PARTUUID=*) what="/dev/disk/by-partuuid/${efi#PARTUUID=}" ;;
     /dev/*) what="$efi" ;;
     *) exit 0 ;;
+esac
+case "$what" in
+    */ | *..* | *[!A-Za-z0-9/_.:+-]*)
+        echo "ps5-boot-efi: ignoring efi=, not a device path" >&2
+        exit 0
+        ;;
 esac
 # composefs images have an empty /boot (composefs-rs empties it), so no
 # /boot/efi: the ESP goes on /boot then, as systemd-gpt-auto-generator puts it.
