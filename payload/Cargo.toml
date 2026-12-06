@@ -15,6 +15,7 @@ ps5-std-rt = { path = "deps/ps5-rust/crates/ps5-std-rt" }
 ps5-bootc-common = { path = "../crates/ps5-bootc-common" }
 ps5-bootc-registry = { path = "../crates/ps5-bootc-registry" }
 ruzstd = "0.9.1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tiny_http = "0.12"
 ureq = { version = "3", default-features = false, features = ["rustls"] }

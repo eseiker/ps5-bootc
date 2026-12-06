@@ -1,5 +1,6 @@
 //! What the payload asks of PS5 OS.
-use crate::{PORT, log};
+use crate::config::PORT;
+use crate::log;
 use ps5::sys::{sceSystemServiceLaunchWebBrowser, sceUserServiceInitialize};
 
 #[link(name = "SceSystemService")]
