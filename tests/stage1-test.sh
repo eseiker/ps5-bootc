@@ -261,15 +261,21 @@ run "psboot.root=PARTUUID=${PUUID^^} psboot.wait=3"
 expect "PARTUUID=, any case" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 run "psboot.root=LABEL=ps5gpt$$ psboot.wait=3"
 expect "LABEL= falls back to PARTLABEL=" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+run "psboot.wait=1"
+expect "no root named, none by label: one by its partition type" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 run "psboot.root=LABEL=missing$$ psboot.wait=1"
-expect "no root by name: one by its partition type" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+if [ -e "$W/kexec.log" ]; then
+    echo "FAIL a named root that is missing: another booted"; fail=1
+else
+    echo "ok   a named root that is missing has no stand-in"
+fi
 # /boot on its own goes first.
 mkdir -p "$W/xboot/loader/entries"
 echo kernel-boot > "$W/xboot/vmlinuz-boot"
 echo initrd-boot > "$W/xboot/initramfs-boot.img"
 printf 'title boot\nversion 9\noptions root=PARTUUID=%s rw\nlinux /vmlinuz-boot\ninitrd /initramfs-boot.img\n' "$PUUID" > "$W/xboot/loader/entries/a.conf"
 mkfs.ext4 -q -d "$W/xboot" "${GPT}p2"
-run "psboot.root=LABEL=missing$$ psboot.wait=1"
+run "psboot.wait=1"
 expect "XBOOTLDR before root partitions" "/mnt/vmlinuz-boot"
 wipefs -q -a "${GPT}p2"
 wipefs -q -a "${GPT}p1"

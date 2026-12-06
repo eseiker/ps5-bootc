@@ -24,23 +24,6 @@ const DHCP_PAUSE: Duration = Duration::from_secs(3);
 const DHCP_TRIES: &str = "5";
 const DHCP_TIMEOUT: &str = "3";
 
-/// As psboot writes it: the SSID in hex, so any bytes; a 64-hex-digit key as it is (WPA2 only, SAE needs
-/// the passphrase); a passphrase of 8 to 63 characters quoted, which wpa_supplicant reads up to the last quote.
-fn wpa_conf(ssid: &str, psk: Option<&str>) -> Result<String, String> {
-    let ssid: String = ssid.bytes().map(|b| format!("{b:02x}")).collect();
-    let key = match psk {
-        None => "key_mgmt=NONE".to_string(),
-        Some(p) if p.len() == 64 && p.bytes().all(|b| b.is_ascii_hexdigit()) => {
-            format!("key_mgmt=WPA-PSK WPA-PSK-SHA256\n  psk={p}")
-        }
-        Some(p) if (8..=63).contains(&p.len()) && !p.bytes().any(|b| b.is_ascii_control()) => {
-            format!("key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE\n  ieee80211w=1\n  psk=\"{p}\"")
-        }
-        Some(_) => return Err("the passphrase is not 8 to 63 characters, nor a key of 64 hex digits".into()),
-    };
-    Ok(format!("network={{\n  ssid={ssid}\n  {key}\n}}\n"))
-}
-
 /// Readable by root only: it holds the passphrase.
 pub fn write_private(path: &str, text: &str) -> io::Result<()> {
     match fs::remove_file(path) {
@@ -69,7 +52,7 @@ pub fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>
     let is_wifi = |n: &String| Path::new(&format!("/sys/class/net/{n}/phy80211")).exists();
     let mut wifi = None;
     let configured = |s: &str| {
-        let conf = wpa_conf(s, psk)?;
+        let conf = psboot_net::wpa::network(s.as_bytes(), psk).map_err(|e| e.to_string())?;
         write_private(WPA_CONF, &conf).map_err(|e| format!("{WPA_CONF}: {e}"))
     };
     let joining = ssid.filter(|s| configured(s).map_err(|e| log(&format!("not joining the Wi-Fi {s}: {e}"))).is_ok());
@@ -155,22 +138,4 @@ pub fn dhcp_event(event: &str) {
     }
     let dns: String = var("dns").split_whitespace().map(|d| format!("nameserver {d}\n")).collect();
     let _ = fs::write("/etc/resolv.conf", dns);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wpa() {
-        assert_eq!(wpa_conf("a b", None).unwrap(), "network={\n  ssid=612062\n  key_mgmt=NONE\n}\n");
-        let pass = wpa_conf("x", Some("pass \"word\"")).unwrap();
-        assert!(pass.contains("\n  psk=\"pass \"word\"\"\n") && pass.contains(" SAE\n"), "{pass}");
-        let raw = wpa_conf("x", Some(&"aB".repeat(32))).unwrap();
-        assert!(raw.contains(&format!("\n  psk={}\n", "aB".repeat(32))) && !raw.contains("SAE"), "{raw}");
-        assert!(wpa_conf("x", Some("short")).is_err());
-        assert!(wpa_conf("x", Some(&"g".repeat(64))).is_err());
-        assert!(wpa_conf("x", Some("password\n}\nnetwork={")).is_err());
-        assert!(wpa_conf("x", Some("password\r")).is_err());
-    }
 }
