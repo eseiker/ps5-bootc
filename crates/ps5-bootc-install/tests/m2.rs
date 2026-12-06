@@ -133,6 +133,11 @@ fn m2() {
     .unwrap();
     let data = random(20 * MIB);
     fs::write(p("tree/data"), &data).unwrap();
+    // The image's kernel and stage-1, for the FAT partition.
+    fs::create_dir_all(p("tree/usr/lib/modules/7.0")).unwrap();
+    fs::create_dir_all(p("tree/usr/lib/ps5-boot")).unwrap();
+    fs::write(p("tree/usr/lib/modules/7.0/vmlinuz"), "new-kernel\n").unwrap();
+    fs::write(p("tree/usr/lib/ps5-boot/stage1.img"), "new-stage1\n").unwrap();
     cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "-L", "ps5root", "-d", "tree", "root.ext4", "64M"]);
     write_at(&p("disk.img"), 4 << 20, &fs::read(p("root.ext4")).unwrap());
     let reg = Registry::start(pipe(&w.0, "zstd", &["-q", "-T0", "-c"], &fs::read(p("disk.img")).unwrap()), None);
@@ -144,8 +149,7 @@ fn m2() {
     fs::write(p("efi/initrd.img"), "old-stage1\n").unwrap();
     // As it was spelled before psboot.root=.
     fs::write(p("efi/cmdline.txt"), "root=LABEL=ps5root rw ps5boot.root=LABEL=other console=tty0\r\n").unwrap();
-    fs::write(p("modules/vmlinuz"), "new-kernel\n").unwrap();
-    fs::write(p("stage1.img"), "new-stage1\n").unwrap();
+    fs::write(p("modules/vmlinuz"), "running-kernel\n").unwrap();
     let image = "ghcr.io/test/ps5-test:latest";
     let r = reg.url.as_str();
     let env = |part, efi, modules| {
@@ -154,13 +158,14 @@ fn m2() {
             ("PS5_BOOTC_INSTALL_PART", part),
             ("PS5_BOOTC_INSTALL_EFI", efi),
             ("PS5_BOOTC_INSTALL_MODULES", modules),
-            ("PS5_BOOTC_INSTALL_STAGE1", "stage1.img"),
         ]
     };
     let full = env("part.img", "efi", "modules");
 
+    // The image has no kernel config: the running kernel's.
     fs::write(p("modules/config"), "CONFIG_BLK_DEV_NVME=m\n").unwrap();
     assert!(!run(&w, &full, &["install", image, "--yes"]));
+    assert_eq!(fs::read_to_string(p("efi/bzImage")).unwrap(), "old-kernel\n");
     fs::write(p("modules/config"), "CONFIG_BLK_DEV_NVME=y\n").unwrap();
     assert!(run(&w, &full, &["install", image, "--yes"]));
     assert!(!reg.with(|s| s.cut), "the download was not cut");
@@ -195,6 +200,17 @@ fn m2() {
     assert!(entry.contains("options root=LABEL=ps5games rw"), "{entry}");
     assert!(efi(&w) == before);
     assert!(!run(&w, &env("part.img", "none", "/nonexistent"), &["install", image, "--yes", "--label", "a b"]));
+
+    eprintln!("=== the image's kernel config goes before the running kernel's ===");
+    fs::write(p("tree/usr/lib/modules/7.0/config"), "CONFIG_BLK_DEV_NVME=m\n").unwrap();
+    cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "-L", "ps5root", "-d", "tree", "root2.ext4", "64M"]);
+    fs::copy(p("disk.img"), p("disk2.img")).unwrap();
+    write_at(&p("disk2.img"), 4 << 20, &fs::read(p("root2.ext4")).unwrap());
+    let reg2 = Registry::start(pipe(&w.0, "zstd", &["-q", "-T0", "-c"], &fs::read(p("disk2.img")).unwrap()), None);
+    let mut full2 = full.clone();
+    full2[0].1 = reg2.url.as_str();
+    assert!(!run(&w, &full2, &["install", image, "--yes"]));
+    assert!(efi(&w) == before);
 
     eprintln!("=== install refuses an image that does not fit ===");
     sized(&p("small.img"), 32 << 20);

@@ -5,7 +5,7 @@ use crate::{Dev, Res, bootc, confirm, log, out, run, with_mounted};
 use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::filesystem::{EXT4, Filesystem, is_disk_image};
 use ps5_bootc_common::replace;
-use ps5_bootc_common::root::USB_ROOT;
+use ps5_bootc_common::root::{STAGE1, USB_ROOT};
 use ps5_bootc_registry::{Image, find, partition, write_partition};
 use std::fs;
 use std::io::Read;
@@ -102,6 +102,17 @@ pub fn image_root(dir: &Path) -> Res<PathBuf> {
         .map(|d| d.path())
         .find(|p| p.is_dir())
         .ok_or_else(|| "no deployment in the new root".into())
+}
+
+/// The image's kernel directory, usr/lib/modules/<version> with its vmlinuz, and its stage-1, in the
+/// deployment under dir.
+pub fn image_boot(dir: &Path) -> Res<(PathBuf, PathBuf)> {
+    let deploy = image_root(dir)?;
+    let modules = deploy.join("usr/lib/modules");
+    let kernels = fs::read_dir(&modules).into_iter().flatten().flatten().map(|k| k.path());
+    let kdir = kernels.into_iter().find(|k| k.join("vmlinuz").exists());
+    let kdir = kdir.ok_or_else(|| format!("no kernel in {}", modules.display()))?;
+    Ok((kdir, deploy.join(STAGE1)))
 }
 
 fn fix_entries(dir: &Path, label: &str) -> Res {
