@@ -174,6 +174,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs sfdisk"]
     fn grows_to_the_end() {
         let img = std::env::temp_dir().join(format!("ps5-grow-{}.img", std::process::id()));
         fs::File::create(&img).unwrap().set_len(69 << 20).unwrap();

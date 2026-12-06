@@ -71,10 +71,10 @@ pub fn run(root: &str) -> Res {
             None
         }
     };
-    if let Some(t) = get(conf, "time").filter(|t| t.parse().is_ok_and(|t: u64| now() < t)) {
-        if let Ok(o) = Command::new("date").args(["-u", "-s", &format!("@{t}")]).output() {
-            log(&format!("clock set to {}", String::from_utf8_lossy(&o.stdout).trim()));
-        }
+    if let Some(t) = get(conf, "time").filter(|t| t.parse().is_ok_and(|t: u64| now() < t))
+        && let Ok(o) = Command::new("date").args(["-u", "-s", &format!("@{t}")]).output()
+    {
+        log(&format!("clock set to {}", String::from_utf8_lossy(&o.stdout).trim()));
     }
     let handed = handed_wifi();
     let (ssid, psk) = match get(conf, "wifi_ssid") {
