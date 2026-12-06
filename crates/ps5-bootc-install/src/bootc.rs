@@ -8,7 +8,7 @@ use ps5_bootc_common::dev_name;
 use ps5_bootc_common::filesystem::Filesystem;
 use ps5_bootc_common::mounts::mount_points;
 use ps5_bootc_common::root::EFI_MOUNT;
-use ps5_bootc_registry::{Image, find_layer};
+use ps5_bootc_registry::{checked, find_layer};
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read};
@@ -58,14 +58,14 @@ fn unpack(r: impl Read, dir: &Path) -> io::Result<()> {
     a.unpack(dir)
 }
 
+/// The runtime into dir, by way of a file beside it: unpacked as root only once its digest is checked.
 fn fetch(runtime: &str, dir: &Path) -> Res {
     log(&format!("getting the installer runtime {runtime}"));
     let blob = find_layer(runtime)?;
-    let mut img = Image::new(&blob);
-    img.src.show = None;
-    unpack(&mut img, dir).map_err(|e| format!("{runtime}: {e}"))?;
-    io::copy(&mut img, &mut io::sink()).map_err(|e| format!("{runtime}: {e}"))?;
-    img.src.verify().map_err(|e| format!("{runtime}: {e}"))
+    let packed = dir.with_extension("tar.zst");
+    let r = checked(&blob, &packed).and_then(|tar| unpack(tar, dir).map_err(|e| e.to_string()));
+    let _ = fs::remove_file(&packed);
+    r.map_err(|e| format!("{runtime}: {e}"))
 }
 
 /// Runs cmd chrooted into the runtime, logging its output as it comes.
