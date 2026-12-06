@@ -28,8 +28,9 @@ entries (`/boot/psboot`, or the top of an ESP mounted as /boot).
 
 A deployment's boots are counted as systemd-boot counts them: at the
 shutdown after `bootc upgrade`, the new deployment's entry gets 3 tries
-(`ostree-2+3.conf`; `psboot.ps5.boot_tries=` on the OS's command line
-changes it, `0` turns it off), stage-1 takes one off at each boot, and
+(`ostree-2+3.conf`; `psboot.ps5.boot_tries=` on the OS's command line or
+`/etc/kernel/tries` changes it, `0` turns it off), stage-1 takes one off at
+each boot, and
 `ps5-bootc-bless.service` takes the counter off once `boot-complete.target`
 is reached. Three boots that never get there and stage-1 boots the previous
 deployment first. Executables in `/etc/ps5-bootc/health.d` (or
