@@ -104,6 +104,8 @@ struct Reinstall {
 #[serde(default, deny_unknown_fields)]
 struct DataBoot {
     install: bool,
+    /// The user was told that the installer erases the M.2 SSD, games and apps too.
+    erase_ok: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -152,9 +154,12 @@ pub fn handle(mut req: Request) {
         (Method::Post, "/api/reinstall") => with(&mut req, |r: Reinstall| {
             start(Job::Reinstall, move || disk::reinstall(&images::normalize(&r.image), &r.filesystem, &r.backend))
         }),
-        (Method::Post, "/api/data-boot") => {
-            with(&mut req, |d: DataBoot| start(Job::DataBoot, move || databoot::run(d.install)))
-        }
+        (Method::Post, "/api/data-boot") => with(&mut req, |d: DataBoot| {
+            if d.install && !d.erase_ok {
+                return json_reply(400, json!({ "error": "the installer erases the M.2 SSD: erase_ok is needed" }));
+            }
+            start(Job::DataBoot, move || databoot::run(d.install))
+        }),
         (Method::Post, "/api/boot-files") => {
             with(&mut req, |b: BootFiles| start(Job::BootFiles, move || databoot::update(&b.reference)))
         }
