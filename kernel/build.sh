@@ -8,7 +8,9 @@ ROOT="$(dirname "$HERE")"
 W="$(mkdir -p "${1:-$ROOT/work/kernel}" && cd "${1:-$ROOT/work/kernel}" && pwd)"
 
 UPSTREAM_REPO="${UPSTREAM_REPO:-https://github.com/ps5-linux/ps5-linux-image.git}"
-UPSTREAM_REF="${UPSTREAM_REF:-main}"
+# A commit, bumped by hand: the kernel-builder and, from its build_image.sh, PATCHES_REF.
+# kernel.yml reads it from this line.
+UPSTREAM_REF="${UPSTREAM_REF:-b2c8533273b28a340125376575710fbd3a95e120}"
 PATCHES_REPO="${PATCHES_REPO:-https://github.com/ps5-linux/ps5-linux-patches.git}"
 LINUX_REPO="${LINUX_REPO:-https://github.com/gregkh/linux.git}"
 KERNEL_IMAGE="${KERNEL_IMAGE:-localhost/ps5-kernel}"

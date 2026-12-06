@@ -1,6 +1,7 @@
 name: kernel
 
 # Builds ps5-kernel(-ogc) when its inputs change; compiles only when the "sources" hash below changes.
+# ps5-linux-image is the commit in kernel/build.sh; daily runs pick up only a new Bazzite (OGC) kernel.
 
 on:
   schedule:
@@ -21,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       patches_ref:
-        description: ps5-linux-patches ref (empty = the one ps5-linux-image main pins)
+        description: ps5-linux-patches ref (empty = the one the ps5-linux-image commit in kernel/build.sh pins)
         required: false
       force:
         description: rebuild even if the image for this ref exists
@@ -64,7 +65,9 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           ref="$REF"
           if [ -z "$ref" ]; then
-            ref="$(curl -fsSL https://raw.githubusercontent.com/ps5-linux/ps5-linux-image/main/build_image.sh |
+            upstream="$(sed -nE 's/^UPSTREAM_REF="\$\{UPSTREAM_REF:-([0-9a-f]{40})\}"$/\1/p' kernel/build.sh)"
+            [ -n "$upstream" ] || { echo "::error::no UPSTREAM_REF commit in kernel/build.sh"; exit 1; }
+            ref="$(curl -fsSL "https://raw.githubusercontent.com/ps5-linux/ps5-linux-image/$upstream/build_image.sh" |
               sed -nE 's/^PATCHES_REF="([^"]+)".*/\1/p')"
           fi
           [ -n "$ref" ]
