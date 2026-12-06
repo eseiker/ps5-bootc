@@ -1,8 +1,6 @@
 name: kernel
 
-# Builds ps5-kernel(-ogc) when their inputs change, then starts images. The kernel is compiled only when
-# its sources change (ps5-linux-patches ref, OGC tag, kernel/patches, bootc.config, ogc/, build.sh);
-# otherwise the last compiled one (ps5-kernel(-ogc)-build) is packaged again with this tree's stage-1.
+# Builds ps5-kernel(-ogc) when its inputs change; compiles only when the "sources" hash below changes.
 
 on:
   schedule:
