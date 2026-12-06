@@ -2,7 +2,9 @@
 //! their GPT. Never the SSD or the flash.
 use crate::registry::{Blob, Image, partition, write_partition};
 use crate::{log, sys};
+use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::cmdline;
+use ps5_bootc_common::filesystem::{EXT4, Filesystem, is_disk_image};
 use ps5_bootc_common::probe::{PROBE, fs_in, probe};
 use ps5_bootc_common::root::{Disks, USB_ROOT};
 use std::fs::{File, OpenOptions};
@@ -60,7 +62,7 @@ fn what(dev: &Path) -> Option<&'static str> {
     if b.starts_with(PENDING) {
         return Some("pending");
     }
-    Some(fs_in(&b).filter(|f| ["ext4", "btrfs", "xfs"].contains(&f.kind)).map_or("none", |f| f.kind))
+    Some(fs_in(&b).filter(|f| Filesystem::named(f.kind).is_ok()).map_or("none", |f| f.kind))
 }
 
 /// A file system labelled ps5root or one reinstall() emptied; else the
@@ -118,15 +120,10 @@ pub fn reinstall(image: &str, fs: &str, backend: &str) -> Result<(), String> {
             log(&format!("cannot save {LAST}: {e}"));
         }
     }
-    let fs = match fs {
-        "" => "ext4",
-        "ext4" | "btrfs" | "xfs" => fs,
-        _ => return Err(format!("filesystem {fs}: ext4, btrfs or xfs")),
-    };
-    match backend {
-        "" | "ostree" if fs == "ext4" => {}
-        "" | "ostree" | "composefs" => return in_linux(&root, &image, fs, backend),
-        _ => return Err(format!("backend {backend}: ostree or composefs")),
+    let fs = if fs.is_empty() { &EXT4 } else { Filesystem::named(fs)? };
+    let backend = if backend.is_empty() { Backend::default() } else { backend.parse()? };
+    if !is_disk_image(fs, backend) {
+        return in_linux(&root, &image, fs.name, backend.name());
     }
     let mut img = Image::new(&blob);
     let mut gpt = vec![0; 1 << 20];
