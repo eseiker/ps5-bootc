@@ -117,7 +117,7 @@ fn same(a: &Path, am: &fs::Metadata, b: &Path, bm: &fs::Metadata) -> bool {
     am.is_file() && am.len() == bm.len() && fs::read(a).ok() == fs::read(b).ok()
 }
 
-/// Gives new, a fresh deployment's /etc, what old changed against base.
+/// Applies to new, the new deployment's /etc, what old, the old one's /etc, changed against base, its /usr/etc.
 fn carry_etc(old: &Path, base: &Path, new: &Path) -> Res {
     let (copy, delete) = etc_changes(old, base).map_err(|e| format!("/etc changes: {e}"))?;
     log(&format!("/etc: {} changed or added, {} deleted", copy.len(), delete.len()));
@@ -402,10 +402,9 @@ fn migrate(rt: &Path, image: Option<&str>, root: &str, esp: &str, r: &Root) -> R
         log("/var: the old install's, moved");
     }
     unsafe { libc::sync() };
-    log("done. Run the ps5-bootc payload's \"Keep the Linux on the M.2 SSD\" once in PS5 OS, so");
-    log("/data has the current psboot, take the USB drive out and start Linux. When it works:");
-    log("  sudo ps5-bootc-install migrate --finish");
-    log("If it does not, boot from the USB drive and run: sudo ps5-bootc-install migrate --rollback");
+    log("done: run the payload's \"Keep the Linux on the M.2 SSD\" in PS5 OS, then start Linux without the USB drive");
+    log("when it works, run: sudo ps5-bootc-install migrate --finish");
+    log("if it does not, start from the USB drive and run: sudo ps5-bootc-install migrate --rollback");
     Ok(())
 }
 

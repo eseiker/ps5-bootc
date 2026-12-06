@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 const DIR: &str = "/run/ps5-install-runtime";
 const FS_IOC_SETFSLABEL: libc::Ioctl = 0x4100_9432;
+const WATCH_INTERVAL: Duration = Duration::from_secs(20);
 
 fn mounts_under(dir: &Path) -> Vec<PathBuf> {
     mount_points().into_iter().filter(|p| p.starts_with(dir)).collect()
@@ -67,7 +68,7 @@ fn fetch(runtime: &str, dir: &Path) -> Res {
     img.src.verify().map_err(|e| format!("{runtime}: {e}"))
 }
 
-/// cmd in the runtime, its output in the log as it comes.
+/// Runs cmd chrooted into the runtime, logging its output as it comes.
 pub fn inside(root: &Path, cmd: &str, args: &[&str]) -> Res {
     match inside_code(root, cmd, args)? {
         0 => Ok(()),
@@ -75,7 +76,7 @@ pub fn inside(root: &Path, cmd: &str, args: &[&str]) -> Res {
     }
 }
 
-/// [`inside`], its exit status.
+/// Like [`inside`], but returns the exit status instead of failing on one that is not 0.
 pub fn inside_code(root: &Path, cmd: &str, args: &[&str]) -> Res<i32> {
     let dir = CString::new(root.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     let mut c = Command::new(cmd);
@@ -119,9 +120,8 @@ fn written(part: &str) -> u64 {
     stat.and_then(|s| s.split_whitespace().nth(6)?.parse::<u64>().ok()).map_or(0, |s| s * 512)
 }
 
-/// bootc says nothing while it pulls off a terminal: what came in and went
-/// onto part, every 20 s while f runs, with the rates since the last time.
-/// Nothing says how much bootc will write: the registry has the compressed size only.
+/// Logs what was downloaded and written to part every WATCH_INTERVAL while f runs: bootc prints no progress
+/// without a terminal. The registry knows only the compressed size, so the write has no total.
 fn watch<T>(image: &str, part: &str, f: impl FnOnce() -> T) -> T {
     let total = ps5_bootc_registry::size(image).ok().filter(|&t| t > 0);
     let (tx, rx) = mpsc::channel::<()>();
@@ -129,7 +129,7 @@ fn watch<T>(image: &str, part: &str, f: impl FnOnce() -> T) -> T {
     let t = thread::spawn(move || {
         let (r0, w0) = (received(), written(&part));
         let (mut last, mut at) = ((0, 0), Instant::now());
-        while rx.recv_timeout(Duration::from_secs(20)) == Err(RecvTimeoutError::Timeout) {
+        while rx.recv_timeout(WATCH_INTERVAL) == Err(RecvTimeoutError::Timeout) {
             let (r, w) = (received().saturating_sub(r0), written(&part).saturating_sub(w0));
             let s = at.elapsed().as_secs_f64() * (1 << 20) as f64;
             let rate = |now: u64, then: u64| now.saturating_sub(then) as f64 / s;
@@ -193,8 +193,7 @@ pub fn with_runtime(runtime: &str, f: impl FnOnce(&Path) -> Res) -> Res {
             run("mount", &[&how[..], &[&*at.to_string_lossy()]].concat(), 0)?;
             make_private(&at)?;
         }
-        // bootc binds these from PID 1's root unless they are already the same
-        // file system there: stage-1, whose root holds the runtime too, has none.
+        // bootc bind-mounts these from PID 1's root, which in stage-1 does not have them.
         for d in ["/var/lib/containers", "/var/tmp", "/run/udev"] {
             fs::create_dir_all(d).map_err(|e| format!("{d}: {e}"))?;
         }
@@ -207,9 +206,8 @@ pub fn with_runtime(runtime: &str, f: impl FnOnce(&Path) -> Res) -> Res {
     r.and(c)
 }
 
-/// root's file system on part with image on it, labelled once installed;
-/// then runs with it mounted, or for composefs its deployment. esp: a FAT
-/// to make first, where the composefs backend puts kernels and entries.
+/// Makes root's file system on part, and a FAT on esp when given, installs image with bootc and labels the
+/// root; then runs then on it, mounted, or on its deployment for composefs.
 pub fn install(image: &str, part: &str, esp: Option<&str>, r: &Root, then: impl FnOnce(&Path) -> Res) -> Res {
     with_runtime(&r.runtime, |root| {
         if let Some(esp) = esp {
@@ -237,13 +235,13 @@ pub fn mount_target(root: &Path, part: &str, fs: &Filesystem) -> Res<PathBuf> {
     Ok(target)
 }
 
-/// bootc install to-filesystem of image onto part, mounted at the runtime's
-/// /target; labels it, then runs then as [`install`] says.
+/// Installs image with bootc onto part, mounted at the runtime's /target, labels it and runs then as
+/// [`install`] says.
 pub fn deploy(root: &Path, image: &str, part: &str, r: &Root, then: impl FnOnce(&Path) -> Res) -> Res {
     let label = r.label.as_str();
     let target = root.join("target");
     let t = target.to_string_lossy().into_owned();
-    // What udev would know of the M.2 SSD's partitions, file systems made: bootc finds the ESP with lsblk.
+    // bootc finds the ESP with lsblk, which reads udev's database; udev cannot read the M.2 SSD's GPT.
     if let Some(name) = dev_name(part) {
         ps5_bootc_common::udev::write_db(root, &name).map_err(|e| format!("udev database: {e}"))?;
     }
@@ -274,7 +272,7 @@ pub fn deploy(root: &Path, image: &str, part: &str, r: &Root, then: impl FnOnce(
             done?;
         }
         Backend::Ostree => {
-            // boot-efi.mount's mount point, as make-disk.sh.
+            // boot-efi.mount's mount point, as in the disk images.
             fs::create_dir_all(target.join(EFI_MOUNT)).map_err(|e| format!("{EFI_MOUNT}: {e}"))?;
             then(&target)?;
         }
