@@ -10,83 +10,66 @@ any bootc system.
 
 ## How it boots
 
-The PS5 loader starts `bzImage`, `initrd.img` and `cmdline.txt` from a FAT
-partition and knows nothing about bootc. So the FAT holds a fixed stage-1:
-the PS5 kernel and a small initramfs with `ps5boot`, which finds the root,
-picks a BLS entry and kexecs into it. `ps5boot` is
-[psboot](https://github.com/eseiker/psboot) with the PS5's part on top
-(`crates/ps5boot`): it reads BLS entries and unified kernel images, finds
-roots on LVM and in LUKS volumes, and under Secure Boot boots only kernels
-signed by a key the kernel trusts; its README has the details.
-
-The PS5 has no UEFI, so the FAT's `bzImage` is U-Boot and
-`EFI/BOOT/BOOTX64.EFI` a UKI of the kernel and stage-1 (psboot.efi), where a
-PC's UEFI and `bootctl` look for it; the loader takes it when there is no
-`initrd.img` beside `bzImage` (the installer's). The OS then has `/sys/firmware/efi`,
-`efibootmgr` and EFI variables, kept in `psboot/ubootefi.var` next to the
-entries (`/boot/psboot`, or the top of an ESP mounted as /boot).
-
-A deployment's boots are counted as systemd-boot counts them: at the
-shutdown after `bootc upgrade`, the new deployment's entry gets 3 tries
-(`ostree-2+3.conf`; `psboot.ps5.boot_tries=` on the OS's command line or
-`/etc/kernel/tries` changes it, `0` turns it off), stage-1 takes one off at
-each boot, and
-`ps5-bootc-bless.service` takes the counter off once `boot-complete.target`
-is reached. Three boots that never get there and stage-1 boots the previous
-deployment first. Executables in `/etc/ps5-bootc/health.d` (or
-`/usr/lib/ps5-bootc/health.d`) run before `boot-complete.target`; one that
-fails, or is not done after 90 s, keeps the boot from counting as good.
-Nothing reboots on its own.
-
-Once a boot of the default deployment is good, the FAT's `bzImage` and UKI
-are rewritten from it, as a bootloader update would, when they are the
-previous default's. A test build placed there stays, and `/data` is out
-of reach: Linux cannot write it. On a PS5, an ESP without the loader's files
-(the M.2 SSD's) gets the UKI as `EFI/BOOT/BOOTX64.EFI` too, over the
-systemd-boot that bootc's composefs backend puts there, which the PS5 never
-runs.
-
-On a PS5 Slim the shim (`stage1/shim`) lights the TV before U-Boot and
-hands the picture on to stage-1 and the OS; `psboot.ps5.shim_display=0`
-turns it off. The OS takes the menu's picture over without a modeset
-(stage-1's `psboot.ps5.keep_display=1` by default; `=0` in `cmdline.txt`
-turns it off). Until a picture is on, the power LED shows the boot step. In
-U-Boot: blue (preboot), white (bootcmd), orange (ESP found), blue+white
-(blkmap created), blue+orange (ESP mapped), white+orange (EFI set up), all
-three (bootefi), off (no bootefi ran). Then in psboot-stub: blue (started),
-white (addons read), blue+white (loading the kernel), orange (loaded),
-blue+orange (starting it), white+orange (it did not start). A hang keeps
-the colour of the last step.
-
-Stage-1 shows a boot menu on the TV: every root's entries, the default one
-highlighted, booting it after 8 s without input. Arrows (keyboard or
-d-pad) choose; Enter, cross or options boot; `e` or triangle edits the
-entry for one start; `c` or square opens psboot's command line; the last
-item reboots into the PS5 OS. A mouse or touchpad (the DualSense's too)
-points and clicks. A DualSense works by cable, or by Bluetooth when it is
-paired in the PS5 OS or in Linux.
+The PS5 loader starts `bzImage` with `cmdline.txt` from a FAT partition and
+knows nothing about bootc or UEFI. So the FAT's `bzImage` is U-Boot and
+`EFI/BOOT/BOOTX64.EFI` a UKI of the PS5 kernel and stage-1: `ps5boot`,
+which is [psboot](https://github.com/eseiker/psboot) with the PS5's part on
+top (`crates/ps5boot`). It finds the root, shows a boot menu and kexecs the
+BLS entry picked; psboot's README has what it boots and how. The OS gets
+`/sys/firmware/efi`, `efibootmgr` and EFI variables, kept in
+`psboot/ubootefi.var` next to the entries.
 
 ```
 p2 FAT  "boot"     bzImage (U-Boot), EFI/BOOT/BOOTX64.EFI (UKI: kernel + stage-1), cmdline.txt, vram.txt
 p1 ext4 "ps5root"  bootc root (btrfs or xfs when the installer made it)
 ```
 
-The FAT is mounted at `/boot/efi`; updates never touch it. Keep
-`cmdline.txt`: without it the loader falls back to its built-in command
-line. In it:
+The menu shows every root's entries and boots the default one after 8 s.
+Arrows or d-pad choose; Enter, cross or options boot; `e` or triangle edits
+the entry for one start; `c` or square opens psboot's command line; the
+last item reboots into the PS5 OS. A mouse or touchpad points and clicks. A
+DualSense works by cable, or by Bluetooth when it is paired in the PS5 OS
+or in Linux.
 
-- `psboot.entry=` picks the BLS entry by an id from
-  `ps5boot-entries.txt` (its file name, or the deployment's, which stays
-  the same across updates). An id that is gone boots the default entry. No menu shows
-  with it.
+On a PS5 Slim the shim (`stage1/shim`) lights the TV before U-Boot, in the
+TV's preferred mode, and the picture is handed on to stage-1 and the OS
+without a modeset. `psboot.ps5.shim_display=0` in `cmdline.txt` turns that
+off, `psboot.ps5.shim_mode=1080p60` (or `1080p120`, `1440p60`, `2160p60`)
+sets the mode, `psboot.ps5.keep_display=0` lets the OS set its own. Until a
+picture is on, the power LED shows the boot's step. In U-Boot: blue
+(preboot), white (bootcmd), orange (ESP found), blue+white (blkmap
+created), blue+orange (ESP mapped), white+orange (EFI set up), all three
+(bootefi), off (no bootefi ran). Then in psboot-stub: blue (started), white
+(addons read), blue+white (loading the kernel), orange (loaded),
+blue+orange (starting it), white+orange (it did not start). A hang keeps
+the last step's colour.
+
+A new deployment gets 3 tries, as with systemd-boot: stage-1 takes one off
+at each boot and `ps5-bootc-bless.service` clears the counter at
+`boot-complete.target`; after three boots that never get there the previous
+deployment boots first. `psboot.ps5.boot_tries=` on the OS's command line
+or `/etc/kernel/tries` changes the number (`0`: off). Executables in
+`/etc/ps5-bootc/health.d` or `/usr/lib/ps5-bootc/health.d` run before
+`boot-complete.target`; one that fails, or is not done after 90 s, keeps
+the boot from counting as good. Nothing reboots on its own. After a good
+boot of the default deployment the FAT's `bzImage` and UKI are rewritten
+from it when they are the previous default's (a test build placed there
+stays; `/data` Linux cannot write), and on a PS5 the M.2 SSD's ESP gets the
+UKI as `EFI/BOOT/BOOTX64.EFI`, over bootc's systemd-boot.
+
+The FAT is mounted at `/boot/efi`. Keep `cmdline.txt`: without it the
+loader falls back to its built-in command line. In it:
+
 - `psboot.root=` names the root: `LABEL=`, `UUID=`, `PARTLABEL=`,
   `PARTUUID=` or `/dev/...` (default `LABEL=ps5root`, after 10 s
   `LABEL=ps5root-m2`). A root without entries boots the XBOOTLDR or ESP on
   its disk that has them (the composefs backend). A named root that is
   missing after 30 s stops the boot; without one, stage-1 then boots the
-  first GPT partition that has BLS entries, USB drives before the SSD. With
-  the installer's settings it waits 10 s for their root, then runs the
-  installer.
+  first GPT partition that has BLS entries, USB drives before the SSD.
+- `psboot.entry=` boots the BLS entry with that id (its file name, or the
+  deployment's, which stays the same across updates; both are in
+  `ps5boot-entries.txt` on the FAT) without a menu. An id that is gone
+  boots the default entry.
 - `psboot.menu=` sets the menu's countdown in seconds; `0`: no menu.
 - `psboot.ui=text`: the menu as text on the console.
 - `psboot.shell` opens a shell in stage-1 (serial console only).
@@ -97,23 +80,19 @@ line. In it:
 
 The older `ps5boot.<key>` spelling is still read.
 
-At each start stage-1 writes every root's entries to
-`ps5boot-entries.txt` on the FAT. The payload's Start Linux offers them,
-and passes its pick as `psboot.root=` and `psboot.entry=` for that start
-only.
-
 Reboots kexec into stage-1, so they stay in Linux; `sudo systemctl reboot
-ps5` is a firmware reboot, back to the PS5 OS. `entry=`, `root=` and
-`menu=` after `systemctl reboot` count for that start, e.g. `sudo systemctl
-reboot entry=ostree-1` boots that entry.
+ps5` goes back to the PS5 OS. `entry=`, `root=` and `menu=` after
+`systemctl reboot` count for that start: `sudo systemctl reboot
+entry=ostree-1`.
 
-The loader (`ps5-linux-loader.elf`) is built daily from upstream main with
-`payload/loader`'s patches. The `ps5-bootc` payload has it built in and
-hands Linux the Bluetooth pairings, the PS5 OS's Wi-Fi networks and the
-Wi-Fi/GPU firmware. It starts the loader from a web UI in the PS5 browser
-(also at `http://<PS5>:8085/`), which also reinstalls the USB drive, sets
-up booting without one and edits `cmdline.txt`; see
-[payload](payload/README.md). Both are on Pages; add
+The `ps5-bootc` payload starts Linux from a web UI in the PS5 browser (also
+at `http://<PS5>:8085/`), which also reinstalls the USB drive, sets up
+booting without one and edits `cmdline.txt`; see
+[payload](payload/README.md). It has the loader built in,
+[ps5-linux-loader](https://github.com/ps5-linux/ps5-linux-loader) at the
+commit `.github/workflows/loader.yml` pins with `payload/loader`'s patches,
+and hands Linux the Bluetooth pairings, the PS5 OS's Wi-Fi networks and the
+Wi-Fi/GPU firmware. It is on Pages: add
 `https://<owner>.github.io/ps5-bootc/payloads.json` to
 [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager) under
 Settings → Manage Sources.
@@ -122,16 +101,17 @@ Settings → Manage Sources.
 
 Each entry in [`.github/images.json`](.github/images.json) is built as
 `ghcr.io/<owner>/ps5-<name>:latest` from its `base`, all of them after
-every run of the kernel workflow (daily, and on pushes to main that touch
-the build), even when the kernel did not change. The `per_release` entries
-(BlueBuild) are built for the two newest Fedora releases as `:<release>`, the newest also as `:latest`; move on with `bootc switch ghcr.io/<owner>/ps5-<name>:<release>`.
+every run of the kernel workflow that succeeds (daily, and on pushes to
+main that touch the build), even when the kernel did not change. The
+`per_release` entries (BlueBuild) are built for the two newest Fedora
+releases as `:<release>`, the newest also as `:latest`; move on with
+`bootc switch ghcr.io/<owner>/ps5-<name>:<release>`.
 
 The PS5 layer (`Containerfile`, `build/`) swaps in the PS5 kernel and adds
 kernel arguments, warm reboot and the Wi-Fi/Bluetooth helpers. The PS5
-packages conflict with every other kernel, so the package manager never
-pulls the stock one back in (dnf drops akmods built for it). Fedora and EL
-images get `kernel-ps5*` and `ps5-platform` RPMs, Arch and Debian one
-`linux-ps5` package, ALT `kernel-image-ps5`, which is essential to apm.
+packages (`kernel-ps5*` and `ps5-platform` RPMs, `linux-ps5` on Arch and
+Debian, `kernel-image-ps5` on ALT) conflict with every other kernel, so the
+package manager never pulls the stock one back in.
 
 Arch and Debian have no desktop (wired network and SSH). Where the base has
 no first-boot setup (Arch, Debian, ALT's Onyx), systemd-homed asks for the
@@ -154,38 +134,29 @@ Anaconda's `initial-setup` where the desktop has none (all of Bazzite).
 ### Reinstall from the PS5
 
 In the `ps5-bootc` payload, Install Linux → USB drive writes the newest disk
-image of the image the USB drive follows, or another one, onto the USB drive.
-**It erases the Linux install on the USB drive.** For a btrfs or xfs root
-it only empties the drive's root and sets up the installer: the next start
-of Linux installs the image (needs the network, as below).
+image of the image the USB drive follows, or another one. **It erases the
+Linux install on the USB drive.** For a btrfs or xfs root it empties the
+drive's root and sets up the installer: the next start of Linux installs
+the image (needs the network, as below).
 
-### btrfs and xfs
+### btrfs, xfs and the composefs backend
 
-Disk images are ext4. The installer (`ps5-bootc-install`, also what stage-1
-runs) can make the root btrfs or xfs instead, as `bootc install` does:
-it gets a small runtime (`ghcr.io/<owner>/ps5-install-runtime`: Fedora,
-bootc, mkfs) into RAM and runs `bootc install to-filesystem` there, which
-pulls the image itself straight onto the disk. btrfs gets
-`compress=zstd:1`. `runtime=` in the payload's `/data/ps5-bootc.conf` (or `PS5_BOOTC_INSTALL_RUNTIME`)
-picks another runtime, e.g. a pull request's `:pr-<n>`.
+Disk images are ext4 on bootc's ostree backend. The installer
+(`ps5-bootc-install`, also what stage-1 runs) makes other roots as `bootc
+install to-filesystem` does, from a small runtime it gets into RAM
+(`ghcr.io/<owner>/ps5-install-runtime`; `runtime=` in the payload's
+`/data/ps5-bootc.conf` or `PS5_BOOTC_INSTALL_RUNTIME` picks another, e.g. a
+pull request's `:pr-<n>`):
 
-### composefs backend
-
-Installs use bootc's ostree backend. The payload's Advanced → bootc backend
-(or `--backend composefs`, `backend=` in `/data/ps5-bootc.conf`) picks the
-composefs backend instead, on any of the file systems: the installer runs
-`bootc install to-filesystem --composefs-backend --bootloader=systemd`, which
-puts the kernels and entries on the ESP of the root's disk (the USB drive's
-FAT, or the M.2 SSD's below); ext4 gets fs-verity. Stage-1 boots the ESP next
-to a root that has no entries of its own. Images carry systemd-boot and
-bootc's dracut module for it. libblkid cannot read the M.2 SSD's GPT, so
-`ps5-bootc-install udev` gives udev (a rule in the images) and the
-installer's lsblk the partition types bootc finds the ESP by.
-
-The root's label is `ps5root` on the USB drive and `ps5root-m2` on the SSD
-unless `--label` or `label=` in `/data/ps5-bootc.conf` names another (up to 16
-characters on ext4, 12 on xfs); the installer then points `psboot.root=`
-in `cmdline.txt` at it.
+- `--filesystem btrfs` (with `compress=zstd:1`) or `xfs`; in the payload,
+  the file system under Install Linux.
+- `--backend composefs` (`backend=` in `/data/ps5-bootc.conf`, the
+  payload's Advanced → bootc backend), on any of the file systems: the
+  kernels and entries go on the ESP of the root's disk (the USB drive's
+  FAT, or the M.2 SSD's below), and ext4 gets fs-verity.
+- `--label` (`label=`): the root's label, `ps5root` on the USB drive and
+  `ps5root-m2` on the SSD otherwise (up to 16 characters on ext4, 12 on
+  xfs); the installer then points `psboot.root=` in `cmdline.txt` at it.
 
 ### M.2 SSD
 
@@ -203,10 +174,10 @@ The root can live on the M.2 SSD; stage-1 finds it by
    again.
 
 Then in the `ps5-bootc` payload, Install Linux → M.2 SSD → "Keep the Linux
-on the M.2 SSD" puts the kernel and stage-1 from `ghcr.io/<owner>/ps5-boot`
-into `/data/ps5-linux/` (Advanced → "Folder without a USB drive" picks another
-under `/data`), where our loader looks when no USB drive has them, and
-the USB drive can come out.
+on the M.2 SSD" puts the boot files from `ghcr.io/<owner>/ps5-boot` into
+`/data/ps5-linux/` (Advanced → "Folder without a USB drive" picks another
+under `/data`), where the loader looks when no USB drive has them, and the
+USB drive can come out.
 
 An SSD install of ext4 on ostree becomes btrfs on composefs in place with
 `sudo ps5-bootc-install migrate`, run from the USB drive: it shrinks the root
@@ -238,12 +209,10 @@ change `cmdline.txt` there, use the payload.
 
 ### Trying stage-1 and the installer
 
-`ghcr.io/<owner>/ps5-boot` holds the boot files alone (`bzImage`,
-`initrd.img`, `install.img`, `uboot-shim`, `psboot.efi`, `cmdline.txt`,
-`vram.txt`; the payload boots `uboot-shim` and `psboot.efi`, the installer
-the kernel itself): `:latest` from main, `:pr-<n>` from a pull request that
-changes `stage1/` or `crates/`, minutes after a push. The payload's Advanced →
-"Boot files" writes them to the USB drive and `/data/ps5-linux/`, keeping `cmdline.txt` and the
+`ghcr.io/<owner>/ps5-boot` holds the boot files alone: `:latest` from
+main, `:pr-<n>` from a pull request that changes `stage1/` or `crates/`,
+minutes after a push. The payload's Advanced → "Boot files" writes them to
+the USB drive and `/data/ps5-linux/`, keeping `cmdline.txt` and the
 installer's settings.
 
 ## PS5 Pro
@@ -331,9 +300,9 @@ trademarks of Sony Interactive Entertainment Inc.
 
 ps5-bootc does not endorse or encourage jailbreaking or circumventing
 device protections and has no exploit code of its own. The loader on
-Pages is upstream ps5-linux-loader with two patches that only add a place
-to look for the boot files and take arguments and files for Linux from the
-payload.
+Pages is upstream ps5-linux-loader with `payload/loader`'s patches, which
+only change where it looks for the boot files and take arguments and files
+for Linux from the payload.
 Whether you may run any of this on your console depends on where you live
 and the agreements you accepted.
 
