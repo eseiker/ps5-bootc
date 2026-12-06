@@ -6,6 +6,7 @@ mod m2;
 mod migrate;
 mod net;
 mod root;
+mod target;
 mod usb;
 
 use ps5_bootc_common::backend::Backend;
@@ -13,6 +14,7 @@ use ps5_bootc_common::filesystem::BTRFS;
 use ps5_bootc_common::mounts::mount_points;
 use ps5_bootc_common::root::{INSTALLER, M2_ROOT};
 use ps5_bootc_common::{cmdline, dev_name, replace};
+use ps5_bootc_registry::{find, find_layer, ghcr};
 use root::Root;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
@@ -142,8 +144,9 @@ fn main() {
         ["init"] => m2::init(yes),
         ["migrate"] if a.rollback => migrate::rollback(yes),
         ["migrate"] if a.finish => migrate::finish(yes),
-        ["install", ref image @ ..] if image.len() < 2 => Root::parse(&a.fs, label, &a.backend, None)
-            .and_then(|r| m2::install(image.first().copied(), yes, dry, &r, &config::config().fat)),
+        ["install", ref image @ ..] if image.len() < 2 => {
+            Root::parse(&a.fs, label, &a.backend, None).and_then(|r| install(image.first().copied(), yes, dry, &r))
+        }
         ["migrate", ref image @ ..] if image.len() < 2 => Root::new(&BTRFS, label, Backend::Composefs, None)
             .and_then(|r| migrate::start(image.first().copied(), yes, &r)),
         ["auto", root] => auto::run(root),
@@ -159,6 +162,37 @@ fn main() {
         log(&e);
         exit(1);
     }
+}
+
+/// `install`: on the M.2 SSD, the one target the command line has.
+fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
+    let image = match image {
+        Some(i) => i.to_string(),
+        None => followed_image()?,
+    };
+    if dry {
+        let blob = find(&image)?;
+        log(&format!("{image}: {} MiB disk image; dry run, nothing written", blob.size >> 20));
+        if root.via_bootc() {
+            find_layer(&root.runtime)?;
+            log(&format!("{}: there", root.runtime));
+        }
+        return Ok(());
+    }
+    target::install(&mut m2::M2::new(config::config().fat.clone()), &image, yes, root)
+}
+
+fn followed_image() -> Res<String> {
+    Command::new("bootc")
+        .args(["status", "--format=json"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
+        .and_then(|v| v["spec"]["image"]["image"].as_str().map(str::to_string))
+        .ok_or_else(|| {
+            format!("cannot tell which image this install follows; name one, e.g. {}:latest", ghcr("bazzite"))
+        })
 }
 
 fn confirm(yes: bool, what: &str) -> Res {
