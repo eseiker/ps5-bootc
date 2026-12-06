@@ -201,6 +201,9 @@ fn status(from_ps5: bool) -> Value {
         .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
     let conf = settings::conf();
+    let listed = disk::boot_entries();
+    let entries: Vec<Value> =
+        listed.iter().map(|e| json!({ "root": e.root, "name": e.name, "id": e.id, "title": e.title })).collect();
     json!({
         "version": VERSION,
         "ghcr": ghcr(""),
@@ -213,7 +216,8 @@ fn status(from_ps5: bool) -> Value {
         "fat": disk::fat_dir(),
         "data": data,
         "data_dir": settings::data_dir_str(),
-        "entries": boot_entries(),
+        "entries": entries,
+        "previous": entries::previous(&listed).map(|e| &e.title),
         "installer": databoot::has_installer(),
         "install": {
             "image": conf::get(&conf, "image"),
@@ -267,13 +271,4 @@ fn start(job: Job, f: impl FnOnce() -> Result<(), String> + Send + 'static) -> R
         return json_reply(500, json!({ "error": "cannot start a thread" }));
     }
     json_reply(200, json!({ "started": job }))
-}
-
-/// Stage-1's list of every root's boot entries, as of the last start of Linux.
-fn boot_entries() -> Vec<Value> {
-    let text = disk::fat_dir().and_then(|d| std::fs::read_to_string(d.join(entries::FILE)).ok()).unwrap_or_default();
-    entries::parse(&text)
-        .iter()
-        .map(|e| json!({ "root": e.root, "name": e.name, "id": e.id, "title": e.title }))
-        .collect()
 }

@@ -4,10 +4,10 @@ use crate::config::{USB_DIRS, USB_DISKS, USB_PARTITIONS};
 use crate::registry::{Blob, Image, partition, write_partition};
 use crate::{log, sys};
 use ps5_bootc_common::backend::Backend;
-use ps5_bootc_common::cmdline;
 use ps5_bootc_common::filesystem::{EXT4, Filesystem, is_disk_image};
 use ps5_bootc_common::probe::{PROBE, fs_in, probe};
 use ps5_bootc_common::root::{Disks, USB_ROOT};
+use ps5_bootc_common::{cmdline, entries};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::FileExt;
@@ -110,6 +110,12 @@ fn open_rw(root: &Root) -> Result<File, String> {
 /// The folder on a USB drive the loader boots from: the first with a kernel, in its order.
 pub fn fat_dir() -> Option<PathBuf> {
     USB_DIRS.iter().map(|d| sys(d)).find(|d| d.join("bzImage").exists())
+}
+
+/// Stage-1's list of every root's boot entries, as of the last start of Linux with the USB drive in.
+pub fn boot_entries() -> Vec<entries::Entry> {
+    let text = fat_dir().and_then(|d| std::fs::read_to_string(d.join(entries::FILE)).ok()).unwrap_or_default();
+    entries::parse(&text)
 }
 
 /// The image reinstall() last wrote, on the FAT: after a failed run the root no longer says.
