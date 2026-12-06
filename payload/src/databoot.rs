@@ -47,11 +47,12 @@ fn booting(files: &HashMap<String, Vec<u8>>) -> (&[u8], &[u8]) {
     }
 }
 
-fn after_settings(b: &[u8]) -> Option<&[u8]> {
+/// The installer's settings in front of initrd.img, and what follows them.
+fn split_settings(b: &[u8]) -> Option<(&[u8], &[u8])> {
     fn hex(h: &[u8], i: usize) -> Option<usize> {
         usize::from_str_radix(std::str::from_utf8(h.get(6 + i * 8..14 + i * 8)?).ok()?, 16).ok()
     }
-    let mut p = 0;
+    let (mut p, mut settings) = (0, &[][..]);
     loop {
         let h = b.get(p..p + 110).filter(|h| h.starts_with(b"070701"))?;
         let (size, namesize) = (hex(h, 6)?, hex(h, 11)?);
@@ -59,22 +60,35 @@ fn after_settings(b: &[u8]) -> Option<&[u8]> {
         if p == 0 && name != INSTALL.as_bytes() {
             return None;
         }
-        p = (p + 110 + namesize).next_multiple_of(4) + size;
-        p = p.next_multiple_of(4);
+        let data = (p + 110 + namesize).next_multiple_of(4);
+        if p == 0 {
+            settings = b.get(data..data + size)?;
+        }
+        p = (data + size).next_multiple_of(4);
         if name == b"TRAILER!!!" {
-            return b.get(p..);
+            return Some((settings, b.get(p..)?));
         }
     }
 }
 
+/// The installer's settings from /data/ps5-bootc.conf, initrd.img rewritten only when they changed.
 pub fn refresh_settings() -> Result<(), String> {
     let path = data_dir().join("initrd.img");
     let Ok(initrd) = std::fs::read(&path) else { return Ok(()) };
-    let Some(rest) = after_settings(&initrd) else { return Ok(()) };
+    let Some((old, rest)) = split_settings(&initrd) else { return Ok(()) };
     let (conf, _) = install_conf()?;
-    write("initrd.img", &[&cpio(INSTALL, settings::installer(&conf).as_bytes()), rest])?;
+    let text = settings::installer(&conf);
     let cmdline = std::fs::read_to_string(data_dir().join("cmdline.txt")).unwrap_or_default();
-    write("cmdline.txt", &[with_label(&cmdline).as_bytes()])?;
+    let fit = with_label(&cmdline);
+    if old == text.as_bytes() && fit == cmdline {
+        return Ok(());
+    }
+    if old != text.as_bytes() {
+        write("initrd.img", &[&cpio(INSTALL, text.as_bytes()), rest])?;
+    }
+    if fit != cmdline {
+        write("cmdline.txt", &[fit.as_bytes()])?;
+    }
     log("installer settings from /data/ps5-bootc.conf");
     Ok(())
 }
@@ -92,7 +106,7 @@ pub fn update(r: &str) -> Result<(), String> {
     }
     if data_dir().join("bzImage").exists() {
         let old = std::fs::read(data_dir().join("initrd.img")).unwrap_or_default();
-        match after_settings(&old) {
+        match split_settings(&old) {
             Some(_) => {
                 let text = settings::installer(&install_conf()?.0);
                 write("bzImage", &[&files["bzImage"]])?;
@@ -114,7 +128,7 @@ pub fn update(r: &str) -> Result<(), String> {
 }
 
 pub fn has_installer() -> bool {
-    std::fs::read(data_dir().join("initrd.img")).is_ok_and(|b| after_settings(&b).is_some())
+    std::fs::read(data_dir().join("initrd.img")).is_ok_and(|b| split_settings(&b).is_some())
 }
 
 /// The boot files from ps5-boot; `install`: with the installer for image= in the settings.
