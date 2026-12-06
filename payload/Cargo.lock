@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-bootc"
-version = "0.2.33"
+version = "0.2.34"
 dependencies = [
  "ps5",
  "ps5-bootc-common",
@@ -296,6 +296,7 @@ dependencies = [
  "standin",
  "tiny_http",
  "ureq",
+ "zeroize",
 ]
 
 [[package]]
