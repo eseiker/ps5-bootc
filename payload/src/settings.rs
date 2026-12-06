@@ -43,7 +43,7 @@ pub fn with_root(text: &str) -> String {
     }
 }
 
-/// One line, booting the root label= has the installer make.
+/// One line that boots the root the installer makes: label= when set, else as [`with_root`].
 pub fn with_label(text: &str) -> String {
     match conf::get(&conf(), "label") {
         Some(_) => format!("{}\n", cmdline::set(text, cmdline::ROOT, &root())),

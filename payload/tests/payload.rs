@@ -1,8 +1,5 @@
-//! The payload on the host, with the stand-in registry and a stand-in PS5
-//! file system: the USB drive's image, a reinstall and what must not write,
-//! the boot files into /data from ps5-boot, updating
-//! them, and the installer settings when Linux starts. With GHCR_BOOT, also
-//! the boot files of that ps5-boot from ghcr.io.
+//! The payload on a Linux host against the stand-in registry, with PS5_BOOTC_FS as the PS5's file system.
+//! GHCR_BOOT=<ps5-boot tag> also gets real boot files from ghcr.io.
 
 use serde_json::Value;
 use standin::*;
@@ -36,6 +33,13 @@ fn serve(w: &Work, registry: Option<&str>) -> Payload {
 }
 
 const API: &str = "http://localhost:8085/api/";
+
+/// ghcr.io/<owner>/ps5-<name>, the owner from PS5_BOOTC_REPO or the repository in Cargo.toml, as the payload has it.
+fn ghcr(name: &str) -> String {
+    let repo =
+        option_env!("PS5_BOOTC_REPO").unwrap_or(env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://github.com/"));
+    format!("ghcr.io/{}/ps5-{name}", repo.split('/').next().unwrap().to_lowercase())
+}
 
 fn get(path: &str) -> Result<String, ureq::Error> {
     ureq::get(format!("{API}{path}")).call()?.body_mut().read_to_string()
@@ -147,7 +151,7 @@ fn payload() {
     // The image's root: another image, and incompressible bulk.
     let o = p("tree2/ostree/deploy/default/deploy");
     fs::create_dir_all(&o).unwrap();
-    origin(&o, "cccc.0.origin", "ostree-unverified-registry:ghcr.io/eseiker/ps5-aurora:latest", None);
+    origin(&o, "cccc.0.origin", "ostree-unverified-registry:ghcr.io/someone/ps5-aurora:latest", None);
     fs::write(p("tree2/bulk"), random(60 * MIB)).unwrap();
     mkfs(Some("tree2"), "root.bin", "100M");
     let root_bin = read(&p("root.bin"));
@@ -162,8 +166,8 @@ fn payload() {
     for i in 1..=300 {
         fs::create_dir_all(d.join(format!("{i:064}.0"))).unwrap();
     }
-    origin(&d, "aaaa.0.origin", "ostree-unverified-registry:ghcr.io/eseiker/ps5-aurora:latest", Some(1_767_225_600));
-    origin(&d, "bbbb.0.origin", "ostree-image-signed:docker://ghcr.io/eseiker/ps5-bazzite:latest", Some(1_769_904_000));
+    origin(&d, "aaaa.0.origin", "ostree-unverified-registry:ghcr.io/someone/ps5-aurora:latest", Some(1_767_225_600));
+    origin(&d, "bbbb.0.origin", "ostree-image-signed:docker://ghcr.io/someone/ps5-bazzite:latest", Some(1_769_904_000));
     mkfs(Some("tree"), "root.orig", "128M");
     let orig = read(&p("root.orig"));
     fs::create_dir_all(p("fs/dev")).unwrap();
@@ -186,7 +190,7 @@ fn payload() {
     let same_head = || read(&dev)[..MIB] == orig[..MIB];
 
     eprintln!("=== the image the USB drive follows ===");
-    assert_eq!(json("status")["usb"]["image"], "ghcr.io/eseiker/ps5-bazzite:latest");
+    assert_eq!(json("status")["usb"]["image"], "ghcr.io/someone/ps5-bazzite:latest");
 
     eprintln!("=== only the UI's own requests ===");
     let host = "Host: localhost:8085\r\n";
@@ -222,14 +226,14 @@ fn payload() {
     let now = read(&dev);
     assert!(now[..100 * MIB] == root_bin[..] && now[100 * MIB..] == orig[100 * MIB..]);
     let last = fs::read_to_string(p("fs/mnt/usb0/ps5-reinstall.last")).unwrap();
-    assert!(last.lines().any(|l| l == "ghcr.io/eseiker/ps5-bazzite:latest"));
+    assert!(last.lines().any(|l| l == "ghcr.io/someone/ps5-bazzite:latest"));
     let l = log(&w);
     let words: Vec<&str> = l.split_whitespace().collect();
     assert!(
         words.windows(2).any(|v| v[1].starts_with("resumes") && v[0].parse::<u32>().is_ok_and(|n| n > 0)),
         "no resume"
     );
-    assert_eq!(json("status")["usb"]["image"], "ghcr.io/eseiker/ps5-aurora:latest");
+    assert_eq!(json("status")["usb"]["image"], "ghcr.io/someone/ps5-aurora:latest");
 
     eprintln!("=== a wrong digest writes everything but the first MiB ===");
     usb(&orig);
@@ -266,7 +270,7 @@ fn payload() {
     btrfs[0x1012b..0x10132].copy_from_slice(b"ps5root");
     usb(&btrfs);
     assert_eq!(json("status")["usb"]["fs"], "btrfs");
-    assert!(job(&w, "reinstall", r#"{"image":"ghcr.io/eseiker/ps5-bazzite:latest","filesystem":"btrfs"}"#));
+    assert!(job(&w, "reinstall", r#"{"image":"ghcr.io/someone/ps5-bazzite:latest","filesystem":"btrfs"}"#));
     let now = read(&dev);
     assert!(now.starts_with(b"ps5-bootc: ") && now[64..MIB].iter().all(|&b| b == 0) && now[MIB..] == btrfs[MIB..]);
     assert_eq!(json("status")["usb"]["fs"], "pending");
@@ -274,7 +278,7 @@ fn payload() {
     let initrd = read(&p("fs/mnt/usb0/initrd.img"));
     let conf = String::from_utf8_lossy(&initrd[..512]);
     assert!(
-        conf.contains("image=ghcr.io/eseiker/ps5-bazzite:latest\nfilesystem=btrfs\nbackend=ostree\ntarget=usb\n"),
+        conf.contains("image=ghcr.io/someone/ps5-bazzite:latest\nfilesystem=btrfs\nbackend=ostree\ntarget=usb\n"),
         "{conf}"
     );
     assert!(initrd.ends_with(&read(&p("in/install.img"))));
@@ -284,7 +288,7 @@ fn payload() {
 
     eprintln!("=== composefs: ext4 too goes through the installer ===");
     usb(&btrfs);
-    assert!(job(&w, "reinstall", r#"{"image":"ghcr.io/eseiker/ps5-bazzite:latest","backend":"composefs"}"#));
+    assert!(job(&w, "reinstall", r#"{"image":"ghcr.io/someone/ps5-bazzite:latest","backend":"composefs"}"#));
     assert_eq!(json("status")["usb"]["fs"], "pending");
     let initrd = read(&p("fs/mnt/usb0/initrd.img"));
     let conf = String::from_utf8_lossy(&initrd[..512]);
@@ -319,7 +323,7 @@ fn payload() {
     fs::write(p("fs/data/ps5-bootc.conf"), "# mine\nimage=ghcr.io/x/old\nmine=1\n").unwrap();
     assert_eq!(json("status")["install"]["image"], "ghcr.io/x/old");
     post("settings", r#"{"image":"ps5-aurora","wifi_ssid":"net","wifi_psk":"secret"}"#);
-    assert_eq!(json("status")["install"]["image"], "ghcr.io/eseiker/ps5-aurora");
+    assert_eq!(json("status")["install"]["image"], ghcr("aurora"));
     post("settings", r#"{"image":" ghcr.io/x/y:t "}"#);
     let st = json("status");
     assert_eq!(st["install"]["image"], "ghcr.io/x/y:t");
@@ -508,7 +512,7 @@ fn payload() {
     assert!(has(&settings("boot/install.img"), "dryrun=1"));
     // /data copied from the USB drive: stage-1 alone.
     fs::copy(p("in/initrd.img"), p("fs/data/ps5-linux/initrd.img")).unwrap();
-    assert!(job(&w, "boot-files", r#"{"ref":"ghcr.io/eseiker/ps5-boot:pr-8"}"#));
+    assert!(job(&w, "boot-files", r#"{"ref":"ghcr.io/someone/ps5-boot:pr-8"}"#));
     assert!(manifest("pr-8"));
     assert!(read(&p("boot/psboot.efi")) == read(&p("fs/data/ps5-linux/initrd.img")));
     assert!(read(&p("boot/uboot-shim")) == read(&p("fs/data/ps5-linux/bzImage")));
@@ -527,7 +531,7 @@ fn payload() {
         .iter()
         .map(|i| i["ref"].as_str().unwrap().to_string())
         .collect::<Vec<_>>();
-    assert_eq!(images[0], "ghcr.io/eseiker/ps5-bazzite:latest");
+    assert_eq!(images[0], ghcr("bazzite:latest"));
     let kinoite: Vec<_> =
         images.iter().filter(|r| r.contains("/ps5-fedora-kinoite:")).map(|r| r.rsplit(':').next().unwrap()).collect();
     assert_eq!(kinoite, ["latest", "44", "43"]);
