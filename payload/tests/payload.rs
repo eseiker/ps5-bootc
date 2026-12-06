@@ -198,6 +198,23 @@ fn payload() {
     assert_eq!(code("POST", "cancel", &format!("{host}{json_ct}Origin: http://example.com\r\n")), 403);
     assert_eq!(code("POST", "cancel", &format!("{host}{json_ct}Origin: http://localhost:8085\r\n")), 200);
 
+    eprintln!("=== requests that make no sense ===");
+    let status = |r: Result<ureq::http::Response<ureq::Body>, ureq::Error>| match r {
+        Ok(r) => r.status().as_u16(),
+        Err(ureq::Error::StatusCode(c)) => c,
+        Err(e) => panic!("{e}"),
+    };
+    let send = |path: &str, body: &[u8]| {
+        status(ureq::post(format!("{API}{path}")).header("Content-Type", "application/json").send(body))
+    };
+    assert_eq!(send("settings", b"{\"image\":"), 400);
+    assert_eq!(send("settings", &vec![b' '; 100 << 10]), 413);
+    assert_eq!(status(ureq::get(format!("{API}file?name=ps5-bootc.conf")).call()), 404);
+    assert_eq!(send("file?name=ps5-bootc.conf", text("x").as_bytes()), 404);
+    let page = ureq::get("http://localhost:8085/").call().unwrap();
+    assert_eq!(page.headers()["x-frame-options"], "DENY");
+    assert_eq!(page.headers()["content-security-policy"], "frame-ancestors 'none'");
+
     eprintln!("=== reinstall ===");
     assert!(job(&w, "reinstall", "{}"));
     let now = read(&dev);
@@ -528,7 +545,8 @@ fn payload() {
     drop(payload);
     fs::remove_dir_all(p("fs/data")).unwrap();
     let _payload = serve(&w, None);
-    post("file?name=ps5-bootc.conf", &text(&format!("image=ghcr.io/x/y\nboot={boot}")));
+    fs::create_dir_all(p("fs/data")).unwrap();
+    fs::write(p("fs/data/ps5-bootc.conf"), format!("image=ghcr.io/x/y\nboot={boot}\n")).unwrap();
     let ok = job(&w, "data-boot", install);
     eprintln!("{}", log(&w));
     assert!(ok);

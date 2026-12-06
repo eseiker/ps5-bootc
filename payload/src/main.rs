@@ -15,6 +15,7 @@ mod settings;
 use ps5_bootc_common::{cmdline, conf, entries};
 use ps5_bootc_registry::{self as registry, CANCEL};
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{IpAddr, TcpStream, UdpSocket};
 use std::path::PathBuf;
@@ -40,12 +41,41 @@ pub fn site(file: &str) -> String {
     format!("{}/{file}", base.trim_end_matches('/'))
 }
 
+/// The log the page shows: its last LOG_BYTES, lines numbered from the first.
+struct Log {
+    lines: VecDeque<String>,
+    dropped: usize,
+    bytes: usize,
+}
+
+const LOG_BYTES: usize = 64 << 10;
+
+impl Log {
+    fn push(&mut self, line: String) {
+        self.bytes += line.len();
+        self.lines.push_back(line);
+        while self.bytes > LOG_BYTES && self.lines.len() > 1 {
+            self.bytes -= self.lines.pop_front().map_or(0, |l| l.len());
+            self.dropped += 1;
+        }
+    }
+
+    fn next(&self) -> usize {
+        self.dropped + self.lines.len()
+    }
+
+    fn from(&self, n: usize) -> Vec<&String> {
+        self.lines.iter().skip(n.saturating_sub(self.dropped)).collect()
+    }
+}
+
 struct State {
-    log: Vec<String>,
+    log: Log,
     job: Option<&'static str>,
     progress: Option<Value>,
 }
-static STATE: Mutex<State> = Mutex::new(State { log: Vec::new(), job: None, progress: None });
+static STATE: Mutex<State> =
+    Mutex::new(State { log: Log { lines: VecDeque::new(), dropped: 0, bytes: 0 }, job: None, progress: None });
 static START: OnceLock<Instant> = OnceLock::new();
 static SSID: OnceLock<Option<String>> = OnceLock::new();
 
@@ -154,6 +184,34 @@ fn refused(req: &Request) -> Option<&'static str> {
     (*req.method() == Method::Post && !(json && own)).then_some("not a request of the ps5-bootc page")
 }
 
+const MAX_BODY: usize = 64 << 10;
+
+/// A POST's JSON arguments, `{}` when it has none.
+fn body(req: &mut Request) -> Result<Value, Resp> {
+    if *req.method() != Method::Post {
+        return Ok(json!({}));
+    }
+    let mut body = Vec::new();
+    let read = req.as_reader().take(MAX_BODY as u64 + 1).read_to_end(&mut body);
+    if read.is_err() {
+        return Err(json_reply(400, json!({ "error": "could not read the request" })));
+    }
+    if body.len() > MAX_BODY {
+        return Err(json_reply(413, json!({ "error": format!("more than {MAX_BODY} bytes") })));
+    }
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(json!({}));
+    }
+    serde_json::from_slice(&body).map_err(|e| json_reply(400, json!({ "error": format!("not JSON: {e}") })))
+}
+
+/// The page, which no other site may frame.
+fn page() -> Resp {
+    reply(200, "text/html; charset=utf-8", include_bytes!("index.html").to_vec())
+        .with_header(Header::from_bytes("X-Frame-Options", "DENY").unwrap())
+        .with_header(Header::from_bytes("Content-Security-Policy", "frame-ancestors 'none'").unwrap())
+}
+
 fn handle(mut req: Request) {
     if let Some(why) = refused(&req) {
         let _ = req.respond(reply(403, "text/plain", why.as_bytes().to_vec()));
@@ -162,18 +220,24 @@ fn handle(mut req: Request) {
     let url = req.url().to_string();
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
     let arg = |k: &str| query.split('&').find_map(|kv| kv.strip_prefix(k)?.strip_prefix('=')).unwrap_or("").to_string();
-    let mut body = String::new();
-    let _ = req.as_reader().take(1 << 16).read_to_string(&mut body);
-    let args: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    let args = match body(&mut req) {
+        Ok(args) => args,
+        Err(res) => {
+            let _ = req.respond(res);
+            return;
+        }
+    };
     let res = match (req.method(), path) {
-        (Method::Get, "/") => reply(200, "text/html; charset=utf-8", include_bytes!("index.html").to_vec()),
+        (Method::Get, "/") => page(),
         (Method::Get, "/api/status") => json_reply(200, status()),
         (Method::Get, "/api/images") => json_reply(200, images::list()),
         (Method::Get, "/api/log") => {
             let from = arg("from").parse().unwrap_or(0);
             let s = STATE.lock().unwrap();
-            let lines = s.log.get(from..).unwrap_or_default();
-            json_reply(200, json!({ "next": s.log.len(), "lines": lines, "job": s.job, "progress": s.progress }))
+            json_reply(
+                200,
+                json!({ "next": s.log.next(), "lines": s.log.from(from), "job": s.job, "progress": s.progress }),
+            )
         }
         (Method::Get, "/api/file") => match file_path(&arg("name")) {
             Some(p) => json_reply(200, json!({ "text": std::fs::read_to_string(p).ok() })),
@@ -227,7 +291,6 @@ fn handle(mut req: Request) {
 fn file_path(name: &str) -> Option<PathBuf> {
     match name {
         "data/cmdline.txt" => Some(settings::data_dir().join("cmdline.txt")),
-        "ps5-bootc.conf" => Some(settings::conf_path()),
         "usb/cmdline.txt" => disk::fat_dir().map(|d| d.join("cmdline.txt")),
         _ => None,
     }
@@ -240,9 +303,7 @@ fn save_file(name: &str, text: &str) -> Resp {
     let text = match name {
         // Without a USB drive the root is on the M.2 SSD.
         "data/cmdline.txt" => settings::with_root(text),
-        "usb/cmdline.txt" => format!("{}\n", cmdline::one_line(text)),
-        _ if text.ends_with('\n') || text.is_empty() => text.to_string(),
-        _ => format!("{text}\n"),
+        _ => format!("{}\n", cmdline::one_line(text)),
     };
     match ps5_bootc_common::replace(&path, text.as_bytes()) {
         Ok(()) => {
@@ -327,4 +388,23 @@ fn boot_entries() -> Vec<Value> {
         .iter()
         .map(|e| json!({ "root": e.root, "name": e.name, "id": e.id, "title": e.title }))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_keeps_its_end() {
+        let mut log = Log { lines: VecDeque::new(), dropped: 0, bytes: 0 };
+        let line = "x".repeat(1000);
+        for _ in 0..100 {
+            log.push(line.clone());
+        }
+        assert_eq!(log.next(), 100);
+        assert!(log.bytes <= LOG_BYTES && log.lines.len() == LOG_BYTES / 1000);
+        assert_eq!(log.from(0).len(), log.lines.len(), "lines gone are skipped");
+        assert_eq!(log.from(99).len(), 1);
+        assert!(log.from(100).is_empty());
+    }
 }
