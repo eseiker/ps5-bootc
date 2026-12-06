@@ -1,5 +1,7 @@
 //! The settings, /data/ps5-bootc.conf: what the page saves and the installer gets.
 use crate::{log, sys};
+use ps5_bootc_common::backend::Backend;
+use ps5_bootc_common::filesystem::Filesystem;
 use ps5_bootc_common::root::M2_ROOT;
 use ps5_bootc_common::{cmdline, conf};
 use std::path::PathBuf;
@@ -97,11 +99,11 @@ pub fn save(args: &serde_json::Value) -> Result<(), String> {
         if v.contains(['\n', '\r']) {
             return Err(format!("{key} has a line break"));
         }
-        if key == "filesystem" && !["", "ext4", "btrfs", "xfs"].contains(&v.as_str()) {
-            return Err(format!("filesystem {v}: ext4, btrfs or xfs"));
+        if key == "filesystem" && !v.is_empty() {
+            Filesystem::named(&v)?;
         }
-        if key == "backend" && !["", "ostree", "composefs"].contains(&v.as_str()) {
-            return Err(format!("backend {v}: ostree or composefs"));
+        if key == "backend" && !v.is_empty() {
+            v.parse::<Backend>()?;
         }
         if key == "label" && (v.len() > 12 || !v.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))) {
             return Err(format!("label {v}: up to 12 letters, digits, -, _ or ."));
