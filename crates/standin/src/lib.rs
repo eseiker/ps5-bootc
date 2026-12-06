@@ -53,11 +53,12 @@ impl Registry {
             loader: vec![],
         };
         let state = Arc::new(Mutex::new(state));
-        let s = state.clone();
+        let (s, u) = (state.clone(), url.clone());
         std::thread::spawn(move || {
             for c in l.incoming().flatten() {
                 let s = s.clone();
-                std::thread::spawn(move || serve(c, &s));
+                let u = u.clone();
+                std::thread::spawn(move || serve(c, &s, &u));
             }
         });
         Registry { url, state }
@@ -81,7 +82,7 @@ fn boot_layers(dir: &Path) -> Vec<(String, String, Vec<u8>)> {
         .collect()
 }
 
-fn serve(mut c: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
+fn serve(mut c: TcpStream, state: &Mutex<State>, url: &str) -> std::io::Result<()> {
     let mut r = BufReader::new(c.try_clone()?);
     let mut line = String::new();
     r.read_line(&mut line)?;
@@ -105,13 +106,29 @@ fn serve(mut c: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
         s.images.clone().into_bytes()
     } else if path == "/ps5-linux-loader.elf" && !s.loader.is_empty() {
         s.loader.clone()
-    } else if path.starts_with("/token") {
+    } else if path.starts_with("/token") && path.contains("service=standin") {
         json!({"token": "t"}).to_string().into_bytes()
     } else if !auth && !path.starts_with("/storage") {
-        return head(&mut c, "401 Unauthorized", 0, "").map(drop);
-    } else if path.ends_with("/tags/list") {
-        let tags = if path.contains("/ps5-fedora-") { json!(["43", "latest", "44"]) } else { json!(["latest"]) };
-        json!({ "tags": tags }).to_string().into_bytes()
+        let name = path.strip_prefix("/v2/").and_then(|p| p.rsplit_once("/manifests/").or(p.rsplit_once("/blobs/")));
+        let name =
+            name.map(|n| n.0).or(path.strip_prefix("/v2/").and_then(|p| p.split_once("/tags/list")).map(|n| n.0));
+        let challenge = format!(
+            "WWW-Authenticate: Bearer realm=\"{url}/token\",service=\"standin\",scope=\"repository:{}:pull\"\r\n",
+            name.unwrap_or("")
+        );
+        return head(&mut c, "401 Unauthorized", 0, &challenge).map(drop);
+    } else if let Some((name, query)) = path.strip_prefix("/v2/").and_then(|p| p.split_once("/tags/list")) {
+        // Two to a page, as ?n=2&last=… in the Link header.
+        let all = if name.contains("/ps5-fedora-") { vec!["43", "latest", "44"] } else { vec!["latest"] };
+        let from = query.split_once("last=").and_then(|(_, l)| all.iter().position(|t| *t == l)).map_or(0, |i| i + 1);
+        let page = &all[from..all.len().min(from + 2)];
+        let link = match page.last() {
+            Some(l) if from + 2 < all.len() => format!("Link: </v2/{name}/tags/list?n=2&last={l}>; rel=\"next\"\r\n"),
+            _ => String::new(),
+        };
+        drop(s);
+        let body = json!({ "name": name, "tags": page }).to_string();
+        return head(&mut c, "200 OK", body.len(), &link)?.write_all(body.as_bytes());
     } else if path.contains("/ps5-boot/manifests/") {
         s.manifests.push(path.clone());
         let layers: Vec<_> = boot_layers(s.boot.as_ref().unwrap())

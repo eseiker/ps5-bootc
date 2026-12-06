@@ -1,14 +1,13 @@
 //! One blob's download.
 use crate::log;
-use crate::registry::{Blob, agent, token};
+use crate::registry::{Blob, get};
 use sha2::{Digest, Sha256};
 use std::io::{self, Read};
 use std::time::{Duration, Instant};
 
-/// Resumes with Range, and gets a new token when the old one expires.
+/// Resumes with Range; gets a new token when the old one expires.
 pub struct BlobReader<'a> {
     pub(crate) blob: &'a Blob,
-    auth: String,
     body: Option<Box<dyn Read + Send>>,
     sha: Sha256,
     fails: u32,
@@ -28,7 +27,6 @@ impl<'a> BlobReader<'a> {
         let now = Instant::now();
         Self {
             blob,
-            auth: String::new(),
             body: None,
             sha: Sha256::new(),
             fails: 0,
@@ -68,24 +66,13 @@ impl<'a> BlobReader<'a> {
     }
 
     fn open(&mut self) -> Result<Box<dyn Read + Send>, String> {
-        for _ in 0..2 {
-            if self.auth.is_empty() {
-                self.auth = token(&self.blob.repo)?;
-            }
-            let mut req = agent().get(&self.blob.url).header("Authorization", &self.auth);
-            if self.pos > 0 {
-                req = req.header("Range", &format!("bytes={}-", self.pos));
-            }
-            match req.call() {
-                Ok(r) if self.pos > 0 && r.status() != 206 => {
-                    return Err(format!("HTTP {} to a Range request", r.status()));
-                }
-                Ok(r) => return Ok(Box::new(r.into_body().into_reader())),
-                Err(ureq::Error::StatusCode(401)) => self.auth.clear(),
-                Err(e) => return Err(e.to_string()),
-            }
+        let range = format!("bytes={}-", self.pos);
+        let headers: &[(&str, &str)] = if self.pos > 0 { &[("Range", &range)] } else { &[] };
+        let r = get(&self.blob.repo, &self.blob.url, headers)?;
+        if self.pos > 0 && r.status() != 206 {
+            return Err(format!("HTTP {} to a Range request", r.status()));
         }
-        Err("ghcr.io refuses the token".into())
+        Ok(Box::new(r.into_body().into_reader()))
     }
 
     fn report(&mut self) {
