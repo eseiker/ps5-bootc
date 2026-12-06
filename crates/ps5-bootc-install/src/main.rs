@@ -12,7 +12,7 @@ mod usb;
 use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::filesystem::BTRFS;
 use ps5_bootc_common::mounts::mount_points;
-use ps5_bootc_common::root::M2_ROOT;
+use ps5_bootc_common::root::{INSTALLER, M2_ROOT};
 use ps5_bootc_common::{cmdline, dev_name, replace};
 use root::Root;
 use std::fs::{self, File, OpenOptions};
@@ -206,7 +206,7 @@ fn wait_for(secs: u32, mut there: impl FnMut() -> bool) -> bool {
 }
 
 fn me() -> std::path::PathBuf {
-    std::env::current_exe().unwrap_or_else(|_| "/usr/bin/ps5-bootc-install".into())
+    std::env::current_exe().unwrap_or_else(|_| Path::new("/").join(INSTALLER))
 }
 
 /// The loader's bzImage and initrd.img in dir. With uboot-shim and psboot-stub.efi

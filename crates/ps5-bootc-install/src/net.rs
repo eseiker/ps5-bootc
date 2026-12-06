@@ -10,6 +10,17 @@ use std::time::Duration;
 
 pub const WPA_LOG: &str = "/tmp/wpa.log";
 pub const ADDR: &str = "/tmp/ps5-bootc-install.addr";
+const WPA_CONF: &str = "/tmp/wpa.conf";
+/// Seconds for a Wi-Fi device's driver to come up, and for a cable's link.
+const WIFI_WAIT: u32 = 15;
+const CARRIER_WAIT: u32 = 8;
+/// How long wpa_supplicant gets to fail on a bad configuration.
+const WPA_START: Duration = Duration::from_secs(1);
+/// DHCP: rounds over the interfaces, a pause between rounds, and udhcpc's discover tries and seconds per try.
+const DHCP_ROUNDS: u32 = 5;
+const DHCP_PAUSE: Duration = Duration::from_secs(3);
+const DHCP_TRIES: &str = "5";
+const DHCP_TIMEOUT: &str = "3";
 
 /// SSID in hex: any bytes. 64 hex digits: the key itself.
 fn wpa_conf(ssid: &str, psk: Option<&str>) -> String {
@@ -44,12 +55,12 @@ pub fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>
     let is_wifi = |n: &String| Path::new(&format!("/sys/class/net/{n}/phy80211")).exists();
     let mut wifi = None;
     if let Some(ssid) = ssid {
-        wait_for(15, || interfaces().iter().any(is_wifi));
+        wait_for(WIFI_WAIT, || interfaces().iter().any(is_wifi));
         wifi = interfaces().into_iter().find(is_wifi);
         match &wifi {
             None => log("no Wi-Fi device; ethernet only"),
             Some(w) => {
-                let conf = "/tmp/wpa.conf";
+                let conf = WPA_CONF;
                 let _ = fs::write(conf, wpa_conf(ssid, psk));
                 ok("ip", &["link", "set", w, "up"]);
                 log(&format!("joining the Wi-Fi {ssid} on {w}"));
@@ -61,7 +72,7 @@ pub fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>
                         .stderr(e)
                         .spawn()
                 });
-                sleep(Duration::from_secs(1));
+                sleep(WPA_START);
                 if !child.is_ok_and(|mut c| matches!(c.try_wait(), Ok(None))) {
                     let text = fs::read_to_string(WPA_LOG).unwrap_or_default();
                     let last: Vec<&str> = text.lines().rev().take(3).collect();
@@ -78,22 +89,23 @@ pub fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>
     let me = me();
     let wired: Vec<String> = interfaces().into_iter().filter(|n| Some(n) != wifi.as_ref()).collect();
     let carrier = |n: &String| fs::read_to_string(format!("/sys/class/net/{n}/carrier")).is_ok_and(|c| c.trim() == "1");
-    if !wired.is_empty() && !wait_for(8, || wired.iter().any(carrier)) {
+    if !wired.is_empty() && !wait_for(CARRIER_WAIT, || wired.iter().any(carrier)) {
         log("no ethernet cable");
     }
     let all: Vec<String> = wired.into_iter().chain(wifi.clone()).collect();
-    for round in 1..=5 {
+    for round in 1..=DHCP_ROUNDS {
         for n in &all {
             if Some(n) != wifi.as_ref() && !carrier(n) {
                 continue;
             }
-            log(&format!("DHCP on {n}, try {round} of 5"));
-            if ok("udhcpc", &["-i", n, "-n", "-q", "-t", "5", "-T", "3", "-s", &me.to_string_lossy()]) {
+            log(&format!("DHCP on {n}, try {round} of {DHCP_ROUNDS}"));
+            let script = me.to_string_lossy();
+            if ok("udhcpc", &["-i", n, "-n", "-q", "-t", DHCP_TRIES, "-T", DHCP_TIMEOUT, "-s", &script]) {
                 return (n.clone(), wifi);
             }
         }
-        if round < 5 {
-            sleep(Duration::from_secs(3));
+        if round < DHCP_ROUNDS {
+            sleep(DHCP_PAUSE);
         }
     }
     let ssid = ssid.map_or(String::new(), |s| format!(" {s}"));

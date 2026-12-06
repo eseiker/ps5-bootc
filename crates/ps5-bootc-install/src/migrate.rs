@@ -195,6 +195,9 @@ fn deployment(root: &Path) -> Option<PathBuf> {
 }
 
 const BLKPG: libc::Ioctl = 0x1269;
+const BLKPG_ADD_PARTITION: i32 = 1;
+const BLKPG_DEL_PARTITION: i32 = 2;
+const BLKPG_RESIZE_PARTITION: i32 = 3;
 
 #[repr(C)]
 struct BlkpgPart {
@@ -244,12 +247,12 @@ fn kernel_parts(parts: &[(u32, u64, u64)]) -> Res {
             unsafe { libc::ioctl(f.as_raw_fd(), BLKPG, &a) }
         };
         let r = match have {
-            Some((s, _)) if s == first => call(3),
+            Some((s, _)) if s == first => call(BLKPG_RESIZE_PARTITION),
             Some(_) => {
-                call(2);
-                call(1)
+                call(BLKPG_DEL_PARTITION);
+                call(BLKPG_ADD_PARTITION)
             }
-            None => call(1),
+            None => call(BLKPG_ADD_PARTITION),
         };
         if r != 0 || !wait_for(10, || now(n) == Some(want) && Path::new(&part(n)).exists()) {
             return Err(format!(

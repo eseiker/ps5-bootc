@@ -7,6 +7,7 @@ use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::dev_name;
 use ps5_bootc_common::filesystem::Filesystem;
 use ps5_bootc_common::mounts::mount_points;
+use ps5_bootc_common::root::EFI_MOUNT;
 use ps5_bootc_registry::{Image, find_layer};
 use std::ffi::CString;
 use std::fs::{self, File};
@@ -262,7 +263,7 @@ pub fn deploy(root: &Path, image: &str, part: &str, r: &Root, then: impl FnOnce(
         }
         Backend::Ostree => {
             // boot-efi.mount's mount point, as make-disk.sh.
-            fs::create_dir_all(target.join("boot/efi")).map_err(|e| format!("boot/efi: {e}"))?;
+            fs::create_dir_all(target.join(EFI_MOUNT)).map_err(|e| format!("{EFI_MOUNT}: {e}"))?;
             then(&target)?;
         }
     }
