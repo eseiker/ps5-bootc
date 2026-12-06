@@ -116,7 +116,9 @@ pub fn fat_dir() -> Option<PathBuf> {
 const LAST: &str = "ps5-reinstall.last";
 
 pub fn usb_image(root: &Root) -> Result<String, String> {
-    let ext4 = File::open(&root.dev).map_err(|e| e.to_string()).and_then(crate::ext4::image_ref);
+    let esp = fat_dir();
+    let ext4 =
+        File::open(&root.dev).map_err(|e| e.to_string()).and_then(|f| crate::installed::image(f, esp.as_deref()));
     ext4.or_else(|e| {
         fat_dir()
             .and_then(|d| std::fs::read_to_string(d.join(LAST)).ok())

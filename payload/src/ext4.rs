@@ -1,8 +1,8 @@
-//! Just enough ext4 to read ostree's .origin files: extents, no inline data.
+//! Just enough ext4 to read a bootc root's boot entries and origin files: extents, no inline data.
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 
-struct Fs {
+pub struct Fs {
     f: File,
     bs: u64,
     ipg: u64,
@@ -16,13 +16,50 @@ fn le(p: &[u8]) -> u64 {
     p.iter().rev().fold(0, |v, &b| v << 8 | b as u64)
 }
 
-struct Inode {
-    data: Vec<u8>,
-    mtime: u64,
-    is_dir: bool,
+const ROOT: u64 = 2;
+/// Symlinks followed in one path, as Linux allows.
+const MAX_LINKS: u32 = 40;
+
+struct Inode(Vec<u8>);
+
+impl Inode {
+    fn kind(&self) -> u64 {
+        le(&self.0[..2]) & 0xf000
+    }
+
+    fn size(&self) -> u64 {
+        le(&self.0[4..8]) | le(&self.0[0x6c..0x70]) << 32
+    }
+
+    fn mtime(&self) -> u64 {
+        le(&self.0[0x10..0x14])
+    }
 }
 
 impl Fs {
+    pub fn open(f: File) -> Result<Fs, String> {
+        let fs0 = Fs { f, bs: 0, ipg: 0, isize: 0, dsize: 0, first: 0, is64: false };
+        let sb = fs0.rd(1024, 1024)?;
+        if le(&sb[0x38..0x3a]) != 0xef53 {
+            return Err("ext4: no superblock".into());
+        }
+        let is64 = le(&sb[0x60..0x64]) & 0x80 != 0;
+        let fs = Fs {
+            bs: 1024 << le(&sb[0x18..0x1c]).min(7),
+            ipg: le(&sb[0x28..0x2c]),
+            isize: le(&sb[0x58..0x5a]),
+            first: le(&sb[0x14..0x18]),
+            dsize: if is64 { le(&sb[0xfe..0x100]) } else { 32 },
+            is64,
+            ..fs0
+        };
+        let dsize = if is64 { 64..=1024 } else { 32..=32 };
+        if fs.bs > 65536 || fs.ipg == 0 || !(128..=1024).contains(&fs.isize) || !dsize.contains(&fs.dsize) {
+            return Err("ext4: unsupported superblock".into());
+        }
+        Ok(fs)
+    }
+
     /// Raw disk devices on PS5 OS only take whole sectors.
     fn rd(&self, n: u64, off: u64) -> Result<Vec<u8>, String> {
         let base = off & !511;
@@ -44,9 +81,15 @@ impl Fs {
         if self.is64 {
             table |= le(&gd[0x28..0x2c]) << 32;
         }
-        let ino = self.rd(self.isize, self.block(table)? + i * self.isize)?;
-        let flags = le(&ino[0x20..0x24]);
-        let size = le(&ino[4..8]) | le(&ino[0x6c..0x70]) << 32;
+        Ok(Inode(self.rd(self.isize, self.block(table)? + i * self.isize)?))
+    }
+
+    /// Its data; a short symlink's target is in the inode itself.
+    fn data(&self, i: &Inode) -> Result<Vec<u8>, String> {
+        let (flags, size) = (le(&i.0[0x20..0x24]), i.size());
+        if i.kind() == 0xa000 && size < 60 && flags & 0x80000 == 0 {
+            return Ok(i.0[0x28..0x28 + size as usize].to_vec());
+        }
         if flags & 0x80000 == 0 || flags & 0x1000_0000 != 0 {
             return Err("ext4: not an extent file".into());
         }
@@ -54,8 +97,8 @@ impl Fs {
             return Err("ext4: file too big".into());
         }
         let mut data = vec![0; size as usize];
-        self.extents(&ino[0x28..0x28 + 60], &mut data, 0)?;
-        Ok(Inode { data, mtime: le(&ino[0x10..0x14]), is_dir: le(&ino[..2]) & 0xf000 == 0x4000 })
+        self.extents(&i.0[0x28..0x28 + 60], &mut data, 0)?;
+        Ok(data)
     }
 
     fn extents(&self, node: &[u8], out: &mut [u8], level: u32) -> Result<(), String> {
@@ -91,10 +134,10 @@ impl Fs {
 
     fn dir(&self, ino: u64) -> Result<Vec<(String, u64)>, String> {
         let d = self.inode(ino)?;
-        if !d.is_dir {
+        if d.kind() != 0x4000 {
             return Err("ext4: not a directory".into());
         }
-        let (d, mut out, mut off) = (d.data, Vec::new(), 0);
+        let (d, mut out, mut off) = (self.data(&d)?, Vec::new(), 0);
         while off + 8 <= d.len() {
             let (child, rec, nlen) = (le(&d[off..off + 4]), le(&d[off + 4..off + 6]) as usize, d[off + 6] as usize);
             if rec < 8 || off + rec > d.len() || 8 + nlen > rec {
@@ -112,46 +155,54 @@ impl Fs {
     fn lookup(&self, ino: u64, name: &str) -> Result<u64, String> {
         self.dir(ino)?.into_iter().find(|(n, _)| n == name).map(|(_, i)| i).ok_or_else(|| format!("ext4: no {name}"))
     }
-}
 
-pub fn image_ref(f: File) -> Result<String, String> {
-    let fs0 = Fs { f, bs: 0, ipg: 0, isize: 0, dsize: 0, first: 0, is64: false };
-    let sb = fs0.rd(1024, 1024)?;
-    if le(&sb[0x38..0x3a]) != 0xef53 {
-        return Err("ext4: no superblock".into());
-    }
-    let is64 = le(&sb[0x60..0x64]) & 0x80 != 0;
-    let fs = Fs {
-        bs: 1024 << le(&sb[0x18..0x1c]).min(7),
-        ipg: le(&sb[0x28..0x2c]),
-        isize: le(&sb[0x58..0x5a]),
-        first: le(&sb[0x14..0x18]),
-        dsize: if is64 { le(&sb[0xfe..0x100]) } else { 32 },
-        is64,
-        ..fs0
-    };
-    let dsize = if is64 { 64..=1024 } else { 32..=32 };
-    if fs.bs > 65536 || fs.ipg == 0 || !(128..=1024).contains(&fs.isize) || !dsize.contains(&fs.dsize) {
-        return Err("ext4: unsupported superblock".into());
-    }
-    let deploy = fs
-        .lookup(2, "ostree")
-        .and_then(|o| fs.lookup(o, "deploy"))
-        .map_err(|_| "no /ostree/deploy (not a bootc install?)".to_string())?;
-    let mut best: Option<(u64, String)> = None;
-    for (_, stateroot) in fs.dir(deploy)? {
-        let Ok(d) = fs.lookup(stateroot, "deploy") else { continue };
-        for (name, ino) in fs.dir(d)? {
-            if !name.ends_with(".origin") {
+    /// `path`'s inode and its path without symlinks, from the root.
+    fn walk(&self, path: &str) -> Result<(u64, String), String> {
+        let mut at: Vec<(String, u64)> = vec![];
+        let mut todo: Vec<String> = path.split('/').rev().map(String::from).collect();
+        let mut links = 0;
+        while let Some(name) = todo.pop() {
+            match name.as_str() {
+                "" | "." => continue,
+                ".." => {
+                    at.pop();
+                    continue;
+                }
+                _ => {}
+            }
+            let ino = self.lookup(at.last().map_or(ROOT, |a| a.1), &name).map_err(|e| format!("{e} in {path}"))?;
+            let i = self.inode(ino)?;
+            if i.kind() != 0xa000 {
+                at.push((name, ino));
                 continue;
             }
-            let i = fs.inode(ino)?;
-            if let Some(r) = ps5_bootc_common::origin::image_ref(&String::from_utf8_lossy(&i.data)) {
-                if best.as_ref().is_none_or(|(t, _)| i.mtime >= *t) {
-                    best = Some((i.mtime, r));
-                }
+            links += 1;
+            if links > MAX_LINKS {
+                return Err(format!("ext4: {path}: too many symlinks"));
             }
+            let target = String::from_utf8_lossy(&self.data(&i)?).into_owned();
+            if target.starts_with('/') {
+                at.clear();
+            }
+            todo.extend(target.split('/').rev().map(String::from));
         }
+        let ino = at.last().map_or(ROOT, |a| a.1);
+        Ok((ino, at.into_iter().map(|a| format!("/{}", a.0)).collect()))
     }
-    best.map(|(_, r)| r).ok_or_else(|| "no deployment with a container image".into())
+
+    /// `path` without symlinks.
+    pub fn canonical(&self, path: &str) -> Result<String, String> {
+        self.walk(path).map(|(_, p)| p)
+    }
+
+    /// A file's data and mtime.
+    pub fn read(&self, path: &str) -> Result<(Vec<u8>, u64), String> {
+        let i = self.inode(self.walk(path)?.0)?;
+        Ok((self.data(&i)?, i.mtime()))
+    }
+
+    /// The names in a directory.
+    pub fn list(&self, path: &str) -> Result<Vec<String>, String> {
+        Ok(self.dir(self.walk(path)?.0)?.into_iter().map(|(n, _)| n).collect())
+    }
 }
