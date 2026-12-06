@@ -66,6 +66,7 @@ jobs:
         id: v
         env:
           SDK: ${{ inputs.sdk_version }}
+          FORCE: ${{ inputs.force }}
         run: |
           sha="$(git -C loader rev-parse HEAD)"
           # --long: v2.6-0-g<sha> on a tag, so the commit count always comes before the hash.
@@ -92,7 +93,7 @@ jobs:
           site="https://$owner.github.io/${GITHUB_REPOSITORY#*/}"
           echo "site=$site" >> "$GITHUB_OUTPUT"
           deployed="$(curl -fsSL "$site/build-info.json" 2>/dev/null || true)"
-          if [ "${{ github.event_name }}" != pull_request ] && [ "${{ inputs.force }}" != true ] &&
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$FORCE" != true ] &&
              [ "$(jq -r '.loader_commit + " " + .payload_commit + " " + .sdk' <<<"$deployed" 2>/dev/null)" = "$sha $rsha $sdk" ]; then
             echo "Pages already has this build, nothing to do." >> "$GITHUB_STEP_SUMMARY"
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -224,6 +225,8 @@ jobs:
     needs: [changes, build]
     runs-on: ubuntu-26.04
     steps:
-      - run: |
-          echo "${{ join(needs.*.result, ' ') }}"
-          ! grep -qE 'failure|cancelled' <<<"${{ join(needs.*.result, ' ') }}"
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          ! grep -qE 'failure|cancelled' <<<"$RESULTS"
