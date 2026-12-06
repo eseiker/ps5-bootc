@@ -2,7 +2,6 @@
 use crate::config::{CMDLINE_BUF, CPIO_BUF, DATA_DIR_BUF, ELF_LOADER, RETRY_WAIT, TRIES};
 use crate::settings::{data_dir, data_dir_str};
 use crate::{compat, databoot, disk, handoff, log, ps5os, registry, site};
-use ps5_bootc_common::cmdline;
 use sha2::Digest;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -55,30 +54,6 @@ impl Slot {
         room[..8].copy_from_slice(&(data.len() as u64).to_le_bytes());
         room[8..8 + data.len()].copy_from_slice(data);
         Ok(true)
-    }
-}
-
-/// The page's choice for one start: a root and an entry.
-#[derive(serde::Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-pub struct Once {
-    root: String,
-    entry: String,
-}
-
-impl Once {
-    /// psboot.root= and psboot.entry= for this start.
-    pub fn args(&self) -> Result<String, String> {
-        let ok = |v: &str| v.len() <= 200 && v.bytes().all(|c| c.is_ascii_alphanumeric() || b"=-_.:/+~@".contains(&c));
-        let mut out = vec![];
-        for (k, arg, v) in [("root", cmdline::ROOT, &self.root), ("entry", "psboot.entry", &self.entry)] {
-            match v.trim() {
-                "" => {}
-                v if ok(v) => out.extend(compat::stage1_args(arg, v)),
-                v => return Err(format!("{k} {v}: letters, digits or =-_.:/+~@")),
-            }
-        }
-        Ok(out.join(" "))
     }
 }
 

@@ -125,6 +125,8 @@ pub fn usb_image(root: &Root) -> Result<String, String> {
     })
 }
 
+/// `image` to the USB drive's root: the disk image now when it has `fs` on `backend`, else the installer at the
+/// next start.
 pub fn reinstall(image: &str, fs: &str, backend: &str) -> Result<(), String> {
     let root = find_root()?;
     let dev = root.dev.display().to_string();
@@ -142,17 +144,23 @@ pub fn reinstall(image: &str, fs: &str, backend: &str) -> Result<(), String> {
     }
     let fs = if fs.is_empty() { &EXT4 } else { Filesystem::named(fs)? };
     let backend = if backend.is_empty() { Backend::default() } else { backend.parse()? };
-    if !is_disk_image(fs, backend) {
-        return in_linux(&root, &image, fs.name, backend.name());
+    match is_disk_image(fs, backend) {
+        true => write_image(&root, &image, &blob),
+        false => in_linux(&root, &image, fs.name, backend.name()),
     }
-    let mut img = Image::new(&blob);
+}
+
+/// The disk image's root, written over the USB drive's; its first MiB last, once the rest is in and checked.
+fn write_image(root: &Root, image: &str, blob: &Blob) -> Result<(), String> {
+    let dev = root.dev.display().to_string();
+    let mut img = Image::new(blob);
     let mut gpt = vec![0; 1 << 20];
     img.read_exact(&mut gpt).map_err(|e| format!("download: {e}"))?;
     let (start, size) = partition(&gpt, USB_ROOT)?;
     if size > root.size {
         return Err(format!("the image's root ({} MiB) does not fit {dev} ({} MiB)", size >> 20, root.size >> 20));
     }
-    let f = open_rw(&root)?;
+    let f = open_rw(root)?;
     crate::toast(&format!("Installing {image} to {dev}. Keep the PS5 on."));
     log(&format!("{}: {} MiB download, root {} MiB", blob.title, blob.size >> 20, size >> 20));
     let head = write_partition(&mut img, start, size, &f, &dev)?;

@@ -11,6 +11,7 @@ mod ext4;
 mod handoff;
 mod images;
 mod loader;
+mod method;
 #[cfg_attr(not(target_vendor = "sie"), path = "host.rs")]
 mod ps5os;
 mod settings;

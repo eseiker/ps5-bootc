@@ -131,24 +131,34 @@ pub fn has_installer() -> bool {
     std::fs::read(data_dir().join("initrd.img")).is_ok_and(|b| split_settings(&b).is_some())
 }
 
-/// The boot files from ps5-boot; `install`: with the installer for image= in the settings.
-pub fn run(install: bool) -> Result<(), String> {
-    let conf = conf();
-    let files = boot_files(get(&conf, "boot").unwrap_or(""))?;
-    let image = if install {
-        let (conf, image) = install_conf()?;
-        write("initrd.img", &[&cpio(INSTALL, settings::installer(&conf).as_bytes()), &files["install.img"]])?;
-        write("bzImage", &[&files["bzImage"]])?;
-        Some(image)
-    } else {
-        let (kernel, initrd) = booting(&files);
-        write("initrd.img", &[initrd])?;
-        write("bzImage", &[kernel])?;
-        None
+/// What the boot files in /data start on the M.2 SSD.
+#[derive(Clone, Copy)]
+pub enum M2 {
+    /// The installer for image= in the settings, which erases an SSD without Linux.
+    Install,
+    /// The Linux on it.
+    Keep,
+}
+
+/// The boot files from ps5-boot for `m2`.
+pub fn run(m2: M2) -> Result<(), String> {
+    let files = boot_files(get(&conf(), "boot").unwrap_or(""))?;
+    let (image, fit): (_, fn(&str) -> String) = match m2 {
+        M2::Install => {
+            let (conf, image) = install_conf()?;
+            write("initrd.img", &[&cpio(INSTALL, settings::installer(&conf).as_bytes()), &files["install.img"]])?;
+            write("bzImage", &[&files["bzImage"]])?;
+            (Some(image), with_label)
+        }
+        M2::Keep => {
+            let (kernel, initrd) = booting(&files);
+            write("initrd.img", &[initrd])?;
+            write("bzImage", &[kernel])?;
+            (None, with_root)
+        }
     };
     let old = std::fs::read_to_string(data_dir().join("cmdline.txt")).ok().filter(|s| !s.trim().is_empty());
     let new = files.get("cmdline.txt").map(|b| String::from_utf8_lossy(b).into_owned());
-    let fit = if install { with_label } else { with_root };
     write("cmdline.txt", &[fit(&old.or(new).unwrap_or_default()).as_bytes()])?;
     if let Some(v) = files.get("vram.txt").filter(|_| !data_dir().join("vram.txt").exists()) {
         write("vram.txt", &[v])?;
