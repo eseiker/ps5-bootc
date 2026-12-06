@@ -9,7 +9,7 @@ use crate::usb::Usb;
 use crate::{Res, log, me};
 use ps5_bootc_common::conf::{get, on};
 use ps5_bootc_common::root::CONNECTION;
-use ps5_bootc_registry::{find, find_layer};
+use ps5_bootc_registry::{disk, find_layer};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -110,7 +110,9 @@ pub fn run(root: &str) -> Res {
         }
     }
     if dry {
-        let found = find(image).and_then(|_| if r.via_bootc() { find_layer(runtime).map(|_| ()) } else { Ok(()) });
+        let found = disk(image)
+            .and_then(|d| find_layer(&d))
+            .and_then(|_| if r.via_bootc() { find_layer(runtime).map(|_| ()) } else { Ok(()) });
         if let Err(e) = found {
             offline(&format!("dryrun: could not look {image} up on ghcr.io: {e}"));
         }

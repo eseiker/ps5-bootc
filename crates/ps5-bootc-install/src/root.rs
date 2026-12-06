@@ -6,7 +6,7 @@ use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::filesystem::{EXT4, Filesystem, is_disk_image};
 use ps5_bootc_common::replace;
 use ps5_bootc_common::root::{STAGE1, USB_ROOT};
-use ps5_bootc_registry::{Image, find, partition, write_partition};
+use ps5_bootc_registry::{Image, disk, find_layer, partition, write_partition};
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::FileExt;
@@ -61,7 +61,7 @@ pub fn write_root(
         drop(p);
         return bootc::install(image, part, esp, root, then);
     }
-    let blob = find(image)?;
+    let blob = find_layer(&disk(image)?)?;
     log(&format!("installs {image} ({} MiB download) to {part} ({} MiB)", blob.size >> 20, p.size >> 20));
     confirm(yes, &format!("This erases {part}."))?;
     let mut img = Image::new(&blob);
