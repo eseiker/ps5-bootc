@@ -1,8 +1,8 @@
 //! The boot files in data_dir= (/data/ps5-linux/), where our loader looks when no USB drive has them.
 use crate::settings::{self, conf, data_dir, data_dir_str, install_conf, with_label, with_root};
 use crate::{disk, log, registry};
-use ps5_bootc_common::UKI;
 use ps5_bootc_common::conf::{INSTALL, get};
+use ps5_bootc_common::{UKI, write_boot_files};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -94,35 +94,41 @@ pub fn refresh_settings() -> Result<(), String> {
     Ok(())
 }
 
+/// New boot files in `dir`, at the UKI's place when `uki_place` (a USB drive: the loader takes it beside bzImage).
+/// An installer waiting there stays one: its settings (`settings`, or as they are) in front of the new installer.
+fn update_in(
+    dir: &Path,
+    files: &HashMap<String, Vec<u8>>,
+    uki_place: bool,
+    settings: Option<String>,
+) -> Result<(), String> {
+    let old = std::fs::read(dir.join("initrd.img")).unwrap_or_default();
+    let written = match split_settings(&old) {
+        Some((as_they_are, _)) => {
+            let text = settings.map_or(as_they_are.to_vec(), String::into_bytes);
+            let initrd = [&cpio(INSTALL, &text)[..], &files["install.img"]].concat();
+            write_boot_files(dir, &files["bzImage"], "initrd.img", &initrd)
+        }
+        None => {
+            let (kernel, initrd, uki) = booting(files);
+            write_boot_files(dir, kernel, if uki && uki_place { UKI } else { "initrd.img" }, initrd)
+        }
+    };
+    written.map(drop).map_err(|e| format!("{}: {e}", dir.display()))
+}
+
 pub fn update(r: &str) -> Result<(), String> {
     let files = boot_files(r)?;
     let mut places = 0;
-    let (kernel, initrd, uki) = booting(&files);
     if let Some(dir) = disk::fat_dir() {
-        write_in(&dir, "bzImage", &[kernel])?;
-        if uki {
-            write_in(&dir, UKI, &[initrd])?;
-            let _ = std::fs::remove_file(dir.join("initrd.img"));
-        } else {
-            write_in(&dir, "initrd.img", &[initrd])?;
-        }
+        update_in(&dir, &files, true, None)?;
         write_in(&dir, "install.img", &[&files["install.img"]])?;
         log(&format!("updated the boot files in {}", dir.display()));
         places += 1;
     }
     if data_dir().join("bzImage").exists() {
-        let old = std::fs::read(data_dir().join("initrd.img")).unwrap_or_default();
-        match split_settings(&old) {
-            Some(_) => {
-                let text = settings::installer(&install_conf()?.0);
-                write("bzImage", &[&files["bzImage"]])?;
-                write("initrd.img", &[&cpio(INSTALL, text.as_bytes()), &files["install.img"]])?;
-            }
-            None => {
-                write("bzImage", &[kernel])?;
-                write("initrd.img", &[initrd])?;
-            }
-        }
+        let installer = has_installer().then(|| install_conf().map(|c| settings::installer(&c.0))).transpose()?;
+        update_in(&data_dir(), &files, false, installer)?;
         log(&format!("updated bzImage and initrd.img in {}", data_dir().display()));
         places += 1;
     }

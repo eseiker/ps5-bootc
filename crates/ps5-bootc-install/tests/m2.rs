@@ -341,6 +341,17 @@ fn boot_files() {
     assert!(run(&w, &[], &args));
     assert!(run(&w, &[], &update));
     assert_eq!(fs::read(p("fat/bzImage")).unwrap(), b"shim2");
+
+    eprintln!("=== an update cut short after the UKI is finished by the next ===");
+    let new_uki = fs::read(p("fat/EFI/BOOT/BOOTX64.EFI")).unwrap();
+    assert!(run(&w, &[], &args));
+    fs::write(p("fat/EFI/BOOT/BOOTX64.EFI"), &new_uki).unwrap();
+    assert!(run(&w, &[], &update));
+    assert_eq!(fs::read(p("fat/bzImage")).unwrap(), b"shim2");
+
+    eprintln!("=== already the new files: the old kernel and stage-1 are not needed ===");
+    fs::remove_file(p("lib/stage1.img")).unwrap();
+    assert!(run(&w, &[], &update));
 }
 
 /// A PE32+ EFI application with no sections and room for more.

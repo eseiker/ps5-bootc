@@ -708,6 +708,18 @@ fn updating_the_boot_files() {
     assert!(read(&p("boot/bzImage")) == read(&p("fs/data/ps5-linux/bzImage")));
     assert!(has(&ps5.installer_conf("boot/install.img"), "dryrun=1"));
 
+    eprintln!("=== an installer waiting on the USB drive stays, with its settings ===");
+    let waiting = [&b"070701"[..], &random(100)].concat();
+    let settings_len = read(&p("fs/data/ps5-linux/initrd.img")).len() - read(&p("boot/install.img")).len();
+    let settings = read(&p("fs/data/ps5-linux/initrd.img"))[..settings_len].to_vec();
+    fs::write(p("fs/mnt/usb0/initrd.img"), [&settings[..], &waiting].concat()).unwrap();
+    fs::write(p("boot/install.img"), pipe(&ps5.w.0, "zstd", &["-q", "-c"], &random(4 * MIB))).unwrap();
+    assert!(payload.job("boot-files", "{}"));
+    let initrd = read(&p("fs/mnt/usb0/initrd.img"));
+    assert!(initrd.starts_with(&settings) && initrd[settings.len()..] == read(&p("boot/install.img")));
+    assert!(read(&p("boot/bzImage")) == read(&p("fs/mnt/usb0/bzImage")), "the installer's kernel, not U-Boot");
+    fs::remove_file(p("fs/mnt/usb0/initrd.img")).unwrap();
+
     eprintln!("=== /data copied from the USB drive: stage-1 alone ===");
     fs::copy(p("in/initrd.img"), p("fs/data/ps5-linux/initrd.img")).unwrap();
     assert!(payload.job("boot-files", r#"{"ref":"ghcr.io/someone/ps5-boot:pr-8"}"#));

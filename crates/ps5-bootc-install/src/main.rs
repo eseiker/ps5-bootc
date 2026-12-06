@@ -13,7 +13,7 @@ use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::filesystem::BTRFS;
 use ps5_bootc_common::mounts::mount_points;
 use ps5_bootc_common::root::{INSTALLER, M2_ROOT};
-use ps5_bootc_common::{UKI, cmdline, dev_name, initrd_in, replace};
+use ps5_bootc_common::{UKI, cmdline, dev_name, initrd_in, replace, write_boot_files};
 use ps5_bootc_registry::{disk, find_layer, ghcr};
 use root::Root;
 use std::fs::{self, File, OpenOptions};
@@ -294,25 +294,25 @@ fn built(kernel: &Path, stage1: &Path) -> Res<[(&'static str, Vec<u8>); 2]> {
     Ok([("bzImage", read(&shim)?), (UKI, uki)])
 }
 
-/// Writes [`built`] into dir; a file that already holds the same is left alone, and initrd.img goes for the UKI.
-/// With was, only when dir holds what that kernel and stage-1 make: files put there by hand (a test build)
-/// stay.
+/// Writes [`built`] into dir ([`write_boot_files`]). With was, only when dir holds what that kernel and stage-1
+/// make, or already part of the new files: files put there by hand (a test build) stay.
 fn boot_files(dir: &Path, kernel: &Path, stage1: &Path, was: Option<(&Path, &Path)>) -> Res {
-    let held = |p: &Path| fs::read(p).ok();
+    let [(_, bz), (name, rd)] = built(kernel, stage1)?;
+    let (at, held) = (initrd_in(dir), |p: &Path| fs::read(p).ok());
+    let (have_bz, have_rd) = (held(&dir.join("bzImage")), held(&at));
+    if have_bz.as_ref() == Some(&bz) && have_rd.as_ref() == Some(&rd) && at == dir.join(name) {
+        return Ok(());
+    }
     if let Some((k, s)) = was {
-        let [(_, bz), (_, rd)] = built(k, s)?;
-        if held(&dir.join("bzImage")) != Some(bz) || held(&initrd_in(dir)) != Some(rd) {
+        let [(_, was_bz), (_, was_rd)] = built(k, s)?;
+        let ours =
+            |have: &Option<Vec<u8>>, was: &[u8], new: &[u8]| have.as_deref().is_some_and(|h| h == was || h == new);
+        if !(ours(&have_bz, &was_bz, &bz) && ours(&have_rd, &was_rd, &rd)) {
             log(&format!("{}: boot files not made from {}; left alone", dir.display(), s.display()));
             return Ok(());
         }
     }
-    let files = built(kernel, stage1)?;
-    let changed: Vec<_> = files.iter().filter(|(n, f)| held(&dir.join(n)).as_ref() != Some(f)).collect();
-    for (name, f) in &changed {
-        replace(&dir.join(name), f).map_err(|e| format!("{name}: {e}"))?;
-    }
-    let gone = files[1].0 == UKI && fs::remove_file(dir.join("initrd.img")).is_ok();
-    if !changed.is_empty() || gone {
+    if write_boot_files(dir, &bz, name, &rd).map_err(|e| format!("{}: {e}", dir.display()))? {
         File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("{}: {e}", dir.display()))?;
         log(&format!("{}: boot files from {}", dir.display(), stage1.display()));
     }
