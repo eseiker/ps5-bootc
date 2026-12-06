@@ -1,7 +1,7 @@
 //! The page and its JSON API.
 use crate::config::{MAX_BODY, STACK};
 use crate::method::{self, InstallMethod};
-use crate::{Job, SSID, STATE, VERSION, databoot, disk, ghcr, images, local_ip, log, settings, toast, uptime};
+use crate::{Job, SSID, STATE, VERSION, databoot, disk, ghcr, images, local_ip, log, port, settings, toast, uptime};
 use ps5_bootc_common::{cmdline, conf, entries};
 use ps5_bootc_registry::CANCEL;
 use serde::Deserialize;
@@ -41,9 +41,8 @@ fn refused(req: &Request) -> Option<&'static str> {
     (*req.method() == Method::Post && !(json && own)).then_some("not a request of the ps5-bootc page")
 }
 
-/// What a POST from another address needs as `Authorization: Bearer`: made at start, shown in the
-/// notification with the page's address.
-pub fn token() -> &'static str {
+/// What a POST from another address needs as `Authorization: Bearer`: made at start, shown on the PS5's own page.
+fn token() -> &'static str {
     static TOKEN: OnceLock<String> = OnceLock::new();
     TOKEN.get_or_init(|| {
         const CHARS: &[u8; 32] = b"23456789abcdefghijkmnpqrstuvwxyz";
@@ -53,10 +52,13 @@ pub fn token() -> &'static str {
     })
 }
 
+fn from_ps5(req: &Request) -> bool {
+    req.remote_addr().is_some_and(|a| a.ip().is_loopback())
+}
+
 /// A POST from the PS5 itself, or with the token. PS5_BOOTC_TOKEN_ALL: the token from the PS5 too (tests).
 fn authorized(req: &Request) -> bool {
-    let local = req.remote_addr().is_some_and(|a| a.ip().is_loopback());
-    if local && std::env::var_os("PS5_BOOTC_TOKEN_ALL").is_none() {
+    if from_ps5(req) && std::env::var_os("PS5_BOOTC_TOKEN_ALL").is_none() {
         return true;
     }
     let auth = req.headers().iter().find(|h| h.field.equiv("Authorization")).map(|h| h.value.as_str());
@@ -110,14 +112,14 @@ pub fn handle(mut req: Request) {
         return;
     }
     if *req.method() == Method::Post && !authorized(&req) {
-        let _ = req.respond(json_reply(401, json!({ "error": "the code from the PS5 notification is needed" })));
+        let _ = req.respond(json_reply(401, json!({ "error": "the code on the PS5 screen is needed" })));
         return;
     }
     let url = req.url().to_string();
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
     let res = match (req.method().clone(), path) {
         (Method::Get, "/") => page(),
-        (Method::Get, "/api/status") => json_reply(200, status()),
+        (Method::Get, "/api/status") => json_reply(200, status(from_ps5(&req))),
         (Method::Get, "/api/images") => json_reply(200, images::list()),
         (Method::Get, "/api/log") => log_since(query_arg(query, "from").parse().unwrap_or(0)),
         (Method::Get, "/api/file") => match file_path(query_arg(query, "name")) {
@@ -190,7 +192,7 @@ fn save_file(name: &str, text: &str) -> Resp {
     }
 }
 
-fn status() -> Value {
+fn status(from_ps5: bool) -> Value {
     let usb = disk::find_root().map(|r| {
         let image = disk::usb_image(&r);
         json!({ "dev": r.dev, "mib": r.size >> 20, "fs": r.fs, "image": image.as_ref().ok(), "image_error": image.err() })
@@ -203,6 +205,7 @@ fn status() -> Value {
         "version": VERSION,
         "ghcr": ghcr(""),
         "ip": local_ip(),
+        "lan": from_ps5.then(|| format!("http://{}:{}/?token={}", local_ip(), port(), token())),
         "uptime": uptime(),
         "job": STATE.lock().unwrap().job,
         "usb": usb.as_ref().ok(),

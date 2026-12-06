@@ -1,8 +1,8 @@
 # ps5-bootc payload
 
 A PS5 payload that installs and starts ps5-bootc Linux. Run it from ps5-payload-manager: it opens its page in
-the PS5 browser, also at `http://<PS5>:8085/` on the LAN, where changes need the code in the address the PS5
-notification shows (`?token=`). It reinstalls the USB drive from
+the PS5 browser, also at `http://<PS5>:8085/` on the LAN, where changes need the code in the address the page in
+the PS5 browser shows (`?token=`). It reinstalls the USB drive from
 `ghcr.io/<owner>/ps5-<name>`, puts the boot files for the M.2 SSD into `/data/ps5-linux/`, edits `cmdline.txt`,
 and starts Linux with the built-in ps5-linux-loader (patched by `loader/*.patch`). The Wi-Fi networks reach Linux only
 in memory, as `/psboot/connection.json`, with the Bluetooth pairings.
