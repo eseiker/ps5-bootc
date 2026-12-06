@@ -9,8 +9,9 @@ mod net;
 mod root;
 mod usb;
 
+use ps5_bootc_common::mounts::mount_points;
 use ps5_bootc_common::root::M2_ROOT;
-use ps5_bootc_common::{cmdline, replace};
+use ps5_bootc_common::{cmdline, dev_name, replace};
 use root::Root;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
@@ -19,7 +20,7 @@ use std::path::Path;
 use std::process::{Command, Stdio, exit};
 use std::sync::OnceLock;
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const USAGE: &str = "\
 Puts a ps5-bootc install on the PS5's M.2 SSD (stage-1 runs `auto` for USB
@@ -140,7 +141,7 @@ fn ask(yes: bool, what: &str, word: &str) -> Res {
 }
 
 fn sysfs(dev: &str, file: &str) -> Option<String> {
-    let name = fs::canonicalize(dev).ok()?.file_name()?.to_string_lossy().into_owned();
+    let name = dev_name(dev)?;
     fs::read_to_string(format!("/sys/class/block/{name}/{file}")).ok().map(|s| s.trim().to_string())
 }
 
@@ -168,8 +169,8 @@ fn open(path: &str, missing: &str, write: bool) -> Res<Dev> {
     Ok(Dev { f, size, block })
 }
 
-fn mounted(dir: &str) -> bool {
-    fs::read_to_string("/proc/mounts").is_ok_and(|m| m.lines().any(|l| l.split(' ').nth(1) == Some(dir)))
+fn mounted(dir: &Path) -> bool {
+    mount_points().iter().any(|m| m == dir)
 }
 
 fn run(cmd: &str, args: &[&str], ok_up_to: i32) -> Res {
@@ -186,13 +187,19 @@ fn ok(cmd: &str, args: &[&str]) -> bool {
     Command::new(cmd).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
-fn wait_for(secs: u32, there: impl Fn() -> bool) -> bool {
-    (0..secs).any(|_| {
-        there() || {
-            sleep(Duration::from_secs(1));
-            false
+/// Polls there until it is true, for up to secs seconds.
+fn wait_for(secs: u32, mut there: impl FnMut() -> bool) -> bool {
+    const POLL: Duration = Duration::from_millis(100);
+    let until = Instant::now() + Duration::from_secs(secs.into());
+    loop {
+        if there() {
+            return true;
         }
-    }) || there()
+        if Instant::now() >= until {
+            return false;
+        }
+        sleep(POLL);
+    }
 }
 
 fn me() -> std::path::PathBuf {

@@ -2,9 +2,9 @@
 use crate::config::{Fat, config};
 use crate::root::{Root, write_root};
 use crate::{BLKRRPART, Dev, Res, boot_files, confirm, log, mounted, open, set_root_arg, sysfs};
-use ps5_bootc_common::cmdline;
 use ps5_bootc_common::gpt::{self, crc32, put};
 use ps5_bootc_common::root::{M2_ESP, M2_ROOT};
+use ps5_bootc_common::{cmdline, dev_name};
 use ps5_bootc_registry::{find, find_layer, ghcr};
 use serde_json::Value;
 use std::fs::{self, File};
@@ -188,7 +188,7 @@ pub fn esp() -> Res<String> {
 
 /// The partition's GPT name: the PS5 kernel's, else ours (a test's disk).
 pub fn part_name(part: &str) -> Option<String> {
-    let name = fs::canonicalize(part).ok()?.file_name()?.to_string_lossy().into_owned();
+    let name = dev_name(part)?;
     sysfs(part, "uevent").and_then(|u| u.lines().find_map(|l| l.strip_prefix("PARTNAME=").map(str::to_string))).or_else(
         || ps5_bootc_common::udev::props(&name).into_iter().find(|(k, _)| k == "ID_PART_ENTRY_NAME").map(|p| p.1),
     )
@@ -225,7 +225,7 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root, fat: &Fat
     }
     let p = open(&part, "run: sudo ps5-bootc-install init", true)?;
     let efi = match fat {
-        Fat::Mounted(d) if !mounted(&d.to_string_lossy()) => {
+        Fat::Mounted(d) if !mounted(d) => {
             return Err(format!("the FAT partition is not mounted at {}", d.display()));
         }
         Fat::Mounted(d) | Fat::Dir(d) => Some(d),
