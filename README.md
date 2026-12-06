@@ -59,9 +59,9 @@ The FAT is mounted at `/boot/efi`; updates never touch it. Keep
 `cmdline.txt`: without it the loader falls back to its built-in command
 line. In it:
 
-- `psboot.entry=` picks the BLS entry: a number (`2` is the rollback
-  deployment) or an id from `ps5boot-entries.txt`, which stays the same
-  across updates. An id that is gone boots the default entry. No menu shows
+- `psboot.entry=` picks the BLS entry by an id from
+  `ps5boot-entries.txt` (its file name, or the deployment's, which stays
+  the same across updates). An id that is gone boots the default entry. No menu shows
   with it.
 - `psboot.root=` names the root: `LABEL=`, `UUID=`, `PARTLABEL=`,
   `PARTUUID=` or `/dev/...` (default `LABEL=ps5root`, after 10 s
@@ -89,7 +89,7 @@ only.
 Reboots kexec into stage-1, so they stay in Linux; `sudo systemctl reboot
 ps5` is a firmware reboot, back to the PS5 OS. `entry=`, `root=` and
 `menu=` after `systemctl reboot` count for that start, e.g. `sudo systemctl
-reboot entry=2` boots the rollback.
+reboot entry=ostree-1` boots that entry.
 
 The loader (`ps5-linux-loader.elf`) is built daily from upstream main with
 `payload/loader`'s patches. The `ps5-bootc` payload has it built in and
