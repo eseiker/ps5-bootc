@@ -101,6 +101,9 @@ Each entry in [`.github/images.json`](.github/images.json) is built as
 entries (BlueBuild) are built for the two newest Fedora releases as
 `:<release>`, the newest also as `:latest`; move on with `bootc switch ghcr.io/<owner>/ps5-<name>:<release>`.
 
+The `kernel` workflow runs daily and on pushes to main that touch the build,
+and every run of it, new kernel or not, rebuilds and pushes every image.
+
 The PS5 layer (`Containerfile`, `build/`) swaps in the PS5 kernel and adds
 kernel arguments, warm reboot and the Wi-Fi/Bluetooth helpers. The PS5
 packages conflict with every other kernel, so the package manager never
