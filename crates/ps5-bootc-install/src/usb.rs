@@ -1,7 +1,9 @@
 //! Reinstalling the USB drive from its own stage-1, for roots PS5 OS cannot make.
+use crate::auto::cancel_point;
 use crate::config::config;
-use crate::root::{Root, write_root};
-use crate::{BLKRRPART, Res, log, open, set_root_arg, sysfs, wait_for, with_mounted};
+use crate::root::{Root, image_boot};
+use crate::target::{Target, fs_on, unfinished};
+use crate::{BLKRRPART, Dev, Res, log, open, set_root_arg, sysfs, wait_for, with_mounted};
 use ps5_bootc_common::gpt::{self, crc32, le, put};
 use ps5_bootc_common::root::{USB_FAT, USB_ROOT};
 use std::fs;
@@ -9,9 +11,9 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 
-pub struct Drive {
+struct Drive {
     disk: String,
-    pub part: String,
+    part: String,
     fat: String,
 }
 
@@ -36,7 +38,7 @@ fn named(name: &str) -> Vec<(String, String)> {
     v
 }
 
-pub fn find() -> Res<Drive> {
+fn find() -> Res<Drive> {
     let mut roots = vec![];
     wait_for(15, || {
         roots = named(USB_ROOT);
@@ -53,7 +55,7 @@ pub fn find() -> Res<Drive> {
 }
 
 /// Grows the partition to the end of the drive, as ps5-grow-root does on first boot.
-pub fn grow(s: &Drive) -> Res {
+fn grow(s: &Drive) -> Res {
     let d = open(&s.disk, "", true)?;
     let ss = sysfs(&s.disk, "queue/logical_block_size").and_then(|v| v.parse().ok()).unwrap_or(512u64);
     let read = |at: u64, n: u64| {
@@ -130,24 +132,54 @@ pub fn grow(s: &Drive) -> Res {
     Ok(())
 }
 
-/// The new deployment's kernel and stage-1 replace the installer on the FAT.
-/// Stage-1 finds a root labelled ps5root itself; cmdline.txt names any other.
-fn boot_files(dir: &Path, fat: &str, label: &str) -> Res {
-    let (kdir, stage1) = crate::root::image_boot(dir)?;
-    let kernel = kdir.join("vmlinuz");
-    log("FAT partition: the image's kernel and stage-1");
-    with_mounted(fat, |m| {
-        crate::boot_files(m, &kernel, &stage1)?;
-        if label != USB_ROOT {
-            log(&format!("cmdline.txt: {}", set_root_arg(m, label)?));
-        }
-        Ok(())
-    })
+/// A USB drive the payload emptied, or one an earlier run left unlabelled; found by `prepare`.
+#[derive(Default)]
+pub struct Usb(Option<Drive>);
+
+impl Usb {
+    fn drive(&self) -> Res<&Drive> {
+        self.0.as_ref().ok_or_else(|| "no USB drive found yet".into())
+    }
 }
 
-pub fn install(s: &Drive, image: &str, r: &Root) -> Res {
-    let p = open(&s.part, "", true)?;
-    write_root(image, &s.part, p, r, None, true, |d| boot_files(d, &s.fat, &r.label))
+impl Target for Usb {
+    fn name(&self) -> &'static str {
+        USB_ROOT
+    }
+
+    fn prepare(&mut self, _image: &str, _root: &Root) -> Res {
+        let s = find()?;
+        let (t, l) = fs_on(&s.part);
+        if !unfinished(t, &l) {
+            return Err(format!("{} has a {t} file system labelled '{l}'; not touching it", s.part));
+        }
+        log(&format!("installing to {}", s.part));
+        cancel_point()?;
+        grow(&s)?;
+        self.0 = Some(s);
+        Ok(())
+    }
+
+    fn open_root(&self, _root: &Root) -> Res<(String, Dev, Option<String>)> {
+        let s = self.drive()?;
+        Ok((s.part.clone(), open(&s.part, "", true)?, None))
+    }
+
+    /// The new deployment's kernel and stage-1 replace the installer on the FAT.
+    /// Stage-1 finds a root labelled ps5root itself; cmdline.txt names any other.
+    fn boot_files(&mut self, dir: &Path, root: &Root) -> Res {
+        let fat = &self.drive()?.fat;
+        let (kdir, stage1) = image_boot(dir)?;
+        let kernel = kdir.join("vmlinuz");
+        log("FAT partition: the image's kernel and stage-1");
+        with_mounted(fat, |m| {
+            crate::boot_files(m, &kernel, &stage1)?;
+            if root.label != USB_ROOT {
+                log(&format!("cmdline.txt: {}", set_root_arg(m, &root.label)?));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

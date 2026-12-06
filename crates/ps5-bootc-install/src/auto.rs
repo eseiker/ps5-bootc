@@ -1,15 +1,14 @@
 //! The installer stage-1 runs (README): the M.2 SSD, or with target=usb
 //! the USB drive. Exit 2: no network, stage-1 reboots.
 use crate::config::{Fat, config};
-use crate::m2::{self, disk_path, esp, init, install, part_name};
+use crate::m2::M2;
 use crate::net::{ADDR, network, write_private};
 use crate::root::Root;
-use crate::{Res, log, me, usb, wait_for};
-use ps5_bootc_common::backend::Backend;
+use crate::target::{self, Target};
+use crate::usb::Usb;
+use crate::{Res, log, me};
 use ps5_bootc_common::conf::{get, on};
-use ps5_bootc_common::filesystem::{EXT4, Filesystem};
-use ps5_bootc_common::probe::probe;
-use ps5_bootc_common::root::{CONNECTION, M2_ROOT, USB_ROOT};
+use ps5_bootc_common::root::CONNECTION;
 use ps5_bootc_registry::{find, find_layer};
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -24,11 +23,6 @@ use std::time::Duration;
 pub const LOG: &str = "/tmp/ps5-bootc-install.log";
 /// The progress page's.
 const PORT: u16 = 8085;
-/// How long the M.2 SSD's first install waits before it erases the SSD, and how often it says so.
-const ERASE_DELAY: Duration = Duration::from_secs(30);
-const ERASE_NOTICE: Duration = Duration::from_secs(5);
-/// How long a disk or partition takes to show up.
-const DEVICE_WAIT: u32 = 10;
 /// Lines of the installer's and the kernel's log on the progress page.
 const PAGE_LOG_LINES: usize = 80;
 const PAGE_KERNEL_LINES: usize = 30;
@@ -64,27 +58,24 @@ pub fn run(root: &str) -> Res {
     let conf = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let conf = conf.as_str();
     let dry = on(conf, "dryrun");
-    let usb = get(conf, "target") == Some("usb");
-    let label = get(conf, "label").unwrap_or(if usb { USB_ROOT } else { M2_ROOT });
+    let mut dest: Box<dyn Target> = match get(conf, "target") {
+        Some("usb") => Box::new(Usb::default()),
+        _ => Box::new(M2::new(Fat::None)),
+    };
+    let label = get(conf, "label").unwrap_or(dest.name());
     let (fs, backend) = (get(conf, "filesystem").unwrap_or(""), get(conf, "backend").unwrap_or(""));
     let r = Root::parse(fs, label, backend, get(conf, "runtime").map(String::from))?;
     let runtime = &r.runtime;
     if dry {
         log("dryrun: the network and ghcr.io only; nothing is written");
-    } else if root != format!("LABEL={label}") && root != format!("PARTLABEL={}", if usb { USB_ROOT } else { M2_ROOT })
-    {
+    } else if root != format!("LABEL={label}") && root != format!("PARTLABEL={}", dest.name()) {
         return Err(format!("psboot.root is {root}, not LABEL={label}; not installing"));
     }
     let image = get(conf, "image").ok_or("no image= in the installer settings")?;
     load_modules();
-    let target = match (dry, usb) {
-        (true, _) => None,
-        (false, true) => Some(prepare_usb()?),
-        (false, false) => {
-            prepare_disk(image, r.backend)?;
-            None
-        }
-    };
+    if !dry {
+        dest.prepare(image, &r)?;
+    }
     // Read at Start Linux: newer than time= from when the payload wrote the settings.
     let time = fs::read_to_string(TIME).ok().map(|t| t.trim().to_string());
     let later = |t: &&str| t.parse().is_ok_and(|t: u64| now() < t);
@@ -127,11 +118,8 @@ pub fn run(root: &str) -> Res {
         log(&format!("dryrun: {via}ghcr.io work. Remove dryrun= and get the boot files again to install"));
         return Ok(());
     }
-    let r = match &target {
-        Some(s) => usb::install(s, image, &r),
-        None => install(Some(image), true, false, &r, &Fat::None),
-    };
-    r.map_err(|e| format!("{e}; install failed, start the loader again to retry"))
+    target::install(dest.as_mut(), image, true, &r)
+        .map_err(|e| format!("{e}; install failed, start the loader again to retry"))
 }
 
 /// A new token for the page's buttons, readable by root only.
@@ -176,19 +164,6 @@ fn handed_wifi() -> Option<(String, Option<String>)> {
     Some((n["ssid"].as_str()?.to_string(), n["psk"].as_str().map(String::from)))
 }
 
-/// Only a USB drive the payload emptied, or one an earlier run left unlabelled.
-fn prepare_usb() -> Res<usb::Drive> {
-    let s = usb::find()?;
-    let (t, l) = fs_on(&s.part);
-    if !unfinished(t, &l) {
-        return Err(format!("{} has a {t} file system labelled '{l}'; not touching it", s.part));
-    }
-    log(&format!("installing to {}", s.part));
-    cancel_point()?;
-    usb::grow(&s)?;
-    Ok(s)
-}
-
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -197,70 +172,6 @@ fn load_modules() {
     for m in ps5_bootc_common::kmod::load("installer.list") {
         log(&format!("could not load {m}"));
     }
-}
-
-fn prepare_disk(image: &str, backend: Backend) -> Res {
-    let (disk, part) = (disk_path()?, m2::part(1)?);
-    if !wait_for(DEVICE_WAIT, || Path::new(&disk).exists()) {
-        return Err(format!("no M.2 SSD ({disk})"));
-    }
-    if part_name(&part).is_none_or(|n| n != M2_ROOT) {
-        log("the M.2 SSD has no Linux partition yet.");
-        log(&format!("It will be ERASED for {image}: games and apps PS5 OS keeps on it too."));
-        let mut left = ERASE_DELAY;
-        while !left.is_zero() {
-            log(&format!("erasing in {} s; turn the PS5 off to keep the SSD as it is", left.as_secs()));
-            sleep(ERASE_NOTICE);
-            left = left.saturating_sub(ERASE_NOTICE);
-        }
-        cancel_point()?;
-        init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
-        wait_for(DEVICE_WAIT, || Path::new(&part).exists());
-        return Ok(());
-    }
-    match fs_on(&part) {
-        (t, l) if unfinished(t, &l) || (t == EXT4.name && l == USB_ROOT) => {
-            log(&format!("{part} holds an install that did not finish; installing again"))
-        }
-        (t, l) => return Err(format!("{part} has a {t} file system labelled '{l}'; not touching it")),
-    }
-    // Partitioned before init made an ESP: nothing on it to keep.
-    if backend.uses_esp() && esp().is_err() {
-        log(&format!("the M.2 SSD has no ESP for the {} backend; partitioning it again", backend.name()));
-        cancel_point()?;
-        init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
-        wait_for(DEVICE_WAIT, || Path::new(&part).exists() && esp().is_ok_and(|e| Path::new(&e).exists()));
-    }
-    Ok(())
-}
-
-/// Nothing there, or a root without its label yet.
-fn unfinished(t: &str, l: &str) -> bool {
-    l.is_empty() && (t == "?" || Filesystem::named(t).is_ok())
-}
-
-/// The file system's type and label, "?" for none it knows.
-fn fs_on(part: &str) -> (&'static str, String) {
-    match probe(Path::new(part)) {
-        Some(f) => (f.kind, f.label),
-        None => (other_signature(part).unwrap_or("?"), String::new()),
-    }
-}
-
-/// Data the probe does not know as a file system but that is someone's: (offset, magic, blkid's name).
-const OTHER_SIGNATURES: [(usize, &[u8], &str); 6] = [
-    (0, b"LUKS\xba\xbe", "crypto_LUKS"),
-    (0, b"SKUL\xba\xbe", "crypto_LUKS"),
-    (0, b"LABELONE", "LVM2_member"),
-    (512, b"LABELONE", "LVM2_member"),
-    (4086, b"SWAPSPACE2", "swap"),
-    (4086, b"SWAP-SPACE", "swap"),
-];
-
-fn other_signature(part: &str) -> Option<&'static str> {
-    let mut b = vec![0; 4096];
-    File::open(part).ok()?.read_exact(&mut b).ok()?;
-    OTHER_SIGNATURES.iter().find(|(at, magic, _)| b[*at..].starts_with(magic)).map(|s| s.2)
 }
 
 /// The kernel's log, as dmesg shows it.

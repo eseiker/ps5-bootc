@@ -1,18 +1,20 @@
 //! The M.2 SSD: its partition table (init) and an install onto it.
+use crate::auto::cancel_point;
 use crate::config::{Fat, config};
-use crate::root::{Root, image_boot, write_root};
-use crate::{BLKRRPART, Dev, Res, boot_files, confirm, log, mounted, open, set_root_arg, sysfs};
+use crate::root::{Root, image_boot};
+use crate::target::{Target, fs_on, unfinished};
+use crate::{BLKRRPART, Dev, Res, boot_files, confirm, log, mounted, open, set_root_arg, sysfs, wait_for};
+use ps5_bootc_common::filesystem::EXT4;
 use ps5_bootc_common::gpt::{self, crc32, put};
-use ps5_bootc_common::root::{M2_ESP, M2_ROOT};
+use ps5_bootc_common::root::{M2_ESP, M2_ROOT, USB_ROOT};
 use ps5_bootc_common::{cmdline, dev_name, is_ps5, part_path};
-use ps5_bootc_registry::{find, find_layer, ghcr};
-use serde_json::Value;
 use std::fs::{self, File};
 use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, FileTypeExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::thread::sleep;
+use std::time::Duration;
 
 /// ps5-linux-tools' m2_init layout: PS5 OS keeps the first 32 MiB and the last 34224 sectors.
 const MBR_LBA: u64 = 65536;
@@ -22,6 +24,11 @@ const ENTRY_SECTORS: u64 = ENTRIES * 128 / 512;
 /// The ESP after the root, for the composefs backend's kernels and entries.
 const ESP_SECTORS: u64 = 2048 * 1024;
 const PS5_DISK: &str = "/dev/nvme0n1";
+/// How long `auto` waits before it erases the SSD for its first install, and how often it says so.
+const ERASE_DELAY: Duration = Duration::from_secs(30);
+const ERASE_NOTICE: Duration = Duration::from_secs(5);
+/// How long a disk or partition takes to show up.
+const DEVICE_WAIT: u32 = 10;
 
 /// The M.2 SSD, unless one is named: on a PS5 only, where it is the one NVMe disk.
 pub fn disk_path() -> Res<String> {
@@ -170,19 +177,6 @@ pub fn init(yes: bool) -> Res {
     Ok(())
 }
 
-fn followed_image() -> Res<String> {
-    Command::new("bootc")
-        .args(["status", "--format=json"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
-        .and_then(|v| v["spec"]["image"]["image"].as_str().map(str::to_string))
-        .ok_or_else(|| {
-            format!("cannot tell which image this install follows; name one, e.g. {}:latest", ghcr("bazzite"))
-        })
-}
-
 /// The ESP init makes, for the composefs backend's kernels and entries.
 pub fn esp() -> Res<String> {
     let disk = disk_path()?;
@@ -227,57 +221,99 @@ fn fat_files(efi: &Path, dir: &Path, root: &Root) -> Res<String> {
     set_root_arg(efi, &root.label)
 }
 
-pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root, fat: &Fat) -> Res {
-    let runtime = &root.runtime;
-    let image = match image {
-        Some(i) => i.to_string(),
-        None => followed_image()?,
-    };
-    if dry {
-        let blob = find(&image)?;
-        log(&format!("{image}: {} MiB disk image; dry run, nothing written", blob.size >> 20));
-        if root.via_bootc() {
-            find_layer(runtime)?;
-            log(&format!("{runtime}: there"));
-        }
-        return Ok(());
+/// The M.2 SSD's partition 1, or the one config names. Its boot files go to fat.
+pub struct M2 {
+    fat: Fat,
+    line: String,
+}
+
+impl M2 {
+    pub fn new(fat: Fat) -> M2 {
+        M2 { fat, line: String::new() }
     }
-    let (part, esp) = match config().part.clone() {
-        Some(p) => (p, None),
-        None => {
-            open_disk(false)?;
-            (part(1)?, if root.backend.uses_esp() { Some(esp()?) } else { None })
-        }
-    };
-    if fs::metadata(&part).is_ok_and(|m| m.file_type().is_block_device())
-        && part_name(&part).is_none_or(|n| n != M2_ROOT)
-    {
-        return Err(format!(
-            "{part} is not the partition ps5-bootc-install init makes. Run: sudo ps5-bootc-install init"
-        ));
+}
+
+impl Target for M2 {
+    fn name(&self) -> &'static str {
+        M2_ROOT
     }
-    let p = open(&part, "run: sudo ps5-bootc-install init", true)?;
-    let efi = match fat {
-        Fat::Mounted(d) if !mounted(d) => {
+
+    fn prepare(&mut self, image: &str, root: &Root) -> Res {
+        let (disk, part) = (disk_path()?, part(1)?);
+        if !wait_for(DEVICE_WAIT, || Path::new(&disk).exists()) {
+            return Err(format!("no M.2 SSD ({disk})"));
+        }
+        if part_name(&part).is_none_or(|n| n != M2_ROOT) {
+            log("the M.2 SSD has no Linux partition yet.");
+            log(&format!("It will be ERASED for {image}: games and apps PS5 OS keeps on it too."));
+            let mut left = ERASE_DELAY;
+            while !left.is_zero() {
+                log(&format!("erasing in {} s; turn the PS5 off to keep the SSD as it is", left.as_secs()));
+                sleep(ERASE_NOTICE);
+                left = left.saturating_sub(ERASE_NOTICE);
+            }
+            cancel_point()?;
+            init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
+            wait_for(DEVICE_WAIT, || Path::new(&part).exists());
+            return Ok(());
+        }
+        match fs_on(&part) {
+            (t, l) if unfinished(t, &l) || (t == EXT4.name && l == USB_ROOT) => {
+                log(&format!("{part} holds an install that did not finish; installing again"))
+            }
+            (t, l) => return Err(format!("{part} has a {t} file system labelled '{l}'; not touching it")),
+        }
+        // Partitioned before init made an ESP: nothing on it to keep.
+        if root.backend.uses_esp() && esp().is_err() {
+            log(&format!("the M.2 SSD has no ESP for the {} backend; partitioning it again", root.backend.name()));
+            cancel_point()?;
+            init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
+            wait_for(DEVICE_WAIT, || Path::new(&part).exists() && esp().is_ok_and(|e| Path::new(&e).exists()));
+        }
+        Ok(())
+    }
+
+    fn open_root(&self, root: &Root) -> Res<(String, Dev, Option<String>)> {
+        let (part, esp) = match config().part.clone() {
+            Some(p) => (p, None),
+            None => {
+                open_disk(false)?;
+                (part(1)?, if root.backend.uses_esp() { Some(esp()?) } else { None })
+            }
+        };
+        if fs::metadata(&part).is_ok_and(|m| m.file_type().is_block_device())
+            && part_name(&part).is_none_or(|n| n != M2_ROOT)
+        {
+            return Err(format!(
+                "{part} is not the partition ps5-bootc-install init makes. Run: sudo ps5-bootc-install init"
+            ));
+        }
+        let p = open(&part, "run: sudo ps5-bootc-install init", true)?;
+        if let Fat::Mounted(d) = &self.fat
+            && !mounted(d)
+        {
             return Err(format!("the FAT partition is not mounted at {}", d.display()));
         }
-        Fat::Mounted(d) | Fat::Dir(d) => Some(d),
-        Fat::None => None,
-    };
-    let mut line = String::new();
-    write_root(&image, &part, p, root, esp.as_deref(), yes, |d| match efi {
-        Some(efi) => fat_files(efi, d, root).map(|l| line = l),
-        None => Ok(()),
-    })?;
-    if efi.is_none() {
-        log("done");
-        return Ok(());
+        Ok((part, p, esp))
     }
-    unsafe { libc::sync() };
-    println!("{line}");
-    log("done: reboot to start from the M.2 SSD");
-    let arg = format!("{}=LABEL={}", cmdline::ROOT, root.label);
-    log(&format!("to start from the USB drive again, remove {arg} from cmdline.txt on the FAT partition"));
-    log("to start without it, start from the SSD once, then run the payload's \"Keep the Linux on the M.2 SSD\"");
-    Ok(())
+
+    fn boot_files(&mut self, dir: &Path, root: &Root) -> Res {
+        if let Fat::Mounted(efi) | Fat::Dir(efi) = &self.fat {
+            self.line = fat_files(efi, dir, root)?;
+        }
+        Ok(())
+    }
+
+    fn done(&self, root: &Root) {
+        if let Fat::None = self.fat {
+            log("done");
+            return;
+        }
+        unsafe { libc::sync() };
+        println!("{}", self.line);
+        log("done: reboot to start from the M.2 SSD");
+        let arg = format!("{}=LABEL={}", cmdline::ROOT, root.label);
+        log(&format!("to start from the USB drive again, remove {arg} from cmdline.txt on the FAT partition"));
+        log("to start without it, start from the SSD once, then run the payload's \"Keep the Linux on the M.2 SSD\"");
+    }
 }
