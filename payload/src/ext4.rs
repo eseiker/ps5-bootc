@@ -17,6 +17,8 @@ fn le(p: &[u8]) -> u64 {
 }
 
 const ROOT: u64 = 2;
+/// Index and leaf blocks of one file's extent tree: a file is at most 1 MiB here.
+const EXTENT_NODES: u64 = 64;
 /// Symlinks followed in one path, as Linux allows.
 const MAX_LINKS: u32 = 40;
 
@@ -97,11 +99,18 @@ impl Fs {
             return Err("ext4: file too big".into());
         }
         let mut data = vec![0; size as usize];
-        self.extents(&i.0[0x28..0x28 + 60], &mut data, 0)?;
+        let mut reads = EXTENT_NODES + size.div_ceil(self.bs);
+        self.extents(&i.0[0x28..0x28 + 60], &mut data, 0, &mut reads)?;
         Ok(data)
     }
 
-    fn extents(&self, node: &[u8], out: &mut [u8], level: u32) -> Result<(), String> {
+    /// `n` bytes of a block, while `reads` allows: a tree made to point at itself or to map a block many times ends.
+    fn counted(&self, n: u64, block: u64, reads: &mut u64) -> Result<Vec<u8>, String> {
+        *reads = reads.checked_sub(1).ok_or("ext4: bad extent tree")?;
+        self.rd(n, self.block(block)?)
+    }
+
+    fn extents(&self, node: &[u8], out: &mut [u8], level: u32, reads: &mut u64) -> Result<(), String> {
         if le(&node[..2]) != 0xf30a || level > 5 {
             return Err("ext4: bad extent tree".into());
         }
@@ -113,7 +122,8 @@ impl Fs {
             let x = &node[12 + 12 * e..][..12];
             if depth > 0 {
                 let leaf = le(&x[4..8]) | le(&x[8..10]) << 32;
-                self.extents(&self.rd(self.bs, self.block(leaf)?)?, out, level + 1)?;
+                let below = self.counted(self.bs, leaf, reads)?;
+                self.extents(&below, out, level + 1, reads)?;
                 continue;
             }
             let (lblk, len, start) = (le(&x[..4]), le(&x[4..6]), le(&x[6..8]) << 32 | le(&x[8..12]));
@@ -126,7 +136,7 @@ impl Fs {
                     break;
                 }
                 let take = (out.len() as u64 - at).min(self.bs);
-                out[at as usize..][..take as usize].copy_from_slice(&self.rd(take, self.block(start + b)?)?);
+                out[at as usize..][..take as usize].copy_from_slice(&self.counted(take, start + b, reads)?);
             }
         }
         Ok(())
@@ -204,5 +214,31 @@ impl Fs {
     /// The names in a directory.
     pub fn list(&self, path: &str) -> Result<Vec<String>, String> {
         Ok(self.dir(self.walk(path)?.0)?.into_iter().map(|(n, _)| n).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wide_extent_tree_ends() {
+        let path = std::env::temp_dir().join(format!("ps5-ext4-wide-{}", std::process::id()));
+        // Block 1: an index whose 340 entries all name block 2, an empty leaf. The inode names block 1 four times.
+        let node = |entries: u16, depth: u8, child: u8| {
+            let mut b = vec![0u8; 4096];
+            b[..8].copy_from_slice(&[0x0a, 0xf3, entries as u8, (entries >> 8) as u8, 0, 0, depth, 0]);
+            (0..entries as usize).for_each(|e| b[12 + 12 * e + 4] = child);
+            b
+        };
+        std::fs::write(&path, [vec![0; 4096], node(340, 1, 2), node(0, 0, 0)].concat()).unwrap();
+        let f = File::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let fs = Fs { f, bs: 4096, ipg: 1, isize: 256, dsize: 32, first: 0, is64: false };
+        let (mut out, mut reads) = (vec![0; 1 << 20], EXTENT_NODES + 256);
+        assert!(fs.extents(&node(4, 2, 1)[..60], &mut out, 0, &mut reads).is_err());
+        let mut reads = EXTENT_NODES;
+        assert_eq!(fs.extents(&node(1, 1, 2)[..60], &mut out, 0, &mut reads), Ok(()));
+        assert_eq!(reads, EXTENT_NODES - 1);
     }
 }
