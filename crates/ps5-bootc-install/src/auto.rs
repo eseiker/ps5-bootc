@@ -36,6 +36,8 @@ const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
 /// syslog(2)'s actions.
 const SYSLOG_ACTION_READ_ALL: libc::c_int = 3;
 const SYSLOG_ACTION_SIZE_BUFFER: libc::c_int = 10;
+/// The time in unix seconds, which the payload puts at the root of the initramfs it hands over.
+const TIME: &str = "/ps5-bootc-install.time";
 /// For serve-log, its own process: the token a POST needs, the page's cancel request and the step the install
 /// is in when that step writes to the disk.
 const TOKEN: &str = "/run/ps5-bootc-install.token";
@@ -83,7 +85,10 @@ pub fn run(root: &str) -> Res {
             None
         }
     };
-    if let Some(t) = get(conf, "time").filter(|t| t.parse().is_ok_and(|t: u64| now() < t))
+    // Read at Start Linux: newer than time= from when the payload wrote the settings.
+    let time = fs::read_to_string(TIME).ok().map(|t| t.trim().to_string());
+    let later = |t: &&str| t.parse().is_ok_and(|t: u64| now() < t);
+    if let Some(t) = time.as_deref().filter(later).or(get(conf, "time").filter(later))
         && let Ok(o) = Command::new("date").args(["-u", "-s", &format!("@{t}")]).output()
     {
         log(&format!("clock set to {}", String::from_utf8_lossy(&o.stdout).trim()));
