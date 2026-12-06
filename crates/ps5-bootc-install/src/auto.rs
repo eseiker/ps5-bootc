@@ -13,7 +13,7 @@ use ps5_bootc_common::root::{CONNECTION, M2_ROOT, USB_ROOT};
 use ps5_bootc_registry::{find, find_layer};
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -180,7 +180,26 @@ fn unfinished(t: &str, l: &str) -> bool {
 
 /// The file system's type and label, "?" for none it knows.
 fn fs_on(part: &str) -> (&'static str, String) {
-    probe(Path::new(part)).map_or(("?", String::new()), |f| (f.kind, f.label))
+    match probe(Path::new(part)) {
+        Some(f) => (f.kind, f.label),
+        None => (other_signature(part).unwrap_or("?"), String::new()),
+    }
+}
+
+/// Data the probe does not know as a file system but that is someone's: (offset, magic, blkid's name).
+const OTHER_SIGNATURES: [(usize, &[u8], &str); 6] = [
+    (0, b"LUKS\xba\xbe", "crypto_LUKS"),
+    (0, b"SKUL\xba\xbe", "crypto_LUKS"),
+    (0, b"LABELONE", "LVM2_member"),
+    (512, b"LABELONE", "LVM2_member"),
+    (4086, b"SWAPSPACE2", "swap"),
+    (4086, b"SWAP-SPACE", "swap"),
+];
+
+fn other_signature(part: &str) -> Option<&'static str> {
+    let mut b = vec![0; 4096];
+    File::open(part).ok()?.read_exact(&mut b).ok()?;
+    OTHER_SIGNATURES.iter().find(|(at, magic, _)| b[*at..].starts_with(magic)).map(|s| s.2)
 }
 
 /// The kernel's log, as dmesg shows it.
