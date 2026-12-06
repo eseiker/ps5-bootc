@@ -1,8 +1,13 @@
 # The entry psboot counted (psboot.counted=) loses its counter; the FAT's boot files follow this deployment.
+# No default dependencies, as systemd-bless-boot: multi-user.target would otherwise wait for it, and so for
+# boot-complete.target, which comes after it.
 [Unit]
 Description=Mark this boot of the PS5 deployment good
+DefaultDependencies=no
 Requires=boot-complete.target
-After=boot-complete.target
+After=local-fs.target boot-complete.target
+Conflicts=shutdown.target
+Before=shutdown.target
 
 [Service]
 Type=oneshot
