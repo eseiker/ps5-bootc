@@ -1,10 +1,11 @@
 //! The installer stage-1 runs (README): the M.2 SSD, or with target=usb
 //! the USB drive. Exit 2: no network, stage-1 reboots.
+use crate::config::{Fat, config};
 use crate::m2::{disk_path, esp, init, install, part_name};
 use crate::net::{ADDR, WPA_LOG, network};
 use crate::root::Root;
-use crate::{Res, env, log, me, usb, wait_for};
-use ps5_bootc_common::conf::{self, get, on};
+use crate::{Res, log, me, usb, wait_for};
+use ps5_bootc_common::conf::{get, on};
 use ps5_bootc_common::root::{M2_ROOT, USB_ROOT};
 use ps5_bootc_registry::{find, find_layer};
 use std::ffi::OsStr;
@@ -31,8 +32,8 @@ pub fn run(root: &str) -> Res {
     if let Ok(f) = File::create(LOG) {
         let _ = crate::LOG_FILE.set(f);
     }
-    let path = env("PS5_BOOTC_INSTALL_CONF").unwrap_or_else(|| format!("/{}", conf::INSTALL));
-    let conf = fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+    let path = &config().settings;
+    let conf = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let conf = conf.as_str();
     let dry = on(conf, "dryrun");
     let usb = get(conf, "target") == Some("usb");
@@ -45,10 +46,6 @@ pub fn run(root: &str) -> Res {
     } else if root != format!("LABEL={label}") && root != format!("PARTLABEL={}", if usb { USB_ROOT } else { M2_ROOT })
     {
         return Err(format!("psboot.root is {root}, not LABEL={label}; not installing"));
-    }
-    if !usb {
-        // Booted from /data: no FAT to put a kernel on.
-        unsafe { std::env::set_var("PS5_BOOTC_INSTALL_EFI", "none") };
     }
     let image = get(conf, "image").ok_or("no image= in the installer settings")?;
     load_modules();
@@ -95,7 +92,7 @@ pub fn run(root: &str) -> Res {
     }
     let r = match &target {
         Some(s) => usb::install(s, image, &r),
-        None => install(Some(image), true, false, &r),
+        None => install(Some(image), true, false, &r, &Fat::None),
     };
     r.map_err(|e| format!("{e}; install failed, start the loader again to retry"))
 }

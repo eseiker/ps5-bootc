@@ -1,8 +1,9 @@
 //! The root file system: ext4 on ostree from the disk image, the others through bootc.
-use crate::{Dev, Res, bootc, confirm, env, log, out, run, with_mounted};
+use crate::config::config;
+use crate::{Dev, Res, bootc, confirm, log, out, run, with_mounted};
 use ps5_bootc_common::replace;
 use ps5_bootc_common::root::USB_ROOT;
-use ps5_bootc_registry::{Image, find, partition, runtime, write_partition};
+use ps5_bootc_registry::{Image, find, partition, write_partition};
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::FileExt;
@@ -25,17 +26,14 @@ impl Root {
             "composefs" => true,
             b => return Err(format!("backend {b}: ostree or composefs")),
         };
-        Ok(Root { fs, label: label.into(), composefs, runtime: runtime.unwrap_or_else(runtime_ref) })
+        let runtime = runtime.or_else(|| config().runtime.clone()).unwrap_or_else(ps5_bootc_registry::runtime);
+        Ok(Root { fs, label: label.into(), composefs, runtime })
     }
 
     /// Only ext4 on ostree has a disk image to copy.
     pub fn via_bootc(&self) -> bool {
         self.fs != "ext4" || self.composefs
     }
-}
-
-fn runtime_ref() -> String {
-    env("PS5_BOOTC_INSTALL_RUNTIME").unwrap_or_else(runtime)
 }
 
 /// image's root on part as root says: ext4 on ostree from the disk image, the

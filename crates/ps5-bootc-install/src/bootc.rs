@@ -1,7 +1,8 @@
 //! Roots other than ext4 on ostree: mkfs and `bootc install to-filesystem`,
 //! run in a small Fedora runtime (stage1/installer/runtime) unpacked into RAM.
+use crate::config::config;
 use crate::root::Root;
-use crate::{Res, env, log, out, run};
+use crate::{Res, log, out, run};
 use ps5_bootc_registry::{Image, find_layer};
 use std::ffi::CString;
 use std::fs::{self, File};
@@ -272,8 +273,7 @@ pub fn deploy(root: &Path, image: &str, part: &str, r: &Root, then: impl FnOnce(
     if fs == "btrfs" {
         args.extend(["--karg", "rootflags=compress=zstd:1"]);
     }
-    let extra = env("PS5_BOOTC_INSTALL_BOOTC_ARGS").unwrap_or_default();
-    args.extend(extra.split_whitespace());
+    args.extend(config().bootc_args.iter().map(String::as_str));
     args.push("/target");
     watch(image, part, || inside(root, "bootc", &args))?;
 

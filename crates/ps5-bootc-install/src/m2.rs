@@ -1,6 +1,7 @@
 //! The M.2 SSD: its partition table (init) and an install onto it.
+use crate::config::{Fat, config};
 use crate::root::{Root, write_root};
-use crate::{BLKRRPART, Dev, Res, boot_files, confirm, env, log, mounted, open, set_root_arg, sysfs};
+use crate::{BLKRRPART, Dev, Res, boot_files, confirm, log, mounted, open, set_root_arg, sysfs};
 use ps5_bootc_common::cmdline;
 use ps5_bootc_common::gpt::{self, crc32, put};
 use ps5_bootc_common::root::{M2_ESP, M2_ROOT};
@@ -22,7 +23,7 @@ const ENTRY_SECTORS: u64 = ENTRIES * 128 / 512;
 const ESP_SECTORS: u64 = 2048 * 1024;
 
 pub fn disk_path() -> String {
-    env("PS5_BOOTC_INSTALL_DISK").unwrap_or_else(|| "/dev/nvme0n1".into())
+    config().disk.clone().unwrap_or_else(|| "/dev/nvme0n1".into())
 }
 
 pub fn open_disk(write: bool) -> Res<(Dev, u64)> {
@@ -142,8 +143,7 @@ pub fn init(yes: bool) -> Res {
         Part { kind: gpt::guid_bytes(gpt::ROOT_X86_64), guid: guid()?, first: start, last: end, name: M2_ROOT },
         Part { kind: gpt::guid_bytes(gpt::ESP), guid: guid()?, first: end + 1, last: esp_end, name: M2_ESP },
     ];
-    // As init made it before the ESP: for the migration's test.
-    if env("PS5_BOOTC_INSTALL_ESP").as_deref() == Some("0") {
+    if !config().init_esp {
         parts.truncate(1);
         parts[0].last = esp_end;
     }
@@ -194,7 +194,7 @@ pub fn part_name(part: &str) -> Option<String> {
     )
 }
 
-pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
+pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root, fat: &Fat) -> Res {
     let (fs, runtime) = (root.fs, &root.runtime);
     let image = match image {
         Some(i) => i.to_string(),
@@ -209,7 +209,7 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
         }
         return Ok(());
     }
-    let (part, esp) = match env("PS5_BOOTC_INSTALL_PART") {
+    let (part, esp) = match config().part.clone() {
         Some(p) => (p, None),
         None => {
             open_disk(false)?;
@@ -224,14 +224,16 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
         ));
     }
     let p = open(&part, "run: sudo ps5-bootc-install init", true)?;
-    let efi = env("PS5_BOOTC_INSTALL_EFI").unwrap_or_else(|| "/boot/efi".into());
-    let efi = (efi != "none").then_some(efi);
-    let kver = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_string();
-    let kdir = PathBuf::from(env("PS5_BOOTC_INSTALL_MODULES").unwrap_or_else(|| format!("/usr/lib/modules/{kver}")));
-    if let Some(efi) = &efi {
-        if env("PS5_BOOTC_INSTALL_EFI").is_none() && !mounted(efi) {
-            return Err(format!("the FAT partition is not mounted at {efi}"));
+    let efi = match fat {
+        Fat::Mounted(d) if !mounted(&d.to_string_lossy()) => {
+            return Err(format!("the FAT partition is not mounted at {}", d.display()));
         }
+        Fat::Mounted(d) | Fat::Dir(d) => Some(d),
+        Fat::None => None,
+    };
+    let kver = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_string();
+    let kdir = config().modules.clone().unwrap_or_else(|| PathBuf::from(format!("/usr/lib/modules/{kver}")));
+    if efi.is_some() {
         // Stage-1 runs the FAT's kernel, and it has to see the SSD.
         let config = fs::read_to_string(kdir.join("config")).unwrap_or_default();
         let builtin = |o: &str| config.lines().any(|l| l == format!("CONFIG_{o}=y"));
@@ -248,9 +250,7 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
     };
 
     log(&format!("FAT partition: kernel and stage-1 of {kver}, {}=LABEL={}", cmdline::ROOT, root.label));
-    let efi = Path::new(&efi);
-    let stage1 = env("PS5_BOOTC_INSTALL_STAGE1").unwrap_or_else(|| "/usr/lib/ps5-boot/stage1.img".into());
-    boot_files(efi, &kdir.join("vmlinuz"), Path::new(&stage1))?;
+    boot_files(efi, &kdir.join("vmlinuz"), &config().stage1)?;
     let line = set_root_arg(efi, &root.label)?;
     unsafe { libc::sync() };
     println!("{line}");

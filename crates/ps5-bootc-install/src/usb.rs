@@ -1,4 +1,5 @@
 //! Reinstalling the USB drive from its own stage-1, for roots PS5 OS cannot make.
+use crate::config::config;
 use crate::root::{Root, write_root};
 use crate::{BLKRRPART, Res, log, open, set_root_arg, sysfs, with_mounted};
 use ps5_bootc_common::gpt::{self, crc32, le, put};
@@ -16,7 +17,7 @@ pub struct Drive {
 
 /// (partition, disk) of each partition named name, the M.2 SSD left out.
 fn named(name: &str) -> Vec<(String, String)> {
-    let Ok(dir) = fs::read_dir(crate::env("PS5_BOOTC_INSTALL_SYS").unwrap_or_else(|| "/sys/class/block".into())) else {
+    let Ok(dir) = fs::read_dir(&config().sys_block) else {
         return vec![];
     };
     let mut v: Vec<(String, String)> = dir

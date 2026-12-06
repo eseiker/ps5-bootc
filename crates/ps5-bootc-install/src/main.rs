@@ -2,6 +2,7 @@
 //! stage-1, a USB drive.
 mod auto;
 mod bootc;
+mod config;
 mod m2;
 mod migrate;
 mod net;
@@ -70,10 +71,6 @@ fn log(msg: &str) {
     out(&format!("ps5-bootc-install: {msg}"));
 }
 
-fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
-}
-
 fn main() {
     ps5_bootc_registry::set_hooks(ps5_bootc_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
     let (mut yes, mut dry, mut fs, mut label, mut backend, mut args) =
@@ -106,9 +103,8 @@ fn main() {
         ["boot-files", dir, kernel, stage1] => boot_files(Path::new(dir), Path::new(kernel), Path::new(stage1)),
         _ if unsafe { libc::geteuid() } != 0 => Err("run as root".into()),
         ["init"] => m2::init(yes),
-        ["install", ref image @ ..] if image.len() < 2 => {
-            Root::new(&fs, &label, &backend, None).and_then(|r| m2::install(image.first().copied(), yes, dry, &r))
-        }
+        ["install", ref image @ ..] if image.len() < 2 => Root::new(&fs, &label, &backend, None)
+            .and_then(|r| m2::install(image.first().copied(), yes, dry, &r, &config::config().fat)),
         ["migrate", "--rollback"] => migrate::rollback(yes),
         ["migrate", "--finish"] => migrate::finish(yes),
         ["migrate", ref image @ ..] if image.len() < 2 && !image.iter().any(|i| i.starts_with('-')) => {

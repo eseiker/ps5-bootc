@@ -1,6 +1,7 @@
 //! The installer's network: the Wi-Fi the settings name, else a cable.
 use crate::auto::offline;
-use crate::{env, log, me, ok, wait_for};
+use crate::config::config;
+use crate::{log, me, ok, wait_for};
 use std::fs::{self, File};
 use std::path::Path;
 use std::process::Command;
@@ -33,8 +34,8 @@ fn interfaces() -> Vec<String> {
 }
 
 pub fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>) {
-    if let Some(up) = env("PS5_BOOTC_INSTALL_NET") {
-        return (up, None);
+    if let Some(up) = &config().net {
+        return (up.clone(), None);
     }
     // Up early: a cable has its link by the first DHCP round.
     for n in interfaces() {
