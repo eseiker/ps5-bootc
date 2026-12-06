@@ -261,13 +261,11 @@ const INSTALL: &str = r#"{"install":true,"erase_ok":true}"#;
 fn a_post_from_another_address_needs_the_token() {
     let ps5 = Ps5::new("ps5-bootc-token");
     let p = ps5.serve(&[("PS5_BOOTC_TOKEN_ALL", "1")]);
-    assert!(until(5, || p.log().contains("toast: http://")));
-    let toast = p.log().lines().find_map(|l| l.strip_prefix("toast: http://").map(str::to_string)).unwrap();
-    let token = toast.split_once("/?token=").unwrap().1.to_string();
-    assert!(token.len() == 8 && token.bytes().all(|c| c.is_ascii_alphanumeric()), "{toast}");
+    let lan = p.json("status")["lan"].as_str().unwrap().to_string();
+    let token = lan.split_once("/?token=").unwrap().1.to_string();
+    assert!(token.len() == 8 && token.bytes().all(|c| c.is_ascii_alphanumeric()), "{lan}");
+    assert!(!p.log().contains(&token));
     let host = format!("{}Content-Type: application/json\r\n", p.host());
-    assert_eq!(p.code("GET", "status", &host), 200);
-    assert!(!p.get("status").unwrap().contains(&token));
     assert_eq!(p.code("POST", "cancel", &host), 401);
     assert_eq!(p.code("POST", "cancel", &format!("{host}Authorization: Bearer nope\r\n")), 401);
     assert_eq!(p.code("POST", "cancel", &format!("{host}Authorization: Bearer {token}\r\n")), 200);
