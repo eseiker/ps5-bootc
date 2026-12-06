@@ -315,6 +315,27 @@ fn boot_files() {
     let (k, r) = psboot_core::uki::split(&p("fat/initrd.img"), &p("split")).unwrap();
     assert_eq!((fs::read(k).unwrap(), fs::read(r).unwrap()), (kernel, stage1));
     assert!(!p("fat/initrd.img.new").exists());
+
+    eprintln!("=== the same files again: nothing written ===");
+    let mtime = |f: &str| fs::metadata(p(f)).unwrap().modified().unwrap();
+    let before = (mtime("fat/bzImage"), mtime("fat/initrd.img"));
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert!(run(&w, &[], &args));
+    assert_eq!((mtime("fat/bzImage"), mtime("fat/initrd.img")), before);
+
+    eprintln!("=== an update, only over the files the old kernel and stage-1 made ===");
+    fs::create_dir_all(p("new")).unwrap();
+    fs::write(p("new/vmlinuz"), random(3100)).unwrap();
+    fs::write(p("new/stage1.img"), random(5100)).unwrap();
+    fs::write(p("new/uboot-shim"), "shim2").unwrap();
+    fs::write(p("new/psboot-stub.efi"), stub()).unwrap();
+    let update = ["boot-files", "fat", "new/vmlinuz", "new/stage1.img", "vmlinuz", "lib/stage1.img"];
+    fs::write(p("fat/bzImage"), "by hand").unwrap();
+    assert!(run(&w, &[], &update));
+    assert_eq!(fs::read(p("fat/bzImage")).unwrap(), b"by hand");
+    assert!(run(&w, &[], &args));
+    assert!(run(&w, &[], &update));
+    assert_eq!(fs::read(p("fat/bzImage")).unwrap(), b"shim2");
 }
 
 /// A PE32+ EFI application with no sections and room for more.
