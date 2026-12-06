@@ -114,13 +114,6 @@ impl Fs {
     }
 }
 
-/// "container-image-reference=ostree-unverified-registry:ghcr.io/..." -> "ghcr.io/..."
-fn origin_ref(text: &str) -> Option<String> {
-    let v = text.lines().find_map(|l| l.strip_prefix("container-image-reference="))?;
-    let r = v.split_once("docker://").or_else(|| v.split_once("registry:"))?.1;
-    Some(r.trim().to_string())
-}
-
 pub fn image_ref(f: File) -> Result<String, String> {
     let fs0 = Fs { f, bs: 0, ipg: 0, isize: 0, dsize: 0, first: 0, is64: false };
     let sb = fs0.rd(1024, 1024)?;
@@ -153,7 +146,7 @@ pub fn image_ref(f: File) -> Result<String, String> {
                 continue;
             }
             let i = fs.inode(ino)?;
-            if let Some(r) = origin_ref(&String::from_utf8_lossy(&i.data)) {
+            if let Some(r) = ps5_bootc_common::origin::image_ref(&String::from_utf8_lossy(&i.data)) {
                 if best.as_ref().is_none_or(|(t, _)| i.mtime >= *t) {
                     best = Some((i.mtime, r));
                 }
