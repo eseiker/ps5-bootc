@@ -24,7 +24,6 @@ concurrency:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   changes:
@@ -47,7 +46,7 @@ jobs:
       matrix: ${{ steps.m.outputs.matrix }}
       parallel: ${{ steps.m.outputs.parallel }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - id: m
         env:
           GH_TOKEN: ${{ github.token }}
@@ -104,6 +103,9 @@ jobs:
     needs: variants
     name: ${{ matrix.name }}:${{ matrix.tag }}
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
     # On main a newer run's build waits for the older one's push.
     concurrency:
       group: image-${{ github.event.pull_request.number || 'main' }}-${{ matrix.name }}-${{ matrix.tag }}
@@ -113,38 +115,41 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.variants.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Build
         id: build
         env:
+          NAME: ${{ matrix.name }}
+          BASE: ${{ matrix.base }}
           KERNEL: ${{ matrix.kernel }}
           KERNEL_TAG: ${{ inputs.kernel_tag }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           # The kernel image may still be private.
-          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          image="ghcr.io/$owner/ps5-${{ matrix.name }}"
+          image="ghcr.io/$owner/ps5-$NAME"
           echo "image=$image" >> "$GITHUB_OUTPUT"
           # A base with a copy on ghcr.io (made once by hand with skopeo copy)
           # is built from it, refreshed first: skopeo fetches only the layers
           # that changed. altlinux.space gives runners ~9 MB/s.
-          base="${{ matrix.base }}"
-          mirror="ghcr.io/$owner/ps5-${{ matrix.name }}-base:${base##*:}"
+          base="$BASE"
+          mirror="ghcr.io/$owner/ps5-$NAME-base:${base##*:}"
           if sudo skopeo inspect --raw "docker://$mirror" >/dev/null 2>&1; then
             sudo skopeo copy --retry-times 3 "docker://$base" "docker://$mirror"
             base="$mirror"
           fi
           kernel="ghcr.io/$owner/ps5-kernel${KERNEL:+-$KERNEL}:${KERNEL_TAG:-latest}"
           # A new kernel flavor has no image until kernel has run on main.
-          if [ "${{ github.event_name }}" = pull_request ] &&
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
              ! sudo skopeo inspect --raw "docker://$kernel" >/dev/null 2>&1; then
             echo "::warning::$kernel does not exist yet; building on ps5-kernel"
             kernel="ghcr.io/$owner/ps5-kernel:latest"
           fi
           # PRs: the family's package made again by this tree's kernel/
           # scripts, which kernel.yml only runs on main.
-          if [ "${{ github.event_name }}" = pull_request ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             ids="$(sudo podman run --rm "$base" sh -c '. /etc/os-release; echo " $ID $ID_LIKE "')"
             case "$ids" in
               *" arch "*) target=pacman ;;
@@ -161,9 +166,9 @@ jobs:
           sudo podman build \
             --build-arg BASE_IMAGE="$base" \
             --build-arg KERNEL_IMAGE="$kernel" \
-            --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
-            --label "org.opencontainers.image.title=ps5-${{ matrix.name }}" \
-            --label "dev.ps5-bootc.base=${{ matrix.base }}" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.title=ps5-$NAME" \
+            --label "dev.ps5-bootc.base=$BASE" \
             -t "$image:latest" .
 
       - name: Check the kernel pin
@@ -252,6 +257,9 @@ jobs:
     if: ${{ !cancelled() && github.event_name != 'pull_request' && !inputs.kernel_tag }}
     name: ${{ matrix.name }}:${{ matrix.tag }} disk
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
     concurrency:
       group: disk-${{ matrix.name }}-${{ matrix.tag }}
       cancel-in-progress: true
@@ -260,7 +268,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.variants.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Disk image
         env:
@@ -268,12 +276,13 @@ jobs:
           NAME: ps5-${{ matrix.name }}
           TAG: ${{ matrix.tag }}
           LATEST: ${{ matrix.latest }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           IMAGE="${IMAGE,,}"
           if [ "$TAG" = latest ]; then file="$NAME.img"; else file="$NAME-$TAG.img"; fi
           tags=("$TAG")
           [ "$LATEST" = true ] && tags+=(latest)
-          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           sudo podman pull -q "$IMAGE:$TAG"
           # bootc upgrade on the PS5 follows the tag the disk was made from.
           sudo bash disk/make-disk.sh "$IMAGE:$TAG" "/mnt/$file"
@@ -297,6 +306,8 @@ jobs:
     needs: [changes, variants, image]
     runs-on: ubuntu-26.04
     steps:
-      - run: |
-          echo "${{ join(needs.*.result, ' ') }}"
-          ! grep -qE 'failure|cancelled' <<<"${{ join(needs.*.result, ' ') }}"
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          ! grep -qE 'failure|cancelled' <<<"$RESULTS"
