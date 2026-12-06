@@ -24,6 +24,12 @@ UKI of the kernel and stage-1. The OS then has `/sys/firmware/efi`,
 `efibootmgr` and EFI variables, kept in `psboot/ubootefi.var` next to the
 entries (`/boot/psboot`, or the top of an ESP mounted as /boot).
 
+At every shutdown the FAT's `bzImage` and `initrd.img` are rewritten from
+the deployment the next boot starts (after `bootc upgrade` the staged one),
+as a bootloader update would, so cold boots and warm reboots start the same
+stage-1. Files that are not the running image's (a test build) stay, and
+`/data` is out of reach: Linux cannot write it.
+
 On a PS5 Slim the shim (`stage1/shim`) lights the TV before U-Boot and
 hands the picture on to stage-1 and the OS; `psboot.ps5.shim_display=0`
 turns it off. The OS takes the menu's picture over without a modeset

@@ -217,7 +217,7 @@ fn fat_files(efi: &Path, dir: &Path, root: &Root) -> Res<String> {
         ));
     }
     log(&format!("FAT partition: kernel and stage-1 of {kver}, {}=LABEL={}", cmdline::ROOT, root.label));
-    boot_files(efi, &kdir.join("vmlinuz"), &stage1)?;
+    boot_files(efi, &kdir.join("vmlinuz"), &stage1, None)?;
     set_root_arg(efi, &root.label)
 }
 

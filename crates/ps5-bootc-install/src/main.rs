@@ -139,7 +139,11 @@ fn main() {
             }
             Ok(())
         }
-        ["boot-files", dir, kernel, stage1] => boot_files(Path::new(dir), Path::new(kernel), Path::new(stage1)),
+        ["boot-files", dir, kernel, stage1] => boot_files(Path::new(dir), Path::new(kernel), Path::new(stage1), None),
+        ["boot-files", dir, kernel, stage1, was_kernel, was_stage1] => {
+            let was = Some((Path::new(was_kernel), Path::new(was_stage1)));
+            boot_files(Path::new(dir), Path::new(kernel), Path::new(stage1), was)
+        }
         _ if unsafe { libc::geteuid() } != 0 => Err("run as root".into()),
         ["init"] => m2::init(yes),
         ["migrate"] if a.rollback => migrate::rollback(yes),
@@ -275,25 +279,47 @@ fn me() -> std::path::PathBuf {
     std::env::current_exe().unwrap_or_else(|_| Path::new("/").join(INSTALLER))
 }
 
-/// Writes the loader's bzImage and initrd.img into dir: the kernel and stage-1, or, when uboot-shim and
-/// psboot-stub.efi are beside stage-1, U-Boot and a UKI of the two, so that the OS starts on UEFI.
-fn boot_files(dir: &Path, kernel: &Path, stage1: &Path) -> Res {
-    let new = |name: &str| dir.join(format!("{name}.new"));
-    let copy = |src: &Path, name| fs::copy(src, new(name)).map_err(|e| format!("{}: {e}", src.display()));
+const BOOT_FILES: [&str; 2] = ["bzImage", "initrd.img"];
+
+/// The loader's bzImage and initrd.img: the kernel and stage-1, or, when uboot-shim and psboot-stub.efi are
+/// beside stage-1, U-Boot and a UKI of the two, so that the OS starts on UEFI.
+fn built(kernel: &Path, stage1: &Path) -> Res<[Vec<u8>; 2]> {
+    let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
     let (shim, stub) = (stage1.with_file_name("uboot-shim"), stage1.with_file_name("psboot-stub.efi"));
-    if shim.is_file() && stub.is_file() {
-        copy(&shim, "bzImage")?;
-        let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
-        let (initrd, linux) = (read(stage1)?, read(kernel)?);
-        let uki = psboot_core::uki::build(&read(&stub)?, &[(".initrd", &initrd), (".linux", &linux)])
-            .map_err(|e| format!("{}: {e}", stub.display()))?;
-        fs::write(new("initrd.img"), uki).map_err(|e| format!("initrd.img: {e}"))?;
-    } else {
-        copy(kernel, "bzImage")?;
-        copy(stage1, "initrd.img")?;
+    if !(shim.is_file() && stub.is_file()) {
+        return Ok([read(kernel)?, read(stage1)?]);
     }
-    for name in ["bzImage", "initrd.img"] {
-        fs::rename(new(name), dir.join(name)).map_err(|e| format!("{name}: {e}"))?;
+    let (initrd, linux) = (read(stage1)?, read(kernel)?);
+    let uki = psboot_core::uki::build(&read(&stub)?, &[(".initrd", &initrd), (".linux", &linux)])
+        .map_err(|e| format!("{}: {e}", stub.display()))?;
+    Ok([read(&shim)?, uki])
+}
+
+/// Writes [`built`] into dir; a file that already holds the same is left alone. With was, only when dir holds
+/// what that kernel and stage-1 make: files put there by hand (a test build) stay.
+fn boot_files(dir: &Path, kernel: &Path, stage1: &Path, was: Option<(&Path, &Path)>) -> Res {
+    if let Some((k, s)) = was
+        && BOOT_FILES.iter().map(|n| fs::read(dir.join(n)).ok()).ne(built(k, s)?.map(Some))
+    {
+        log(&format!("{}: boot files not made from {}; left alone", dir.display(), s.display()));
+        return Ok(());
+    }
+    let changed: Vec<_> = BOOT_FILES
+        .iter()
+        .zip(built(kernel, stage1)?)
+        .filter(|(n, f)| fs::read(dir.join(n)).ok().as_ref() != Some(f))
+        .collect();
+    for (name, f) in &changed {
+        File::create(dir.join(format!("{name}.new")))
+            .and_then(|mut o| o.write_all(f).and_then(|_| o.sync_all()))
+            .map_err(|e| format!("{name}: {e}"))?;
+    }
+    for (name, _) in &changed {
+        fs::rename(dir.join(format!("{name}.new")), dir.join(name)).map_err(|e| format!("{name}: {e}"))?;
+    }
+    if !changed.is_empty() {
+        File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("{}: {e}", dir.display()))?;
+        log(&format!("{}: boot files from {}", dir.display(), stage1.display()));
     }
     Ok(())
 }

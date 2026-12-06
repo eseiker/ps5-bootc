@@ -173,7 +173,7 @@ impl Target for Usb {
         let kernel = kdir.join("vmlinuz");
         log("FAT partition: the image's kernel and stage-1");
         with_mounted(fat, |m| {
-            crate::boot_files(m, &kernel, &stage1)?;
+            crate::boot_files(m, &kernel, &stage1, None)?;
             if root.label != USB_ROOT {
                 log(&format!("cmdline.txt: {}", set_root_arg(m, &root.label)?));
             }
