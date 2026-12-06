@@ -6,9 +6,9 @@ use crate::bootc::{self, inside, inside_code};
 use crate::m2::{self, Part, disk_path, layout, open_disk, write_table};
 use crate::root::Root;
 use crate::{Res, ask, log, out, run, wait_for, with_mounted, with_mounted_as};
-use ps5_bootc_common::gpt;
 use ps5_bootc_common::probe::probe;
 use ps5_bootc_common::root::{M2_ESP, M2_ROOT};
+use ps5_bootc_common::{dev_name, gpt};
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -232,8 +232,7 @@ struct BlkpgArg {
 fn kernel_parts(parts: &[(u32, u64, u64)]) -> Res {
     let disk = disk_path();
     crate::ok("udevadm", &["settle", "--timeout=10"]);
-    let name = fs::canonicalize(&disk).map_err(|e| format!("{disk}: {e}"))?;
-    let name = name.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let name = dev_name(&disk).ok_or_else(|| format!("{disk}: no such device"))?;
     let now = |n: u32| -> Option<(u64, u64)> {
         let p = format!("/sys/class/block/{name}p{n}");
         let v = |f: &str| fs::read_to_string(format!("{p}/{f}")).ok()?.trim().parse::<u64>().ok();

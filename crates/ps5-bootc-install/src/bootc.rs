@@ -3,6 +3,8 @@
 use crate::config::config;
 use crate::root::Root;
 use crate::{Res, log, out, run};
+use ps5_bootc_common::dev_name;
+use ps5_bootc_common::mounts::mount_points;
 use ps5_bootc_registry::{Image, find_layer};
 use std::ffi::CString;
 use std::fs::{self, File};
@@ -41,8 +43,7 @@ pub fn check_label(fs: &str, label: &str) -> Res {
 }
 
 fn mounts_under(dir: &Path) -> Vec<PathBuf> {
-    let m = fs::read_to_string("/proc/mounts").unwrap_or_default();
-    m.lines().filter_map(|l| l.split(' ').nth(1)).map(PathBuf::from).filter(|p| p.starts_with(dir)).collect()
+    mount_points().into_iter().filter(|p| p.starts_with(dir)).collect()
 }
 
 /// Unmounts what is mounted under dir, deepest first: umount -R, which busybox has not.
@@ -132,8 +133,7 @@ fn received() -> u64 {
 
 /// Bytes written to part: its stat's seventh field, in sectors.
 fn written(part: &str) -> u64 {
-    let name = fs::canonicalize(part).ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
-    let stat = name.and_then(|n| fs::read_to_string(format!("/sys/class/block/{n}/stat")).ok());
+    let stat = dev_name(part).and_then(|n| fs::read_to_string(format!("/sys/class/block/{n}/stat")).ok());
     stat.and_then(|s| s.split_whitespace().nth(6)?.parse::<u64>().ok()).map_or(0, |s| s * 512)
 }
 
@@ -256,8 +256,7 @@ pub fn deploy(root: &Path, image: &str, part: &str, r: &Root, then: impl FnOnce(
     let target = root.join("target");
     let t = target.to_string_lossy().into_owned();
     // What udev would know of the M.2 SSD's partitions, file systems made: bootc finds the ESP with lsblk.
-    let name = fs::canonicalize(part).ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
-    if let Some(name) = name {
+    if let Some(name) = dev_name(part) {
         ps5_bootc_common::udev::write_db(root, &name).map_err(|e| format!("udev database: {e}"))?;
     }
     log(&format!("bootc install to-filesystem from {image}; the download goes straight onto {part}"));

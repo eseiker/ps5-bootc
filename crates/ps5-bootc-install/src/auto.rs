@@ -6,6 +6,7 @@ use crate::net::{ADDR, WPA_LOG, network};
 use crate::root::Root;
 use crate::{Res, log, me, usb, wait_for};
 use ps5_bootc_common::conf::{get, on};
+use ps5_bootc_common::probe::probe;
 use ps5_bootc_common::root::{M2_ROOT, USB_ROOT};
 use ps5_bootc_registry::{find, find_layer};
 use std::ffi::OsStr;
@@ -107,8 +108,8 @@ fn handed_wifi() -> Option<(String, Option<String>)> {
 /// Only a USB drive the payload emptied, or one an earlier run left unlabelled.
 fn prepare_usb() -> Res<usb::Drive> {
     let s = usb::find()?;
-    let (t, l) = blkid(&s.part)?;
-    if !unfinished(&t, &l) {
+    let (t, l) = fs_on(&s.part);
+    if !unfinished(t, &l) {
         return Err(format!("{} has a {t} file system labelled '{l}'; not touching it", s.part));
     }
     log(&format!("installing to {}", s.part));
@@ -124,10 +125,6 @@ fn load_modules() {
     for m in ps5_bootc_common::kmod::load("installer.list") {
         log(&format!("could not load {m}"));
     }
-}
-
-fn tag(blkid: &str, name: &str) -> String {
-    blkid.split_once(&format!(" {name}=\"")).and_then(|(_, v)| v.split('"').next()).unwrap_or("").to_string()
 }
 
 fn prepare_disk(image: &str, composefs: bool) -> Res {
@@ -147,8 +144,8 @@ fn prepare_disk(image: &str, composefs: bool) -> Res {
         wait_for(10, || Path::new(&part).exists());
         return Ok(());
     }
-    match blkid(&part)? {
-        (t, l) if unfinished(&t, &l) || (t == "ext4" && l == USB_ROOT) => {
+    match fs_on(&part) {
+        (t, l) if unfinished(t, &l) || (t == "ext4" && l == USB_ROOT) => {
             log(&format!("{part} holds an install that did not finish; installing again"))
         }
         (t, l) => return Err(format!("{part} has a {t} file system labelled '{l}'; not touching it")),
@@ -167,12 +164,9 @@ fn unfinished(t: &str, l: &str) -> bool {
     l.is_empty() && ["?", "ext4", "btrfs", "xfs"].contains(&t)
 }
 
-/// (TYPE, LABEL), "?" for no TYPE.
-fn blkid(part: &str) -> Res<(String, String)> {
-    let out = Command::new("blkid").arg(part).output().map_err(|e| format!("blkid: {e}"))?;
-    let out = String::from_utf8_lossy(&out.stdout);
-    let t = tag(&out, "TYPE");
-    Ok((if t.is_empty() { "?".into() } else { t }, tag(&out, "LABEL")))
+/// The file system's type and label, "?" for none it knows.
+fn fs_on(part: &str) -> (&'static str, String) {
+    probe(Path::new(part)).map_or(("?", String::new()), |f| (f.kind, f.label))
 }
 
 /// The kernel's log, as dmesg shows it.
@@ -309,16 +303,4 @@ pub fn serve_log() -> Res {
         let _ = s.write_all(head.as_bytes()).and_then(|_| s.write_all(&body));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn blkid() {
-        let out = "/dev/nvme0n1p1: LABEL=\"ps5root\" UUID=\"1-2\" TYPE=\"ext4\"\n";
-        assert_eq!((tag(out, "TYPE"), tag(out, "LABEL")), ("ext4".into(), "ps5root".into()));
-        assert_eq!(tag("", "TYPE"), "");
-    }
 }

@@ -1,7 +1,7 @@
 //! Reinstalling the USB drive from its own stage-1, for roots PS5 OS cannot make.
 use crate::config::config;
 use crate::root::{Root, write_root};
-use crate::{BLKRRPART, Res, log, open, set_root_arg, sysfs, with_mounted};
+use crate::{BLKRRPART, Res, log, open, set_root_arg, sysfs, wait_for, with_mounted};
 use ps5_bootc_common::gpt::{self, crc32, le, put};
 use ps5_bootc_common::root::USB_ROOT;
 use std::fs;
@@ -38,13 +38,10 @@ fn named(name: &str) -> Vec<(String, String)> {
 
 pub fn find() -> Res<Drive> {
     let mut roots = vec![];
-    for _ in 0..15 {
+    wait_for(15, || {
         roots = named(USB_ROOT);
-        if !roots.is_empty() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_secs(1));
-    }
+        !roots.is_empty()
+    });
     let (part, disk) = match &roots[..] {
         [one] => one.clone(),
         [] => return Err(format!("no USB drive with a partition named {USB_ROOT}")),
@@ -120,22 +117,16 @@ pub fn grow(s: &Drive) -> Res {
         return Ok(());
     }
     // udev may still be probing a partition the writes changed: EBUSY a moment.
-    let mut tries = 0;
-    while unsafe { libc::ioctl(d.f.as_raw_fd(), BLKRRPART) } != 0 {
-        let e = std::io::Error::last_os_error();
-        tries += 1;
-        if e.raw_os_error() != Some(libc::EBUSY) || tries == 50 {
-            return Err(format!("{}: the kernel did not re-read the partition table: {e}", s.disk));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+    let mut failed = None;
+    wait_for(5, || {
+        failed = (unsafe { libc::ioctl(d.f.as_raw_fd(), BLKRRPART) } != 0).then(std::io::Error::last_os_error);
+        failed.as_ref().is_none_or(|e| e.raw_os_error() != Some(libc::EBUSY))
+    });
+    if let Some(e) = failed {
+        return Err(format!("{}: the kernel did not re-read the partition table: {e}", s.disk));
     }
     drop(d);
-    for _ in 0..10 {
-        if Path::new(&s.part).exists() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_secs(1));
-    }
+    wait_for(10, || Path::new(&s.part).exists());
     Ok(())
 }
 
