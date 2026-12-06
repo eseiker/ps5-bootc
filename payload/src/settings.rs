@@ -54,9 +54,15 @@ pub fn with_label(text: &str) -> String {
 /// The settings' key=value lines.
 pub fn conf() -> String {
     let text = std::fs::read_to_string(conf_path()).unwrap_or_default();
+    lines(&text)
+}
+
+/// A Wi-Fi name or passphrase keeps the spaces at its end.
+fn lines(text: &str) -> String {
     text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#') && l.contains('='))
+        .map(|l| l.trim_start().trim_end_matches('\r'))
+        .map(|l| if l.starts_with("wifi_") { l } else { l.trim_end() })
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#') && l.contains('='))
         .map(|l| format!("{l}\n"))
         .collect()
 }
@@ -105,7 +111,7 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Each key with its value as the file has it. A Wi-Fi name or passphrase keeps its spaces.
+    /// Each key with its value as the file has it.
     fn values(&self) -> [(&'static str, Option<String>); 9] {
         let trim = |v: &Option<String>| v.as_deref().map(|v| v.trim().to_string());
         [
@@ -152,4 +158,17 @@ pub fn save(settings: &Settings) -> Result<(), String> {
     ps5_bootc_common::replace(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
     log(&format!("saved {}", path.display()));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_keep_their_spaces() {
+        let conf = lines("  image=a \r\n# x\n\nwifi_ssid= my net \nwifi_psk=pass word  \nnoise\n");
+        assert_eq!(conf, "image=a\nwifi_ssid= my net \nwifi_psk=pass word  \n");
+        assert_eq!(conf::get(&conf, "wifi_ssid"), Some(" my net "));
+        assert_eq!(conf::get(&conf, "wifi_psk"), Some("pass word  "));
+    }
 }
