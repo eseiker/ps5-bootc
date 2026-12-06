@@ -160,6 +160,17 @@ fn set_label(dir: &Path, label: &str) -> Res {
     Ok(())
 }
 
+/// Mounts under dir stay there. The bind of /dev would otherwise share the host's peer group where / is
+/// shared (systemd), and the runtime's tmpfs on dev/shm would cover the host's /dev/shm.
+fn make_private(dir: &Path) -> Res {
+    let path = CString::new(dir.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let flags = libc::MS_REC | libc::MS_PRIVATE;
+    match unsafe { libc::mount(std::ptr::null(), path.as_ptr(), std::ptr::null(), flags, std::ptr::null()) } {
+        0 => Ok(()),
+        _ => Err(format!("{}: {}", dir.display(), io::Error::last_os_error())),
+    }
+}
+
 /// Runs f with the runtime unpacked at DIR, ready to chroot into; removes it after.
 pub fn with_runtime(runtime: &str, f: impl FnOnce(&Path) -> Res) -> Res {
     let root = Path::new(DIR);
@@ -180,6 +191,7 @@ pub fn with_runtime(runtime: &str, f: impl FnOnce(&Path) -> Res) -> Res {
             let at = root.join(at);
             fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
             run("mount", &[&how[..], &[&*at.to_string_lossy()]].concat(), 0)?;
+            make_private(&at)?;
         }
         // bootc binds these from PID 1's root unless they are already the same
         // file system there: stage-1, whose root holds the runtime too, has none.
