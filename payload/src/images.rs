@@ -34,7 +34,7 @@ fn order(t: &str) -> (bool, i64) {
 
 fn lookup(name: &str) -> Vec<Value> {
     let image = ghcr(name);
-    let mut tags = registry::tags(&format!("{}-disk", image.trim_start_matches("ghcr.io/"))).unwrap_or_default();
+    let mut tags = registry::tags(&format!("{image}-disk")).unwrap_or_default();
     tags.sort_by_key(|t| order(t));
     tags.into_iter().map(|tag| json!({ "ref": format!("{image}:{tag}"), "name": name, "tag": tag })).collect()
 }
