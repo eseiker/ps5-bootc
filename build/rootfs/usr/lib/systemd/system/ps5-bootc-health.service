@@ -1,0 +1,13 @@
+# Before a boot counts as good: the checks in /usr/lib/ps5-bootc/health.d and /etc/ps5-bootc/health.d.
+[Unit]
+Description=Check this boot of the PS5 deployment
+After=default.target
+Before=boot-complete.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/ps5/ps5boot health
+
+[Install]
+RequiredBy=boot-complete.target

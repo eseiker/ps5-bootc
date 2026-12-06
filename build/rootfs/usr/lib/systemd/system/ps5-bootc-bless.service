@@ -1,0 +1,13 @@
+# The entry psboot counted (psboot.counted=) loses its counter; the FAT's boot files follow this deployment.
+[Unit]
+Description=Mark this boot of the PS5 deployment good
+Requires=boot-complete.target
+After=boot-complete.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/ps5/ps5boot bless
+
+[Install]
+WantedBy=multi-user.target
