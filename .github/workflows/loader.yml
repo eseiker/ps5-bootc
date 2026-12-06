@@ -32,7 +32,6 @@ concurrency:
 env:
   UPSTREAM: ps5-linux/ps5-linux-loader
   SDK_REPO: ps5-payload-dev/sdk
-  MIRROR: https://raw.githubusercontent.com/itsPLK/ps5-payloads-mirror/main
   GH_TOKEN: ${{ github.token }}
 
 jobs:
@@ -153,20 +152,16 @@ jobs:
           (cd site && sha256sum *.elf *.tar.gz > SHA256SUMS)
           cat site/SHA256SUMS
 
-          icon="$(curl -fsSL "$MIRROR/payloads_v2.json" |
-            jq -r '.payloads[] | select(.name == "ps5-linux-loader") | .icon_key' || true)"
-          if [ -n "$icon" ] && curl -fsSL "$MIRROR/icons.json" |
-               jq --arg k "$icon" -e '{icons: {"ps5-bootc": .icons[$k]}} | select(.icons[] != null)' \
-               > site/icons.json; then
-            icons_url=icons.json
-          else
-            rm -f site/icons.json; icons_url=""
-          fi
+          # icon.png: stage1/shim/logo.svg without its text, 128x128. Its key follows the image: the PS5 refreshes
+          # a cached icon only for a key it lacks.
+          icon="ps5-bootc-$(sha256sum self/payload/icon.png | cut -c1-8)"
+          jq -n --arg k "$icon" --arg v "data:image/png;base64,$(base64 -w0 self/payload/icon.png)" \
+            '{icons: {($k): $v}}' > site/icons.json
 
           # https://github.com/itsPLK/ps5-payload-manager/blob/main/CUSTOM_REPOSITORIES.md
           jq -n --arg rurl "$SITE/$rversioned" --arg rfile "$rversioned" \
                 --arg rversion "$RVERSION" --arg rdate "$RDATE" --arg rsum "$rsum" \
-                --arg version "$VERSION" --arg sdk "$SDK" --arg icons "$icons_url" '{
+                --arg version "$VERSION" --arg sdk "$SDK" --arg icon "$icon" '{
             name: "ps5-bootc",
             payloads: [{
               id: "ps5-bootc",
@@ -179,9 +174,11 @@ jobs:
               version: $rversion,
               category: "Loaders",
               checksum: $rsum,
-              details_url: "https://raw.githubusercontent.com/\(env.GITHUB_REPOSITORY)/main/payload/README.md"
-            } + (if $icons != "" then {icon_key: "ps5-bootc"} else {} end)]
-          } + (if $icons != "" then {icons_url: $icons} else {} end)' > site/payloads.json
+              details_url: "https://raw.githubusercontent.com/\(env.GITHUB_REPOSITORY)/main/payload/README.md",
+              icon_key: $icon
+            }],
+            icons_url: "icons.json"
+          }' > site/payloads.json
           jq -n --arg c "$SHA" --arg v "$VERSION" --arg s "$SDK" \
                 --arg rc "$RSHA" --arg rv "$RVERSION" \
                 --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
