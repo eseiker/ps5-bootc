@@ -1,7 +1,6 @@
 # Kernel arguments of every deployment, from ps5-linux-image's cmdline.txt.
 kargs = [
     "console=tty0",
-    "mitigations=off",
     "idle=halt",
     "preempt=full",
     # No gpu_recovery=0: the default resets a hung queue (ps5-linux-patches #81).
