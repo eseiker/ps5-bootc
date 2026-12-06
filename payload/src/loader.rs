@@ -5,6 +5,7 @@ use crate::{compat, databoot, disk, handoff, log, ps5os, registry, site};
 use sha2::Digest;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
+use zeroize::Zeroizing;
 
 /// The loader from PS5_BOOTC_LOADER at build time, zstd-compressed; empty: downloaded from the site.
 const LOADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps5-linux-loader.elf.zst"));
@@ -112,7 +113,8 @@ pub fn start(once: &str) -> Result<(), String> {
     if let Err(e) = databoot::refresh_settings() {
         log(&format!("installer settings left as they were: {e}"));
     }
-    let mut elf = loader()?;
+    // The pairings' keys and the Wi-Fi passphrases go through these two.
+    let mut elf = Zeroizing::new(loader()?);
     let dir = data_dir_str();
     if !DATA_DIR.put_str(&mut elf, &dir)? && dir != crate::config::DATA_DIR {
         compat::missing_marker(DATA_DIR.what, false)?;
@@ -129,23 +131,15 @@ pub fn start(once: &str) -> Result<(), String> {
     for dir in disk::fat_dir().into_iter().chain([data_dir()]) {
         let _ = std::fs::remove_file(dir.join(handoff::BT_SYNC));
     }
-    let mut cpio = handoff::archive(&boot, from_data);
-    let put = CPIO.put_sized(&mut elf, &cpio);
-    cpio.fill(0);
-    if !put? {
+    let cpio = Zeroizing::new(handoff::archive(&boot, from_data));
+    if !CPIO.put_sized(&mut elf, &cpio)? {
         compat::missing_marker(CPIO.what, false)?;
     }
-    let mut sock = match elf_loader() {
-        Ok(s) => s,
-        Err(e) => {
-            elf.fill(0);
-            return Err(e);
-        }
-    };
+    drop(cpio);
+    let mut sock = elf_loader()?;
     let m2 = ps5os::unmount_m2();
-    let sent = sock.write_all(&elf);
-    elf.fill(0);
-    sent.map_err(|e| format!("send: {e}"))?;
+    sock.write_all(&elf).map_err(|e| format!("send: {e}"))?;
+    drop(elf);
     log("ps5-linux-loader is running; Linux starts in a moment");
     // The ELF loader hands the connection to the loader as its stdout.
     std::thread::spawn(move || {

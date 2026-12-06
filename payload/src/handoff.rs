@@ -1,6 +1,7 @@
 //! What Linux needs and cannot read itself, as a cpio archive the loader puts in front of initrd.img.
 use serde_json::{Value, json};
 use std::path::Path;
+use zeroize::Zeroize;
 
 const WIFI_FW: (&str, &str) = ("lib/nxp/pcieuartiw620_combo_v1.bin", "lib/firmware/nxp/pcieuartiw620_combo_v1.bin");
 /// The pairings as ps5-linux-loader's export names them, at the archive's root.
@@ -82,7 +83,7 @@ fn pairings() -> Option<(Vec<Value>, usize)> {
             Ok(d) => devices.extend(d),
             Err(()) => skipped += 1,
         }
-        slot.fill(0);
+        slot.zeroize();
     }
     Some((devices, skipped))
 }
@@ -139,7 +140,7 @@ pub fn archive(dir: &Path, from_data: bool) -> Vec<u8> {
     files.push(("psboot/connection.json".into(), 0o100600, connection(devices)));
     let refs: Vec<_> = files.iter().map(|(n, m, b)| (n.as_str(), *m, b.as_slice())).collect();
     let out = cpio(&refs);
-    files.iter_mut().for_each(|f| f.2.fill(0));
+    files.iter_mut().for_each(|f| f.2.zeroize());
     out
 }
 
