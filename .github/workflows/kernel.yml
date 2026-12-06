@@ -1,6 +1,8 @@
 name: kernel
 
-# Builds ps5-kernel(-ogc) when their inputs change, then starts images.
+# Builds ps5-kernel(-ogc) when their inputs change, then starts images. The kernel is compiled only when
+# its sources change (ps5-linux-patches ref, OGC tag, kernel/patches, bootc.config, ogc/, build.sh);
+# otherwise the last compiled one (ps5-kernel(-ogc)-build) is packaged again with this tree's stage-1.
 
 on:
   schedule:
@@ -58,14 +60,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Test the kernel packages
-        if: matrix.flavor == 'ps5'
-        run: |
-          sudo bash tests/kernel-pin-test.sh
-          sudo bash tests/kernel-pin-pacman-test.sh
-          sudo bash tests/kernel-pin-deb-test.sh
-          sudo bash tests/kernel-pin-alt-test.sh
-
       - name: Resolve refs
         id: ref
         env:
@@ -81,6 +75,7 @@ jobs:
           [ -n "$ref" ]
           echo "patches_ref=$ref" >> "$GITHUB_OUTPUT"
           files="$(find kernel stage1 crates Cargo.toml Cargo.lock -type f | sort)"
+          sources="$(find kernel/patches kernel/bootc.config kernel/build.sh -type f | sort)"
           if [ "$FLAVOR" = ogc ]; then
             # 7.3.5-ogc3.1.fc45.x86_64 -> v7.3.5-ogc3
             linux="$(skopeo inspect --no-tags docker://ghcr.io/ublue-os/bazzite:stable |
@@ -90,28 +85,43 @@ jobs:
             echo "image=ghcr.io/$owner/ps5-kernel-ogc" >> "$GITHUB_OUTPUT"
             echo "ogc_tag=$ogc" >> "$GITHUB_OUTPUT"
             echo "tag_ref=$ref-${ogc#v}" >> "$GITHUB_OUTPUT"
+            sources+=$'\n'"$(find kernel/ogc -type f | sort)"
           else
             echo "image=ghcr.io/$owner/ps5-kernel" >> "$GITHUB_OUTPUT"
             echo "tag_ref=$ref" >> "$GITHUB_OUTPUT"
             files="$(grep -v '^kernel/ogc/' <<<"$files")"
           fi
+          hash() { cat "$@" | sha256sum | cut -c1-8; }
           # shellcheck disable=SC2086 # one path per word
-          echo "inputs=$(cat $files | sha256sum | cut -c1-8)" >> "$GITHUB_OUTPUT"
+          { echo "inputs=$(hash $files)"; echo "sources=$(hash $sources)"; } >> "$GITHUB_OUTPUT"
 
       - name: Check for an existing build
         id: exists
         env:
           TAG: ${{ inputs.tag || format('{0}-{1}', steps.ref.outputs.tag_ref, steps.ref.outputs.inputs) }}
           IMAGE: ${{ steps.ref.outputs.image }}
+          BUILD: ${{ steps.ref.outputs.image }}-build:${{ steps.ref.outputs.tag_ref }}-${{ steps.ref.outputs.sources }}
         run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          if [ "${{ inputs.force }}" != true ] && [ -z "${{ inputs.tag }}" ] &&
-             skopeo inspect --raw "docker://$IMAGE:$TAG" >/dev/null 2>&1; then
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          [ "${{ inputs.force }}" != true ] || exit 0
+          if [ -z "${{ inputs.tag }}" ] && sudo skopeo inspect --raw "docker://$IMAGE:$TAG" >/dev/null 2>&1; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif sudo skopeo inspect --raw "docker://$BUILD" >/dev/null 2>&1; then
+            echo "compiled=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Test the kernel packages
+        if: matrix.flavor == 'ps5' && steps.exists.outputs.skip != 'true'
+        run: |
+          sudo bash tests/kernel-pin-test.sh
+          sudo bash tests/kernel-pin-pacman-test.sh
+          sudo bash tests/kernel-pin-deb-test.sh
+          sudo bash tests/kernel-pin-alt-test.sh
+
       - uses: actions/cache@v4
-        if: steps.exists.outputs.skip != 'true'
+        if: steps.exists.outputs.skip != 'true' && steps.exists.outputs.compiled != 'true'
         with:
           path: work/kernel/ccache
           key: ccache-${{ matrix.flavor }}-${{ steps.ref.outputs.tag_ref }}-${{ github.run_id }}
@@ -125,11 +135,19 @@ jobs:
           KERNEL_IMAGE: ${{ steps.ref.outputs.image }}
           IMAGE_SOURCE: ${{ github.server_url }}/${{ github.repository }}
           RPM_RELEASE: ${{ github.run_number }}.g${{ steps.ref.outputs.inputs }}
+          BUILD: ${{ steps.exists.outputs.compiled == 'true' && steps.exists.outputs.build || '' }}
         run: |
+          staging=
+          if [ -n "$BUILD" ]; then
+            staging="$PWD/work/kernel/out/staging"
+            sudo podman pull -q "$BUILD"
+            sudo mkdir -p "$staging"
+            sudo cp -a "$(sudo podman image mount "$BUILD")/." "$staging/"
+          fi
           # Rootful, for the push step. sudo-rs drops -E: pass by name.
           sudo env "PATH=$PATH" PATCHES_REF="$PATCHES_REF" OGC_TAG="$OGC_TAG" KERNEL_IMAGE="$KERNEL_IMAGE" \
             IMAGE_SOURCE="$IMAGE_SOURCE" RPM_RELEASE="$RPM_RELEASE" PS5_BOOTC_REPO="$GITHUB_REPOSITORY" \
-            bash kernel/build.sh work/kernel
+            STAGING="$staging" bash kernel/build.sh work/kernel
           sudo chown -R "$(id -u):$(id -g)" work
 
       - name: Push
@@ -137,9 +155,13 @@ jobs:
         env:
           IMAGE: ${{ steps.ref.outputs.image }}
           TAG: ${{ steps.exists.outputs.tag }}
+          BUILD: ${{ steps.exists.outputs.compiled != 'true' && steps.exists.outputs.build || '' }}
         run: |
+          if [ -n "$BUILD" ]; then
+            sudo podman build -q -t "$BUILD" -f kernel/Containerfile work/kernel/out/staging
+            sudo podman push "$BUILD"
+          fi
           kver="$(cat work/kernel/VERSION)"
-          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           tags=("$TAG" "$kver" latest)
           [ -z "${{ inputs.tag }}" ] || tags=("$TAG")
           for t in "${tags[@]}"; do
