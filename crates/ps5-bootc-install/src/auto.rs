@@ -5,7 +5,9 @@ use crate::m2::{disk_path, esp, init, install, part_name};
 use crate::net::{ADDR, WPA_LOG, network};
 use crate::root::Root;
 use crate::{Res, log, me, usb, wait_for};
+use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::conf::{get, on};
+use ps5_bootc_common::filesystem::{EXT4, Filesystem};
 use ps5_bootc_common::probe::probe;
 use ps5_bootc_common::root::{M2_ROOT, USB_ROOT};
 use ps5_bootc_registry::{find, find_layer};
@@ -39,8 +41,8 @@ pub fn run(root: &str) -> Res {
     let dry = on(conf, "dryrun");
     let usb = get(conf, "target") == Some("usb");
     let label = get(conf, "label").unwrap_or(if usb { USB_ROOT } else { M2_ROOT });
-    let (fs, backend) = (get(conf, "filesystem").unwrap_or("ext4"), get(conf, "backend").unwrap_or(""));
-    let r = Root::new(fs, label, backend, get(conf, "runtime").map(String::from))?;
+    let (fs, backend) = (get(conf, "filesystem").unwrap_or(""), get(conf, "backend").unwrap_or(""));
+    let r = Root::parse(fs, label, backend, get(conf, "runtime").map(String::from))?;
     let runtime = &r.runtime;
     if dry {
         log("dryrun: the network and ghcr.io only; nothing is written");
@@ -54,7 +56,7 @@ pub fn run(root: &str) -> Res {
         (true, _) => None,
         (false, true) => Some(prepare_usb()?),
         (false, false) => {
-            prepare_disk(image, r.composefs)?;
+            prepare_disk(image, r.backend)?;
             None
         }
     };
@@ -127,7 +129,7 @@ fn load_modules() {
     }
 }
 
-fn prepare_disk(image: &str, composefs: bool) -> Res {
+fn prepare_disk(image: &str, backend: Backend) -> Res {
     let disk = disk_path();
     let part = format!("{disk}p1");
     if !wait_for(10, || Path::new(&disk).exists()) {
@@ -145,14 +147,14 @@ fn prepare_disk(image: &str, composefs: bool) -> Res {
         return Ok(());
     }
     match fs_on(&part) {
-        (t, l) if unfinished(t, &l) || (t == "ext4" && l == USB_ROOT) => {
+        (t, l) if unfinished(t, &l) || (t == EXT4.name && l == USB_ROOT) => {
             log(&format!("{part} holds an install that did not finish; installing again"))
         }
         (t, l) => return Err(format!("{part} has a {t} file system labelled '{l}'; not touching it")),
     }
     // Partitioned before init made an ESP: nothing on it to keep.
-    if composefs && esp().is_err() {
-        log("the M.2 SSD has no ESP for the composefs backend; partitioning it again");
+    if backend.uses_esp() && esp().is_err() {
+        log(&format!("the M.2 SSD has no ESP for the {} backend; partitioning it again", backend.name()));
         init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
         wait_for(10, || Path::new(&part).exists() && esp().is_ok_and(|e| Path::new(&e).exists()));
     }
@@ -161,7 +163,7 @@ fn prepare_disk(image: &str, composefs: bool) -> Res {
 
 /// Nothing there, or a root without its label yet.
 fn unfinished(t: &str, l: &str) -> bool {
-    l.is_empty() && ["?", "ext4", "btrfs", "xfs"].contains(&t)
+    l.is_empty() && (t == "?" || Filesystem::named(t).is_ok())
 }
 
 /// The file system's type and label, "?" for none it knows.

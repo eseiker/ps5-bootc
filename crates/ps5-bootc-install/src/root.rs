@@ -1,6 +1,8 @@
 //! The root file system: ext4 on ostree from the disk image, the others through bootc.
 use crate::config::config;
 use crate::{Dev, Res, bootc, confirm, log, out, run, with_mounted};
+use ps5_bootc_common::backend::Backend;
+use ps5_bootc_common::filesystem::{EXT4, Filesystem, is_disk_image};
 use ps5_bootc_common::replace;
 use ps5_bootc_common::root::USB_ROOT;
 use ps5_bootc_registry::{Image, find, partition, write_partition};
@@ -11,28 +13,28 @@ use std::path::{Path, PathBuf};
 
 /// The root to make: its file system, label and bootc backend, and the runtime bootc runs in.
 pub struct Root {
-    pub fs: &'static str,
+    pub fs: &'static Filesystem,
     pub label: String,
-    pub composefs: bool,
+    pub backend: Backend,
     pub runtime: String,
 }
 
 impl Root {
-    pub fn new(fs: &str, label: &str, backend: &str, runtime: Option<String>) -> Res<Root> {
-        let fs = bootc::filesystem(fs)?;
-        bootc::check_label(fs, label)?;
-        let composefs = match backend {
-            "" | "ostree" => false,
-            "composefs" => true,
-            b => return Err(format!("backend {b}: ostree or composefs")),
-        };
+    pub fn new(fs: &'static Filesystem, label: &str, backend: Backend, runtime: Option<String>) -> Res<Root> {
+        fs.check_label(label)?;
         let runtime = runtime.or_else(|| config().runtime.clone()).unwrap_or_else(ps5_bootc_registry::runtime);
-        Ok(Root { fs, label: label.into(), composefs, runtime })
+        Ok(Root { fs, label: label.into(), backend, runtime })
     }
 
-    /// Only ext4 on ostree has a disk image to copy.
+    /// From settings, where empty means the default.
+    pub fn parse(fs: &str, label: &str, backend: &str, runtime: Option<String>) -> Res<Root> {
+        let fs = if fs.is_empty() { &EXT4 } else { Filesystem::named(fs)? };
+        let backend = if backend.is_empty() { Backend::default() } else { backend.parse()? };
+        Root::new(fs, label, backend, runtime)
+    }
+
     pub fn via_bootc(&self) -> bool {
-        self.fs != "ext4" || self.composefs
+        !is_disk_image(self.fs, self.backend)
     }
 }
 
@@ -48,9 +50,9 @@ pub fn write_root(
     yes: bool,
     then: impl FnOnce(&Path) -> Res,
 ) -> Res {
-    let (fs, label) = (root.fs, root.label.as_str());
+    let label = root.label.as_str();
     if root.via_bootc() {
-        let backend = if root.composefs { "composefs" } else { "ostree" };
+        let (fs, backend) = (root.fs.name, root.backend.name());
         log(&format!("installs {image} as {fs} on {backend} to {part} ({} MiB)", p.size >> 20));
         let what = esp.map_or(part.to_string(), |e| format!("{part} and {e}"));
         confirm(yes, &format!("This erases {what}."))?;

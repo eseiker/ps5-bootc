@@ -6,6 +6,8 @@ use crate::bootc::{self, inside, inside_code};
 use crate::m2::{self, Part, disk_path, layout, open_disk, write_table};
 use crate::root::Root;
 use crate::{Res, ask, log, out, run, wait_for, with_mounted, with_mounted_as};
+use ps5_bootc_common::backend::Backend;
+use ps5_bootc_common::filesystem::{BTRFS, EXT4};
 use ps5_bootc_common::probe::probe;
 use ps5_bootc_common::root::{M2_ESP, M2_ROOT};
 use ps5_bootc_common::{dev_name, gpt};
@@ -36,8 +38,7 @@ fn part(n: u32) -> String {
 }
 
 fn is_btrfs(part: &str) -> bool {
-    let mut magic = [0; 8];
-    File::open(part).and_then(|f| f.read_exact_at(&mut magic, 0x10040)).is_ok() && &magic == b"_BHRfS_M"
+    probe(Path::new(part)).is_some_and(|f| f.kind == BTRFS.name)
 }
 
 fn err(p: &Path) -> impl Fn(io::Error) -> String + '_ {
@@ -298,10 +299,10 @@ pub fn start(image: Option<&str>, yes: bool, r: &Root) -> Res {
     let (root, esp) = (part(1), part(2));
     let btrfs = is_btrfs(&root);
     let label = probe(Path::new(&root)).map(|f| f.label).filter(|l| !l.is_empty()).unwrap_or(r.label.clone());
-    let r = Root::new("btrfs", &label, "composefs", Some(r.runtime.clone()))?;
+    let r = Root::new(&BTRFS, &label, Backend::Composefs, Some(r.runtime.clone()))?;
 
     if !btrfs {
-        if probe(Path::new(&root)).is_none_or(|f| f.kind != "ext4") {
+        if probe(Path::new(&root)).is_none_or(|f| f.kind != EXT4.name) {
             return Err(format!("{root} is neither ext4 nor btrfs"));
         }
         let mut old = None;
@@ -367,7 +368,7 @@ pub fn start(image: Option<&str>, yes: bool, r: &Root) -> Res {
 
 /// The steps after btrfs-convert, in the runtime rt; each skipped when done.
 fn migrate(rt: &Path, image: Option<&str>, root: &str, esp: &str, r: &Root) -> Res {
-    let t = bootc::mount_target(rt, root, "btrfs")?;
+    let t = bootc::mount_target(rt, root, &BTRFS)?;
     let old_root = t.join(OLD);
     if !old_root.exists() {
         mutable(&t)?;

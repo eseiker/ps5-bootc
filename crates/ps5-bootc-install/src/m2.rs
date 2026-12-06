@@ -195,7 +195,7 @@ pub fn part_name(part: &str) -> Option<String> {
 }
 
 pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root, fat: &Fat) -> Res {
-    let (fs, runtime) = (root.fs, &root.runtime);
+    let runtime = &root.runtime;
     let image = match image {
         Some(i) => i.to_string(),
         None => followed_image()?,
@@ -213,7 +213,7 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root, fat: &Fat
         Some(p) => (p, None),
         None => {
             open_disk(false)?;
-            (format!("{}p1", disk_path()), if root.composefs { Some(esp()?) } else { None })
+            (format!("{}p1", disk_path()), if root.backend.uses_esp() { Some(esp()?) } else { None })
         }
     };
     if fs::metadata(&part).is_ok_and(|m| m.file_type().is_block_device())
@@ -237,9 +237,10 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root, fat: &Fat
         // Stage-1 runs the FAT's kernel, and it has to see the SSD.
         let config = fs::read_to_string(kdir.join("config")).unwrap_or_default();
         let builtin = |o: &str| config.lines().any(|l| l == format!("CONFIG_{o}=y"));
-        if !builtin("BLK_DEV_NVME") || (fs != "ext4" && !builtin(&format!("{}_FS", fs.to_uppercase()))) {
+        if !builtin("BLK_DEV_NVME") || root.fs.kconfig.is_some_and(|o| !builtin(o)) {
             return Err(format!(
-                "kernel {kver} has NVMe or {fs} as a module, stage-1 could not boot the SSD. Update first: sudo bootc upgrade, reboot"
+                "kernel {kver} has NVMe or {} as a module, stage-1 could not boot the SSD. Update first: sudo bootc upgrade, reboot",
+                root.fs.name
             ));
         }
     }
