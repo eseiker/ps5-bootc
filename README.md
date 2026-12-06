@@ -39,7 +39,9 @@ fails keeps the boot from counting as good. Nothing reboots on its own.
 Once a boot is good, the FAT's `bzImage` and UKI are rewritten from
 the running deployment, as a bootloader update would, when they are the
 previous deployment's. A test build placed there stays, and `/data` is out
-of reach: Linux cannot write it.
+of reach: Linux cannot write it. An ESP without the loader's files (the M.2
+SSD's) gets the UKI as `EFI/BOOT/BOOTX64.EFI` too, over the systemd-boot
+that bootc's composefs backend puts there, which the PS5 never runs.
 
 On a PS5 Slim the shim (`stage1/shim`) lights the TV before U-Boot and
 hands the picture on to stage-1 and the OS; `psboot.ps5.shim_display=0`
