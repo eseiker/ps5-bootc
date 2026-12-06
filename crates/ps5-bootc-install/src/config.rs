@@ -45,7 +45,7 @@ fn var(name: &str) -> Option<String> {
 }
 
 impl Config {
-    fn from_env() -> Config {
+    pub fn from_env() -> Config {
         let v = |name: &str| var(&format!("PS5_BOOTC_INSTALL_{name}"));
         Config {
             settings: v("CONF").map_or_else(|| PathBuf::from("/").join(conf::INSTALL), PathBuf::from),
@@ -67,7 +67,13 @@ impl Config {
     }
 }
 
+static CONFIG: OnceLock<Config> = OnceLock::new();
+
+/// Before the first [`config`].
+pub fn set(c: Config) {
+    let _ = CONFIG.set(c);
+}
+
 pub fn config() -> &'static Config {
-    static CONFIG: OnceLock<Config> = OnceLock::new();
     CONFIG.get_or_init(Config::from_env)
 }

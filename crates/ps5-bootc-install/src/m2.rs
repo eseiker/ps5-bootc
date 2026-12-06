@@ -4,7 +4,7 @@ use crate::root::{Root, write_root};
 use crate::{BLKRRPART, Dev, Res, boot_files, confirm, log, mounted, open, set_root_arg, sysfs};
 use ps5_bootc_common::gpt::{self, crc32, put};
 use ps5_bootc_common::root::{M2_ESP, M2_ROOT};
-use ps5_bootc_common::{cmdline, dev_name};
+use ps5_bootc_common::{cmdline, dev_name, is_ps5, part_path};
 use ps5_bootc_registry::{find, find_layer, ghcr};
 use serde_json::Value;
 use std::fs::{self, File};
@@ -21,13 +21,23 @@ const ENTRIES: u64 = 32;
 const ENTRY_SECTORS: u64 = ENTRIES * 128 / 512;
 /// The ESP after the root, for the composefs backend's kernels and entries.
 const ESP_SECTORS: u64 = 2048 * 1024;
+const PS5_DISK: &str = "/dev/nvme0n1";
 
-pub fn disk_path() -> String {
-    config().disk.clone().unwrap_or_else(|| "/dev/nvme0n1".into())
+/// The M.2 SSD, unless one is named: on a PS5 only, where it is the one NVMe disk.
+pub fn disk_path() -> Res<String> {
+    match &config().disk {
+        Some(d) => Ok(d.clone()),
+        None if is_ps5() => Ok(PS5_DISK.into()),
+        None => Err("this is not a PS5: name the disk with --disk".into()),
+    }
+}
+
+pub fn part(n: u32) -> Res<String> {
+    Ok(part_path(&disk_path()?, n))
 }
 
 pub fn open_disk(write: bool) -> Res<(Dev, u64)> {
-    let path = disk_path();
+    let path = disk_path()?;
     let d = open(&path, "is the M.2 SSD in?", write)?;
     if d.block && sysfs(&path, "queue/logical_block_size").as_deref() != Some("512") {
         return Err(format!("{path} does not have 512-byte sectors"));
@@ -78,7 +88,7 @@ pub struct Part {
 
 /// The GPT the PS5 kernel reads, at LBA 65537 and its backup at the end, as m2_init writes it.
 pub fn write_table(d: &Dev, last_lba: u64, parts: &[Part], disk_guid: [u8; 16]) -> Res {
-    let path = disk_path();
+    let path = disk_path()?;
     let (first, last) = (MBR_LBA + 1 + ENTRY_SECTORS + 1, last_lba - ENTRY_SECTORS - 1);
     let mut entries = vec![0; (ENTRIES * 128) as usize];
     for (i, p) in parts.iter().enumerate() {
@@ -127,7 +137,7 @@ pub fn write_table(d: &Dev, last_lba: u64, parts: &[Part], disk_guid: [u8; 16]) 
 }
 
 pub fn init(yes: bool) -> Res {
-    let path = disk_path();
+    let path = disk_path()?;
     let (d, last_lba) = open_disk(true)?;
     // Never formatted by PS5 OS: it would ask to, erasing this.
     if zeros(&d.f, 0, MBR_LBA * 512)? && zeros(&d.f, (last_lba + 1) * 512, TAIL * 512)? {
@@ -176,11 +186,11 @@ fn followed_image() -> Res<String> {
 
 /// The ESP init makes, for the composefs backend's kernels and entries.
 pub fn esp() -> Res<String> {
-    let disk = disk_path();
+    let disk = disk_path()?;
     gpt::table(Path::new(&disk), 512)
         .iter()
         .find(|e| e.kind == gpt::ESP && e.name == M2_ESP)
-        .map(|e| format!("{disk}p{}", e.n))
+        .map(|e| part_path(&disk, e.n))
         .ok_or_else(|| {
             format!("{disk} has no ESP for the composefs backend; init makes one (and erases the SSD): sudo ps5-bootc-install init")
         })
@@ -213,7 +223,7 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root, fat: &Fat
         Some(p) => (p, None),
         None => {
             open_disk(false)?;
-            (format!("{}p1", disk_path()), if root.backend.uses_esp() { Some(esp()?) } else { None })
+            (part(1)?, if root.backend.uses_esp() { Some(esp()?) } else { None })
         }
     };
     if fs::metadata(&part).is_ok_and(|m| m.file_type().is_block_device())

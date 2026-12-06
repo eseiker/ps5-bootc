@@ -74,29 +74,76 @@ fn log(msg: &str) {
     out(&format!("ps5-bootc-install: {msg}"));
 }
 
+/// sysexits.h's EX_USAGE. Not 2, which `auto` exits with for stage-1 to reboot.
+const EXIT_USAGE: i32 = 64;
+
+#[derive(Default)]
+struct Args {
+    yes: bool,
+    dry: bool,
+    help: bool,
+    rollback: bool,
+    finish: bool,
+    fs: String,
+    label: Option<String>,
+    backend: String,
+    disk: Option<String>,
+    words: Vec<String>,
+}
+
+impl Args {
+    fn parse(argv: impl IntoIterator<Item = String>) -> Res<Args> {
+        let mut a = Args::default();
+        let mut argv = argv.into_iter();
+        while let Some(arg) = argv.next() {
+            let (name, inline) = match arg.split_once('=') {
+                Some((n, v)) if n.starts_with("--") => (n, Some(v.to_string())),
+                _ => (arg.as_str(), None),
+            };
+            let mut value = || inline.clone().or_else(|| argv.next()).ok_or_else(|| format!("{name} needs a value"));
+            let switch = || inline.is_none().then_some(true).ok_or_else(|| format!("{name} takes no value"));
+            match name {
+                "-y" | "--yes" => a.yes = switch()?,
+                "--dry-run" => a.dry = switch()?,
+                "-h" | "--help" => a.help = switch()?,
+                "--rollback" => a.rollback = switch()?,
+                "--finish" => a.finish = switch()?,
+                "--filesystem" => a.fs = value()?,
+                "--label" => a.label = Some(value()?),
+                "--backend" => a.backend = value()?,
+                "--disk" => a.disk = Some(value()?),
+                "--" => {
+                    a.words.extend(argv);
+                    break;
+                }
+                n if n.starts_with('-') && n.len() > 1 => return Err(format!("unknown option {n}")),
+                _ => a.words.push(arg),
+            }
+        }
+        Ok(a)
+    }
+}
+
+fn usage_error(msg: &str) -> ! {
+    eprintln!("ps5-bootc-install: {msg}\n\n{USAGE}");
+    exit(EXIT_USAGE)
+}
+
 fn main() {
     ps5_bootc_registry::set_hooks(ps5_bootc_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
-    let (mut yes, mut dry, mut fs, mut label, mut backend, mut args) =
-        (false, false, String::new(), M2_ROOT.to_string(), String::new(), Vec::new());
-    let mut argv = std::env::args().skip(1);
-    while let Some(a) = argv.next() {
-        match a.as_str() {
-            "-y" | "--yes" => yes = true,
-            "--dry-run" => dry = true,
-            "--filesystem" => fs = argv.next().unwrap_or_default(),
-            _ if a.starts_with("--filesystem=") => fs = a["--filesystem=".len()..].to_string(),
-            "--label" => label = argv.next().unwrap_or_default(),
-            _ if a.starts_with("--label=") => label = a["--label=".len()..].to_string(),
-            "--backend" => backend = argv.next().unwrap_or_default(),
-            _ if a.starts_with("--backend=") => backend = a["--backend=".len()..].to_string(),
-            "-h" | "--help" => {
-                println!("{USAGE}");
-                exit(0);
-            }
-            _ => args.push(a),
-        }
+    let a = Args::parse(std::env::args().skip(1)).unwrap_or_else(|e| usage_error(&e));
+    if a.help {
+        println!("{USAGE}");
+        exit(0);
     }
-    let r = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+    let mut c = config::Config::from_env();
+    c.disk = a.disk.clone().or(c.disk);
+    config::set(c);
+    if (a.rollback || a.finish) && (a.rollback == a.finish || a.words != ["migrate"]) {
+        usage_error("migrate takes --rollback or --finish, and nothing else with it");
+    }
+    let (yes, dry, label) = (a.yes, a.dry, a.label.as_deref().unwrap_or(M2_ROOT));
+    let r = match a.words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["udev", name] => {
             for (k, v) in ps5_bootc_common::udev::props(name) {
                 println!("{k}={v}");
@@ -106,21 +153,17 @@ fn main() {
         ["boot-files", dir, kernel, stage1] => boot_files(Path::new(dir), Path::new(kernel), Path::new(stage1)),
         _ if unsafe { libc::geteuid() } != 0 => Err("run as root".into()),
         ["init"] => m2::init(yes),
-        ["install", ref image @ ..] if image.len() < 2 => Root::parse(&fs, &label, &backend, None)
+        ["migrate"] if a.rollback => migrate::rollback(yes),
+        ["migrate"] if a.finish => migrate::finish(yes),
+        ["install", ref image @ ..] if image.len() < 2 => Root::parse(&a.fs, label, &a.backend, None)
             .and_then(|r| m2::install(image.first().copied(), yes, dry, &r, &config::config().fat)),
-        ["migrate", "--rollback"] => migrate::rollback(yes),
-        ["migrate", "--finish"] => migrate::finish(yes),
-        ["migrate", ref image @ ..] if image.len() < 2 && !image.iter().any(|i| i.starts_with('-')) => {
-            Root::new(&BTRFS, &label, Backend::Composefs, None)
-                .and_then(|r| migrate::start(image.first().copied(), yes, &r))
-        }
+        ["migrate", ref image @ ..] if image.len() < 2 => Root::new(&BTRFS, label, Backend::Composefs, None)
+            .and_then(|r| migrate::start(image.first().copied(), yes, &r)),
         ["auto", root] => auto::run(root),
         ["serve-log"] => auto::serve_log(),
         [event @ ("deconfig" | "bound" | "renew" | "leasefail" | "nak")] => Ok(net::dhcp_event(event)),
-        _ => {
-            eprintln!("{USAGE}");
-            exit(2);
-        }
+        [] => usage_error("no command"),
+        _ => usage_error(&format!("unknown command: {}", a.words.join(" "))),
     };
     if let Err(e) = r {
         log(&e);
@@ -268,6 +311,21 @@ fn with_mounted_as(dev: &str, opts: &[&str], f: impl FnOnce(&Path) -> Res) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn args() {
+        let p = |v: &[&str]| Args::parse(v.iter().map(|s| s.to_string()));
+        let a = p(&["install", "--label=x", "--filesystem", "btrfs", "-y", "img"]).unwrap();
+        assert_eq!(
+            (a.words, a.label.as_deref(), a.fs.as_str(), a.yes),
+            (vec!["install".into(), "img".into()], Some("x"), "btrfs", true)
+        );
+        assert!(p(&["migrate", "--finish"]).unwrap().finish);
+        assert_eq!(p(&["--", "-x"]).unwrap().words, ["-x"]);
+        assert_eq!(p(&["install", "--frobnicate"]).err().as_deref(), Some("unknown option --frobnicate"));
+        assert_eq!(p(&["install", "--label"]).err().as_deref(), Some("--label needs a value"));
+        assert_eq!(p(&["install", "--yes=1"]).err().as_deref(), Some("--yes takes no value"));
+    }
 
     #[test]
     fn root_arg() {
