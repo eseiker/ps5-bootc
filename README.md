@@ -24,11 +24,20 @@ UKI of the kernel and stage-1. The OS then has `/sys/firmware/efi`,
 `efibootmgr` and EFI variables, kept in `psboot/ubootefi.var` next to the
 entries (`/boot/psboot`, or the top of an ESP mounted as /boot).
 
-At every shutdown the FAT's `bzImage` and `initrd.img` are rewritten from
-the deployment the next boot starts (after `bootc upgrade` the staged one),
-as a bootloader update would, so cold boots and warm reboots start the same
-stage-1. Files that are not the running image's (a test build) stay, and
-`/data` is out of reach: Linux cannot write it.
+A deployment's boots are counted as systemd-boot counts them: at the
+shutdown after `bootc upgrade`, the new deployment's entry gets 3 tries
+(`ostree-2+3.conf`; `psboot.ps5.boot_tries=` on the OS's command line
+changes it, `0` turns it off), stage-1 takes one off at each boot, and
+`ps5-bootc-bless.service` takes the counter off once `boot-complete.target`
+is reached. Three boots that never get there and stage-1 boots the previous
+deployment first. Executables in `/etc/ps5-bootc/health.d` (or
+`/usr/lib/ps5-bootc/health.d`) run before `boot-complete.target`; one that
+fails keeps the boot from counting as good. Nothing reboots on its own.
+
+Once a boot is good, the FAT's `bzImage` and `initrd.img` are rewritten from
+the running deployment, as a bootloader update would, when they are the
+previous deployment's. A test build placed there stays, and `/data` is out
+of reach: Linux cannot write it.
 
 On a PS5 Slim the shim (`stage1/shim`) lights the TV before U-Boot and
 hands the picture on to stage-1 and the OS; `psboot.ps5.shim_display=0`

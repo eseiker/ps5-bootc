@@ -4,7 +4,8 @@ Description=Load PS5 stage-1 for warm reboot
 DefaultDependencies=no
 WantsMountsFor=/boot/efi /boot
 After=local-fs.target
-Before=shutdown.target
+# Stopped after them: the next deployment's entry is there then, to get its tries.
+Before=shutdown.target ostree-finalize-staged.service bootc-finalize-staged.service
 Conflicts=shutdown.target
 
 [Service]
