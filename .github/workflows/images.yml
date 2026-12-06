@@ -37,7 +37,7 @@ jobs:
     needs: changes
     if: >-
       needs.changes.outputs.run == 'true' &&
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled')
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -133,12 +133,13 @@ jobs:
           image="ghcr.io/$owner/ps5-$NAME"
           echo "image=$image" >> "$GITHUB_OUTPUT"
           # A base with a copy on ghcr.io (made once by hand with skopeo copy)
-          # is built from it, refreshed first: skopeo fetches only the layers
-          # that changed. altlinux.space gives runners ~9 MB/s.
+          # is built from it, refreshed first (not by a pull request): skopeo fetches
+          # only the layers that changed. altlinux.space gives runners ~9 MB/s.
           base="$BASE"
           mirror="ghcr.io/$owner/ps5-$NAME-base:${base##*:}"
           if sudo skopeo inspect --raw "docker://$mirror" >/dev/null 2>&1; then
-            sudo skopeo copy --retry-times 3 "docker://$base" "docker://$mirror"
+            [ "$GITHUB_EVENT_NAME" = pull_request ] ||
+              sudo skopeo copy --retry-times 3 "docker://$base" "docker://$mirror"
             base="$mirror"
           fi
           kernel="ghcr.io/$owner/ps5-kernel${KERNEL:+-$KERNEL}:${KERNEL_TAG:-latest}"
