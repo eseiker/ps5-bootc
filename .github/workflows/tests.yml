@@ -103,6 +103,8 @@ jobs:
           cargo test --workspace --locked -- --include-ignored
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo
+      - name: The shim's EDID and mode choice
+        run: cargo test --locked --manifest-path stage1/shim/Cargo.toml
 
 
   tests-ok:
