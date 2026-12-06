@@ -2,18 +2,8 @@
 # Turns a bootc base image into a PS5 image, changing as little as possible.
 set -xeuo pipefail
 
-. /etc/os-release
-case " ${ID:-} ${ID_LIKE:-} " in
-    *" fedora "*|*" rhel "*|*" centos "*) FAMILY=rpm ;;
-    *" arch "*) FAMILY=pacman ;;
-    *" debian "*) FAMILY=deb ;;
-    *" altlinux "*) FAMILY=alt ;;
-    *)
-        echo "unsupported base image: ID=${ID:-} ID_LIKE=${ID_LIKE:-}" >&2
-        echo "only Fedora, EL, Arch, Debian and ALT bootc images are supported so far" >&2
-        exit 1
-        ;;
-esac
+FAMILY="$(/ctx/family.sh)"
+
 # For bases with no first-boot setup of their own: systemd-homed asks for the
 # first user on the console, before getty and the display manager start.
 # <admin-group>: the group sudo lets in.
@@ -38,10 +28,11 @@ use_homed_firstboot() {
 # Some bases' dracut config adds VM display drivers the PS5 kernel does not
 # build (debian-bootc), and dracut fails on a missing add_drivers module.
 keep_dracut_drivers_we_have() {
-    local kver m keep=
+    local kver m drivers keep=''
     kver="$(ps5_kver)"
-    for m in $(cat /usr/lib/dracut/dracut.conf.d/*.conf /etc/dracut.conf.d/*.conf 2>/dev/null |
-        sed -n 's/^[[:space:]]*add_drivers+=[[:space:]]*"\(.*\)"/\1/p'); do
+    mapfile -t drivers < <(sed -n 's/^[[:space:]]*add_drivers+=[[:space:]]*"\(.*\)"/\1/p' \
+        /usr/lib/dracut/dracut.conf.d/*.conf /etc/dracut.conf.d/*.conf 2>/dev/null | grep -o '[^[:space:]]\+')
+    for m in "${drivers[@]}"; do
         m="${m//-/_}"
         if find "/usr/lib/modules/$kver" -name "$m.ko*" -o -name "${m//_/-}.ko*" | grep -q . ||
             grep -qE "/(${m}|${m//_/-})\.ko\$" "/usr/lib/modules/$kver/modules.builtin" 2>/dev/null; then
@@ -53,12 +44,30 @@ keep_dracut_drivers_we_have() {
     echo "add_drivers=\"$keep \"" > /usr/lib/dracut/dracut.conf.d/99-ps5-drivers.conf
 }
 
+ps5_kver() {
+    ps5_kernel_files | sed -n 's#^/usr/lib/modules/\([^/]*\)/vmlinuz$#\1#p'
+}
+
+# Fixes for one base, each a no-op where what it fixes is missing: before
+# the PS5 layer or after it.
+quirks() {
+    local q
+    for q in "/ctx/quirks/$1"/*.sh; do
+        [ -e "$q" ] || continue
+        # shellcheck source=/dev/null
+        . "$q"
+    done
+}
+
 # Families whose bases can lack podman override this.
 install_podman() { :; }
 
+# The family interface: install_ps5_kernel, ps5_kernel_files,
+# install_systemd_boot, ensure_first_user_setup, clean_package_manager.
 # shellcheck source=build/family-rpm.sh
 . "/ctx/family-$FAMILY.sh"
 
+quirks before
 # ostree needs exactly one kernel in /usr/lib/modules.
 install_ps5_kernel
 install_systemd_boot
@@ -107,18 +116,6 @@ for u in system/bootloader-update system/greenboot-healthcheck \
     [ -f "/usr/lib/systemd/$u.service" ] || continue
     install -D -m 0644 /ctx/no-grub.conf "/usr/lib/systemd/$u.service.d/10-ps5.conf"
 done
-# Bazzite's automount would only find the M.2 root, and fails on an empty fstab.
-if [ -f /usr/lib/systemd/system/ublue-os-media-automount.service ]; then
-    systemctl disable ublue-os-media-automount.service
-fi
-# Bazzite asks rpm-ostree about the image in every terminal where /ostree is,
-# which a composefs root has too; only ostree boots have /run/ostree-booted.
-motd=/etc/profile.d/verify_motd.sh
-if [ -f "$motd" ]; then
-    sed -i 's|\[ -e "/ostree" \] && \[ -e "/sysroot" \]|[ -e /run/ostree-booted ]|' "$motd"
-    grep -q /run/ostree-booted "$motd" ||
-        echo "::warning::$motd changed: composefs terminals get rpm-ostree errors"
-fi
 
 [ -x /usr/libexec/ps5/ps5boot ] || { echo "no /usr/libexec/ps5/ps5boot" >&2; exit 1; }
 command -v ps5-bootc-install >/dev/null || { echo "no ps5-bootc-install" >&2; exit 1; }
@@ -155,12 +152,13 @@ else
     echo "::warning::bootc has no dracut module here: the composefs backend cannot boot this image"
 fi
 
-# bootc install takes /etc/selinux/config to mean SELinux and then fails on a
-# missing policy; ALT Atomic ships the config without one.
-if [ -f /etc/selinux/config ] && ! compgen -G '/etc/selinux/*/policy/policy.*' >/dev/null; then
-    rm /etc/selinux/config
-fi
+quirks after
 
-check_base_intact
+# Swapping the kernel must not take the boot stack with it.
+for c in bootc ostree dracut; do
+    command -v "$c" >/dev/null || { echo "$c was removed" >&2; exit 1; }
+done
+bootc --version
+clean_package_manager
 # What ldconfig's triggers left; bootc lint wants /var empty.
 rm -f /var/cache/ldconfig/aux-cache

@@ -1,8 +1,5 @@
 #!/bin/bash
-# The linux-ps5 .deb from the repack.sh output, for the Debian variants
-# (build/family-deb.sh): the same files as linux-ps5 for pacman. Protected,
-# and in conflict with Debian's and DaemonCores' kernels, so apt swaps the
-# stock kernel out and will not take ours away for one.
+# The linux-ps5 .deb from repack.sh's output: the same files as the pacman package.
 # Usage: deb.sh <rootfs> <out-dir>   Env: RELEASE (default: 0.local)
 set -euo pipefail
 

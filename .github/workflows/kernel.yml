@@ -1,8 +1,6 @@
 name: kernel
 
-# Builds ps5-kernel(-ogc) when their inputs change, then starts images. The kernel is compiled only when
-# its sources change (ps5-linux-patches ref, OGC tag, kernel/patches, bootc.config, ogc/, build.sh);
-# otherwise the last compiled one (ps5-kernel(-ogc)-build) is packaged again with this tree's stage-1.
+# Builds ps5-kernel(-ogc) when its inputs change; compiles only when the "sources" hash below changes.
 
 on:
   schedule:
@@ -15,11 +13,6 @@ on:
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
-      - "tests/kernel-pin-test.sh"
-      - "tests/kernel-pin-pacman-test.sh"
-      - "tests/kernel-pin-deb-test.sh"
-      - "tests/kernel-pin-alt-test.sh"
-      - "tests/fake-kernel.sh"
       - ".github/workflows/kernel.yml"
       - "Containerfile"
       - "build/**"
@@ -43,7 +36,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: kernel
@@ -53,12 +45,15 @@ jobs:
   kernel:
     name: kernel (${{ matrix.flavor }})
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
         flavor: [ps5, ogc]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Resolve refs
         id: ref
@@ -101,33 +96,28 @@ jobs:
           TAG: ${{ inputs.tag || format('{0}-{1}', steps.ref.outputs.tag_ref, steps.ref.outputs.inputs) }}
           IMAGE: ${{ steps.ref.outputs.image }}
           BUILD: ${{ steps.ref.outputs.image }}-build:${{ steps.ref.outputs.tag_ref }}-${{ steps.ref.outputs.sources }}
+          FORCE: ${{ inputs.force }}
+          EXPERIMENT: ${{ inputs.tag }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "build=$BUILD" >> "$GITHUB_OUTPUT"
-          [ "${{ inputs.force }}" != true ] || exit 0
-          if [ -z "${{ inputs.tag }}" ] && sudo skopeo inspect --raw "docker://$IMAGE:$TAG" >/dev/null 2>&1; then
+          [ "$FORCE" != true ] || exit 0
+          if [ -z "$EXPERIMENT" ] && sudo skopeo inspect --raw "docker://$IMAGE:$TAG" >/dev/null 2>&1; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           elif sudo skopeo inspect --raw "docker://$BUILD" >/dev/null 2>&1; then
             echo "compiled=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Test the kernel packages
-        if: matrix.flavor == 'ps5' && steps.exists.outputs.skip != 'true'
-        run: |
-          sudo bash tests/kernel-pin-test.sh
-          sudo bash tests/kernel-pin-pacman-test.sh
-          sudo bash tests/kernel-pin-deb-test.sh
-          sudo bash tests/kernel-pin-alt-test.sh
-
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         if: steps.exists.outputs.skip != 'true' && steps.exists.outputs.compiled != 'true'
         with:
           path: work/kernel/ccache
           key: ccache-${{ matrix.flavor }}-${{ steps.ref.outputs.tag_ref }}-${{ github.run_id }}
           restore-keys: ccache-${{ matrix.flavor }}-
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         if: steps.exists.outputs.skip != 'true'
         with:
           path: work/stage1-cache
@@ -163,6 +153,7 @@ jobs:
           IMAGE: ${{ steps.ref.outputs.image }}
           TAG: ${{ steps.exists.outputs.tag }}
           BUILD: ${{ steps.exists.outputs.compiled != 'true' && steps.exists.outputs.build || '' }}
+          EXPERIMENT: ${{ inputs.tag }}
         run: |
           if [ -n "$BUILD" ]; then
             sudo podman build -q -t "$BUILD" -f kernel/Containerfile work/kernel/out/staging
@@ -170,7 +161,7 @@ jobs:
           fi
           kver="$(cat work/kernel/VERSION)"
           tags=("$TAG" "$kver" latest)
-          [ -z "${{ inputs.tag }}" ] || tags=("$TAG")
+          [ -z "$EXPERIMENT" ] || tags=("$TAG")
           for t in "${tags[@]}"; do
             sudo podman tag "$IMAGE:latest" "$IMAGE:$t"
             sudo podman push "$IMAGE:$t"

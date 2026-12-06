@@ -1,7 +1,10 @@
 //! The installer's network: the Wi-Fi the settings name, else a cable.
 use crate::auto::offline;
-use crate::{env, log, me, ok, wait_for};
-use std::fs::{self, File};
+use crate::config::config;
+use crate::{log, me, ok, wait_for};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::thread::sleep;
@@ -9,19 +12,42 @@ use std::time::Duration;
 
 pub const WPA_LOG: &str = "/tmp/wpa.log";
 pub const ADDR: &str = "/tmp/ps5-bootc-install.addr";
+const WPA_CONF: &str = "/tmp/wpa.conf";
+/// Seconds for a Wi-Fi device's driver to come up, and for a cable's link.
+const WIFI_WAIT: u32 = 15;
+const CARRIER_WAIT: u32 = 8;
+/// How long wpa_supplicant gets to fail on a bad configuration.
+const WPA_START: Duration = Duration::from_secs(1);
+/// DHCP: rounds over the interfaces, a pause between rounds, and udhcpc's discover tries and seconds per try.
+const DHCP_ROUNDS: u32 = 5;
+const DHCP_PAUSE: Duration = Duration::from_secs(3);
+const DHCP_TRIES: &str = "5";
+const DHCP_TIMEOUT: &str = "3";
 
-/// SSID in hex: any bytes. 64 hex digits: the key itself.
-fn wpa_conf(ssid: &str, psk: Option<&str>) -> String {
+/// As psboot writes it: the SSID in hex, so any bytes; a 64-hex-digit key as it is (WPA2 only, SAE needs
+/// the passphrase); a passphrase of 8 to 63 characters quoted, which wpa_supplicant reads up to the last quote.
+fn wpa_conf(ssid: &str, psk: Option<&str>) -> Result<String, String> {
     let ssid: String = ssid.bytes().map(|b| format!("{b:02x}")).collect();
     let key = match psk {
-        None => "  key_mgmt=NONE\n".to_string(),
-        Some(p) => {
-            let raw = p.len() == 64 && p.bytes().all(|b| b.is_ascii_hexdigit());
-            let p = if raw { p.to_string() } else { format!("\"{p}\"") };
-            format!("  key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE\n  ieee80211w=1\n  psk={p}\n")
+        None => "key_mgmt=NONE".to_string(),
+        Some(p) if p.len() == 64 && p.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            format!("key_mgmt=WPA-PSK WPA-PSK-SHA256\n  psk={p}")
         }
+        Some(p) if (8..=63).contains(&p.len()) && !p.bytes().any(|b| b.is_ascii_control()) => {
+            format!("key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE\n  ieee80211w=1\n  psk=\"{p}\"")
+        }
+        Some(_) => return Err("the passphrase is not 8 to 63 characters, nor a key of 64 hex digits".into()),
     };
-    format!("network={{\n  ssid={ssid}\n{key}}}\n")
+    Ok(format!("network={{\n  ssid={ssid}\n  {key}\n}}\n"))
+}
+
+/// Readable by root only: it holds the passphrase.
+fn write_private(path: &str, text: &str) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?.write_all(text.as_bytes())
 }
 
 fn interfaces() -> Vec<String> {
@@ -33,8 +59,8 @@ fn interfaces() -> Vec<String> {
 }
 
 pub fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>) {
-    if let Some(up) = env("PS5_BOOTC_INSTALL_NET") {
-        return (up, None);
+    if let Some(up) = &config().net {
+        return (up.clone(), None);
     }
     // Up early: a cable has its link by the first DHCP round.
     for n in interfaces() {
@@ -42,25 +68,28 @@ pub fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>
     }
     let is_wifi = |n: &String| Path::new(&format!("/sys/class/net/{n}/phy80211")).exists();
     let mut wifi = None;
-    if let Some(ssid) = ssid {
-        wait_for(15, || interfaces().iter().any(is_wifi));
+    let configured = |s: &str| {
+        let conf = wpa_conf(s, psk)?;
+        write_private(WPA_CONF, &conf).map_err(|e| format!("{WPA_CONF}: {e}"))
+    };
+    let joining = ssid.filter(|s| configured(s).map_err(|e| log(&format!("not joining the Wi-Fi {s}: {e}"))).is_ok());
+    if let Some(ssid) = joining {
+        wait_for(WIFI_WAIT, || interfaces().iter().any(is_wifi));
         wifi = interfaces().into_iter().find(is_wifi);
         match &wifi {
             None => log("no Wi-Fi device; ethernet only"),
             Some(w) => {
-                let conf = "/tmp/wpa.conf";
-                let _ = fs::write(conf, wpa_conf(ssid, psk));
                 ok("ip", &["link", "set", w, "up"]);
                 log(&format!("joining the Wi-Fi {ssid} on {w}"));
                 let out = File::create(WPA_LOG).and_then(|f| Ok((f.try_clone()?, f)));
                 let child = out.and_then(|(o, e)| {
                     Command::new("wpa_supplicant")
-                        .args(["-d", "-t", "-D", "nl80211", "-i", w, "-c", conf])
+                        .args(["-d", "-t", "-D", "nl80211", "-i", w, "-c", WPA_CONF])
                         .stdout(o)
                         .stderr(e)
                         .spawn()
                 });
-                sleep(Duration::from_secs(1));
+                sleep(WPA_START);
                 if !child.is_ok_and(|mut c| matches!(c.try_wait(), Ok(None))) {
                     let text = fs::read_to_string(WPA_LOG).unwrap_or_default();
                     let last: Vec<&str> = text.lines().rev().take(3).collect();
@@ -77,22 +106,23 @@ pub fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>
     let me = me();
     let wired: Vec<String> = interfaces().into_iter().filter(|n| Some(n) != wifi.as_ref()).collect();
     let carrier = |n: &String| fs::read_to_string(format!("/sys/class/net/{n}/carrier")).is_ok_and(|c| c.trim() == "1");
-    if !wired.is_empty() && !wait_for(8, || wired.iter().any(carrier)) {
+    if !wired.is_empty() && !wait_for(CARRIER_WAIT, || wired.iter().any(carrier)) {
         log("no ethernet cable");
     }
     let all: Vec<String> = wired.into_iter().chain(wifi.clone()).collect();
-    for round in 1..=5 {
+    for round in 1..=DHCP_ROUNDS {
         for n in &all {
             if Some(n) != wifi.as_ref() && !carrier(n) {
                 continue;
             }
-            log(&format!("DHCP on {n}, try {round} of 5"));
-            if ok("udhcpc", &["-i", n, "-n", "-q", "-t", "5", "-T", "3", "-s", &me.to_string_lossy()]) {
+            log(&format!("DHCP on {n}, try {round} of {DHCP_ROUNDS}"));
+            let script = me.to_string_lossy();
+            if ok("udhcpc", &["-i", n, "-n", "-q", "-t", DHCP_TRIES, "-T", DHCP_TIMEOUT, "-s", &script]) {
                 return (n.clone(), wifi);
             }
         }
-        if round < 5 {
-            sleep(Duration::from_secs(3));
+        if round < DHCP_ROUNDS {
+            sleep(DHCP_PAUSE);
         }
     }
     let ssid = ssid.map_or(String::new(), |s| format!(" {s}"));
@@ -133,8 +163,14 @@ mod tests {
 
     #[test]
     fn wpa() {
-        assert_eq!(wpa_conf("a b", None), "network={\n  ssid=612062\n  key_mgmt=NONE\n}\n");
-        assert!(wpa_conf("x", Some("pass \"word\"")).contains("\n  psk=\"pass \"word\"\"\n"));
-        assert!(wpa_conf("x", Some(&"aB".repeat(32))).contains(&format!("\n  psk={}\n", "aB".repeat(32))));
+        assert_eq!(wpa_conf("a b", None).unwrap(), "network={\n  ssid=612062\n  key_mgmt=NONE\n}\n");
+        let pass = wpa_conf("x", Some("pass \"word\"")).unwrap();
+        assert!(pass.contains("\n  psk=\"pass \"word\"\"\n") && pass.contains(" SAE\n"), "{pass}");
+        let raw = wpa_conf("x", Some(&"aB".repeat(32))).unwrap();
+        assert!(raw.contains(&format!("\n  psk={}\n", "aB".repeat(32))) && !raw.contains("SAE"), "{raw}");
+        assert!(wpa_conf("x", Some("short")).is_err());
+        assert!(wpa_conf("x", Some(&"g".repeat(64))).is_err());
+        assert!(wpa_conf("x", Some("password\n}\nnetwork={")).is_err());
+        assert!(wpa_conf("x", Some("password\r")).is_err());
     }
 }

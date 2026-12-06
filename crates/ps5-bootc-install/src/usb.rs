@@ -1,8 +1,9 @@
 //! Reinstalling the USB drive from its own stage-1, for roots PS5 OS cannot make.
+use crate::config::config;
 use crate::root::{Root, write_root};
-use crate::{BLKRRPART, Res, log, open, set_root_arg, sysfs, with_mounted};
+use crate::{BLKRRPART, Res, log, open, set_root_arg, sysfs, wait_for, with_mounted};
 use ps5_bootc_common::gpt::{self, crc32, le, put};
-use ps5_bootc_common::root::USB_ROOT;
+use ps5_bootc_common::root::{STAGE1, USB_FAT, USB_ROOT};
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileExt;
@@ -16,7 +17,7 @@ pub struct Drive {
 
 /// (partition, disk) of each partition named name, the M.2 SSD left out.
 fn named(name: &str) -> Vec<(String, String)> {
-    let Ok(dir) = fs::read_dir(crate::env("PS5_BOOTC_INSTALL_SYS").unwrap_or_else(|| "/sys/class/block".into())) else {
+    let Ok(dir) = fs::read_dir(&config().sys_block) else {
         return vec![];
     };
     let mut v: Vec<(String, String)> = dir
@@ -37,20 +38,17 @@ fn named(name: &str) -> Vec<(String, String)> {
 
 pub fn find() -> Res<Drive> {
     let mut roots = vec![];
-    for _ in 0..15 {
+    wait_for(15, || {
         roots = named(USB_ROOT);
-        if !roots.is_empty() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_secs(1));
-    }
+        !roots.is_empty()
+    });
     let (part, disk) = match &roots[..] {
         [one] => one.clone(),
         [] => return Err(format!("no USB drive with a partition named {USB_ROOT}")),
         _ => return Err(format!("more than one partition named {USB_ROOT}; unplug all USB drives but one")),
     };
-    let fat = named("ps5boot").into_iter().find(|(_, d)| *d == disk).map(|(p, _)| p);
-    let fat = fat.ok_or_else(|| format!("{disk} has no partition named ps5boot"))?;
+    let fat = named(USB_FAT).into_iter().find(|(_, d)| *d == disk).map(|(p, _)| p);
+    let fat = fat.ok_or_else(|| format!("{disk} has no partition named {USB_FAT}"))?;
     Ok(Drive { disk, part, fat })
 }
 
@@ -105,13 +103,13 @@ pub fn grow(s: &Drive) -> Res {
     put(&mut b, 72, alt - esec, 8);
     sign(&mut b);
     let mut mbr = read(0, 512)?;
-    put(&mut mbr, 446 + 12, alt.min(u32::MAX as u64), 4);
+    put(&mut mbr, gpt::MBR_SECTORS, alt.min(u32::MAX as u64), 4);
     let w = |buf: &[u8], at: u64| d.f.write_all_at(buf, at).map_err(|e| format!("{}: write: {e}", s.disk));
     w(&e, (alt - esec) * ss)?;
     w(&b, alt * ss)?;
     w(&e, elba * ss)?;
     w(&h, ss)?;
-    if mbr[446 + 4] == 0xee {
+    if mbr[gpt::MBR_TYPE] == gpt::MBR_PROTECTIVE {
         w(&mbr, 0)?;
     }
     d.f.sync_all().map_err(|e| format!("{}: fsync: {e}", s.disk))?;
@@ -119,22 +117,16 @@ pub fn grow(s: &Drive) -> Res {
         return Ok(());
     }
     // udev may still be probing a partition the writes changed: EBUSY a moment.
-    let mut tries = 0;
-    while unsafe { libc::ioctl(d.f.as_raw_fd(), BLKRRPART) } != 0 {
-        let e = std::io::Error::last_os_error();
-        tries += 1;
-        if e.raw_os_error() != Some(libc::EBUSY) || tries == 50 {
-            return Err(format!("{}: the kernel did not re-read the partition table: {e}", s.disk));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+    let mut failed = None;
+    wait_for(5, || {
+        failed = (unsafe { libc::ioctl(d.f.as_raw_fd(), BLKRRPART) } != 0).then(std::io::Error::last_os_error);
+        failed.as_ref().is_none_or(|e| e.raw_os_error() != Some(libc::EBUSY))
+    });
+    if let Some(e) = failed {
+        return Err(format!("{}: the kernel did not re-read the partition table: {e}", s.disk));
     }
     drop(d);
-    for _ in 0..10 {
-        if Path::new(&s.part).exists() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_secs(1));
-    }
+    wait_for(10, || Path::new(&s.part).exists());
     Ok(())
 }
 
@@ -150,7 +142,7 @@ fn boot_files(dir: &Path, fat: &str, label: &str) -> Res {
         .map(|k| k.path().join("vmlinuz"))
         .find(|k| k.exists())
         .ok_or_else(|| format!("no kernel in {}", modules.display()))?;
-    let stage1 = deploy.join("usr/lib/ps5-boot/stage1.img");
+    let stage1 = deploy.join(STAGE1);
     log("FAT partition: the image's kernel and stage-1");
     with_mounted(fat, |m| {
         crate::boot_files(m, &kernel, &stage1)?;
@@ -182,6 +174,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs sfdisk"]
     fn grows_to_the_end() {
         let img = std::env::temp_dir().join(format!("ps5-grow-{}.img", std::process::id()));
         fs::File::create(&img).unwrap().set_len(69 << 20).unwrap();

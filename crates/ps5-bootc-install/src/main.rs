@@ -1,15 +1,18 @@
-//! ps5-bootc-install: puts a ps5-bootc install on the PS5's M.2 SSD or, run by
-//! stage-1, a USB drive.
+//! Installs ps5-bootc on the PS5's M.2 SSD, or, run by stage-1, on a USB drive.
 mod auto;
 mod bootc;
+mod config;
 mod m2;
 mod migrate;
 mod net;
 mod root;
 mod usb;
 
-use ps5_bootc_common::root::M2_ROOT;
-use ps5_bootc_common::{cmdline, replace};
+use ps5_bootc_common::backend::Backend;
+use ps5_bootc_common::filesystem::BTRFS;
+use ps5_bootc_common::mounts::mount_points;
+use ps5_bootc_common::root::{INSTALLER, M2_ROOT};
+use ps5_bootc_common::{cmdline, dev_name, replace};
 use root::Root;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
@@ -18,40 +21,28 @@ use std::path::Path;
 use std::process::{Command, Stdio, exit};
 use std::sync::OnceLock;
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const USAGE: &str = "\
-Puts a ps5-bootc install on the PS5's M.2 SSD (stage-1 runs `auto` for USB
-drives too). Run it on a PS5 booted from the USB drive.
+Installs a ps5-bootc image on the PS5's M.2 SSD. Run it on a PS5 started from a USB drive.
 
-  ps5-bootc-install init              partition the SSD
-  ps5-bootc-install install [IMAGE]   install IMAGE (default: the image
-                                      this install follows) and boot from
-                                      the SSD
+Usage:
+  ps5-bootc-install init                 partition the SSD, erasing it
+  ps5-bootc-install install [IMAGE]      install IMAGE (default: the image this install follows) and boot
+                                         from the SSD
+  ps5-bootc-install migrate [IMAGE]      turn the SSD's ext4 root on ostree into btrfs on composefs, keeping
+                                         /var and the changes to /etc
+  ps5-bootc-install migrate --rollback   go back to the old install, on btrfs
+  ps5-bootc-install migrate --finish     delete the old install and ext4's copy
 
-  -y, --yes              do not ask
-  --dry-run              install: only look IMAGE up on ghcr.io
-  --filesystem ext4|btrfs|xfs
-                         install: the root's (default ext4); btrfs and xfs
-                         go through bootc install in a runtime from ghcr.io
-  --label NAME           install: the root's label (default ps5root-m2)
-  --backend ostree|composefs
-                         install: bootc's backend (default ostree); composefs
-                         goes through bootc install and needs an ESP on the
-                         root's disk (init makes one on the SSD)
-
-  ps5-bootc-install migrate [IMAGE]   turn the SSD's ext4 root on ostree into
-                                      btrfs on composefs, keeping /var and the
-                                      changes to /etc (IMAGE: default, the one
-                                      the old install follows)
-  ps5-bootc-install migrate --rollback
-                                      back to the old install, on btrfs
-  ps5-bootc-install migrate --finish  delete the old install and ext4's copy
-
-  ps5-bootc-install udev NAME         udev's partition properties of a
-                                      disk with the PS5's GPT (udev rule)
-  ps5-bootc-install boot-files DIR KERNEL STAGE1
-                                      what the loader starts, into DIR";
+Options:
+  -y, --yes                     do not ask
+  --disk DEV                    the SSD (on a PS5, /dev/nvme0n1)
+  --dry-run                     install: only look IMAGE up in its registry
+  --filesystem ext4|btrfs|xfs   install: the root's file system (default ext4)
+  --label NAME                  install: the root's label (default ps5root-m2)
+  --backend ostree|composefs    install: bootc's backend (default ostree); composefs needs the ESP init makes
+  -h, --help                    show this";
 
 const BLKRRPART: libc::Ioctl = 0x125f;
 
@@ -70,33 +61,76 @@ fn log(msg: &str) {
     out(&format!("ps5-bootc-install: {msg}"));
 }
 
-fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
+/// sysexits.h's EX_USAGE. Not 2, which `auto` exits with for stage-1 to reboot.
+const EXIT_USAGE: i32 = 64;
+
+#[derive(Default)]
+struct Args {
+    yes: bool,
+    dry: bool,
+    help: bool,
+    rollback: bool,
+    finish: bool,
+    fs: String,
+    label: Option<String>,
+    backend: String,
+    disk: Option<String>,
+    words: Vec<String>,
+}
+
+impl Args {
+    fn parse(argv: impl IntoIterator<Item = String>) -> Res<Args> {
+        let mut a = Args::default();
+        let mut argv = argv.into_iter();
+        while let Some(arg) = argv.next() {
+            let (name, inline) = match arg.split_once('=') {
+                Some((n, v)) if n.starts_with("--") => (n, Some(v.to_string())),
+                _ => (arg.as_str(), None),
+            };
+            let mut value = || inline.clone().or_else(|| argv.next()).ok_or_else(|| format!("{name} needs a value"));
+            let switch = || inline.is_none().then_some(true).ok_or_else(|| format!("{name} takes no value"));
+            match name {
+                "-y" | "--yes" => a.yes = switch()?,
+                "--dry-run" => a.dry = switch()?,
+                "-h" | "--help" => a.help = switch()?,
+                "--rollback" => a.rollback = switch()?,
+                "--finish" => a.finish = switch()?,
+                "--filesystem" => a.fs = value()?,
+                "--label" => a.label = Some(value()?),
+                "--backend" => a.backend = value()?,
+                "--disk" => a.disk = Some(value()?),
+                "--" => {
+                    a.words.extend(argv);
+                    break;
+                }
+                n if n.starts_with('-') && n.len() > 1 => return Err(format!("unknown option {n}")),
+                _ => a.words.push(arg),
+            }
+        }
+        Ok(a)
+    }
+}
+
+fn usage_error(msg: &str) -> ! {
+    eprintln!("ps5-bootc-install: {msg}\n\n{USAGE}");
+    exit(EXIT_USAGE)
 }
 
 fn main() {
     ps5_bootc_registry::set_hooks(ps5_bootc_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
-    let (mut yes, mut dry, mut fs, mut label, mut backend, mut args) =
-        (false, false, "ext4".to_string(), M2_ROOT.to_string(), String::new(), Vec::new());
-    let mut argv = std::env::args().skip(1);
-    while let Some(a) = argv.next() {
-        match a.as_str() {
-            "-y" | "--yes" => yes = true,
-            "--dry-run" => dry = true,
-            "--filesystem" => fs = argv.next().unwrap_or_default(),
-            _ if a.starts_with("--filesystem=") => fs = a["--filesystem=".len()..].to_string(),
-            "--label" => label = argv.next().unwrap_or_default(),
-            _ if a.starts_with("--label=") => label = a["--label=".len()..].to_string(),
-            "--backend" => backend = argv.next().unwrap_or_default(),
-            _ if a.starts_with("--backend=") => backend = a["--backend=".len()..].to_string(),
-            "-h" | "--help" => {
-                println!("{USAGE}");
-                exit(0);
-            }
-            _ => args.push(a),
-        }
+    let a = Args::parse(std::env::args().skip(1)).unwrap_or_else(|e| usage_error(&e));
+    if a.help {
+        println!("{USAGE}");
+        exit(0);
     }
-    let r = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+    let mut c = config::Config::from_env();
+    c.disk = a.disk.clone().or(c.disk);
+    config::set(c);
+    if (a.rollback || a.finish) && (a.rollback == a.finish || a.words != ["migrate"]) {
+        usage_error("migrate takes --rollback or --finish, and nothing else with it");
+    }
+    let (yes, dry, label) = (a.yes, a.dry, a.label.as_deref().unwrap_or(M2_ROOT));
+    let r = match a.words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["udev", name] => {
             for (k, v) in ps5_bootc_common::udev::props(name) {
                 println!("{k}={v}");
@@ -106,21 +140,20 @@ fn main() {
         ["boot-files", dir, kernel, stage1] => boot_files(Path::new(dir), Path::new(kernel), Path::new(stage1)),
         _ if unsafe { libc::geteuid() } != 0 => Err("run as root".into()),
         ["init"] => m2::init(yes),
-        ["install", ref image @ ..] if image.len() < 2 => {
-            Root::new(&fs, &label, &backend, None).and_then(|r| m2::install(image.first().copied(), yes, dry, &r))
-        }
-        ["migrate", "--rollback"] => migrate::rollback(yes),
-        ["migrate", "--finish"] => migrate::finish(yes),
-        ["migrate", ref image @ ..] if image.len() < 2 && !image.iter().any(|i| i.starts_with('-')) => {
-            Root::new("btrfs", &label, "composefs", None).and_then(|r| migrate::start(image.first().copied(), yes, &r))
-        }
+        ["migrate"] if a.rollback => migrate::rollback(yes),
+        ["migrate"] if a.finish => migrate::finish(yes),
+        ["install", ref image @ ..] if image.len() < 2 => Root::parse(&a.fs, label, &a.backend, None)
+            .and_then(|r| m2::install(image.first().copied(), yes, dry, &r, &config::config().fat)),
+        ["migrate", ref image @ ..] if image.len() < 2 => Root::new(&BTRFS, label, Backend::Composefs, None)
+            .and_then(|r| migrate::start(image.first().copied(), yes, &r)),
         ["auto", root] => auto::run(root),
         ["serve-log"] => auto::serve_log(),
-        [event @ ("deconfig" | "bound" | "renew" | "leasefail" | "nak")] => Ok(net::dhcp_event(event)),
-        _ => {
-            eprintln!("{USAGE}");
-            exit(2);
+        [event @ ("deconfig" | "bound" | "renew" | "leasefail" | "nak")] => {
+            net::dhcp_event(event);
+            Ok(())
         }
+        [] => usage_error("no command"),
+        _ => usage_error(&format!("unknown command: {}", a.words.join(" "))),
     };
     if let Err(e) = r {
         log(&e);
@@ -144,7 +177,7 @@ fn ask(yes: bool, what: &str, word: &str) -> Res {
 }
 
 fn sysfs(dev: &str, file: &str) -> Option<String> {
-    let name = fs::canonicalize(dev).ok()?.file_name()?.to_string_lossy().into_owned();
+    let name = dev_name(dev)?;
     fs::read_to_string(format!("/sys/class/block/{name}/{file}")).ok().map(|s| s.trim().to_string())
 }
 
@@ -154,9 +187,8 @@ struct Dev {
     block: bool,
 }
 
-/// O_EXCL on a block device: busy while anything on it is mounted. Read-only
-/// where nothing is written: udev re-reads a disk's partitions when a writer
-/// closes it, and only the PS5 kernel finds the M.2 SSD's.
+/// O_EXCL makes it fail on a block device while anything on it is mounted. Read-only unless writing: when a
+/// writer closes a disk, udev re-reads its partitions, and only the PS5 kernel can read the M.2 SSD's.
 fn open(path: &str, missing: &str, write: bool) -> Res<Dev> {
     let block = fs::metadata(path).map_err(|_| format!("no {path}: {missing}"))?.file_type().is_block_device();
     let mut o = OpenOptions::new();
@@ -172,8 +204,8 @@ fn open(path: &str, missing: &str, write: bool) -> Res<Dev> {
     Ok(Dev { f, size, block })
 }
 
-fn mounted(dir: &str) -> bool {
-    fs::read_to_string("/proc/mounts").is_ok_and(|m| m.lines().any(|l| l.split(' ').nth(1) == Some(dir)))
+fn mounted(dir: &Path) -> bool {
+    mount_points().iter().any(|m| m == dir)
 }
 
 fn run(cmd: &str, args: &[&str], ok_up_to: i32) -> Res {
@@ -190,22 +222,27 @@ fn ok(cmd: &str, args: &[&str]) -> bool {
     Command::new(cmd).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
-fn wait_for(secs: u32, there: impl Fn() -> bool) -> bool {
-    (0..secs).any(|_| {
-        there() || {
-            sleep(Duration::from_secs(1));
-            false
+/// Polls there until it is true, for up to secs seconds.
+fn wait_for(secs: u32, mut there: impl FnMut() -> bool) -> bool {
+    const POLL: Duration = Duration::from_millis(100);
+    let until = Instant::now() + Duration::from_secs(secs.into());
+    loop {
+        if there() {
+            return true;
         }
-    }) || there()
+        if Instant::now() >= until {
+            return false;
+        }
+        sleep(POLL);
+    }
 }
 
 fn me() -> std::path::PathBuf {
-    std::env::current_exe().unwrap_or_else(|_| "/usr/bin/ps5-bootc-install".into())
+    std::env::current_exe().unwrap_or_else(|_| Path::new("/").join(INSTALLER))
 }
 
-/// The loader's bzImage and initrd.img in dir. With uboot-shim and psboot-stub.efi
-/// beside stage-1 they are U-Boot and a UKI of the kernel and stage-1, which
-/// U-Boot starts as an EFI application, so the OS gets UEFI; else the kernel and stage-1.
+/// Writes the loader's bzImage and initrd.img into dir: the kernel and stage-1, or, when uboot-shim and
+/// psboot-stub.efi are beside stage-1, U-Boot and a UKI of the two, so that the OS starts on UEFI.
 fn boot_files(dir: &Path, kernel: &Path, stage1: &Path) -> Res {
     let new = |name: &str| dir.join(format!("{name}.new"));
     let copy = |src: &Path, name| fs::copy(src, new(name)).map_err(|e| format!("{}: {e}", src.display()));
@@ -227,7 +264,7 @@ fn boot_files(dir: &Path, kernel: &Path, stage1: &Path) -> Res {
     Ok(())
 }
 
-/// cmdline.txt in the FAT dir boots the root labelled label; returns the line.
+/// Sets the root in the FAT dir's cmdline.txt to the one labelled label; returns the new line.
 fn set_root_arg(dir: &Path, label: &str) -> Res<String> {
     let file = dir.join("cmdline.txt");
     let old = match fs::read_to_string(&file) {
@@ -239,7 +276,7 @@ fn set_root_arg(dir: &Path, label: &str) -> Res<String> {
     Ok(line)
 }
 
-/// Not /tmp: a user could have put a link there.
+/// Runs f with dev mounted on a new directory in /run, not /tmp, where another user could plant a symlink.
 fn with_mounted(dev: &str, f: impl FnOnce(&Path) -> Res) -> Res {
     with_mounted_as(dev, &[], f)
 }
@@ -264,11 +301,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn args() {
+        let p = |v: &[&str]| Args::parse(v.iter().map(|s| s.to_string()));
+        let a = p(&["install", "--label=x", "--filesystem", "btrfs", "-y", "img"]).unwrap();
+        assert_eq!(
+            (a.words, a.label.as_deref(), a.fs.as_str(), a.yes),
+            (vec!["install".into(), "img".into()], Some("x"), "btrfs", true)
+        );
+        assert!(p(&["migrate", "--finish"]).unwrap().finish);
+        assert_eq!(p(&["--", "-x"]).unwrap().words, ["-x"]);
+        assert_eq!(p(&["install", "--frobnicate"]).err().as_deref(), Some("unknown option --frobnicate"));
+        assert_eq!(p(&["install", "--label"]).err().as_deref(), Some("--label needs a value"));
+        assert_eq!(p(&["install", "--yes=1"]).err().as_deref(), Some("--yes takes no value"));
+    }
+
+    #[test]
     fn root_arg() {
         let d = std::env::temp_dir().join(format!("ps5-bootc-root-arg-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         assert_eq!(set_root_arg(&d, "a").unwrap(), "psboot.root=LABEL=a");
-        // As it was spelled before psboot.root=.
         fs::write(d.join("cmdline.txt"), "quiet ps5boot.root=LABEL=a ps5boot.menu=0\r\n").unwrap();
         assert_eq!(set_root_arg(&d, "b").unwrap(), "quiet ps5boot.menu=0 psboot.root=LABEL=b");
         assert_eq!(fs::read_to_string(d.join("cmdline.txt")).unwrap(), "quiet ps5boot.menu=0 psboot.root=LABEL=b\n");

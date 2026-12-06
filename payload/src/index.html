@@ -324,7 +324,7 @@
   function show(first) {
     PREFIX = s.ghcr; DEFAULT = PREFIX + 'bazzite:latest';
     var p = plan(), i = s.install;
-    $('status').textContent = 'v' + s.version + ' · http://' + s.ip + ':8085' + (s.job ? ' · running ' + s.job : '');
+    $('status').textContent = 'v' + s.version + ' · http://' + s.ip + (location.port ? ':' + location.port : '') + (s.job ? ' · running ' + s.job : '');
     $('next').textContent = p.text;
     $('o-usb').className = p.from == 'usb' ? 'on' : '';
     $('o-data').className = p.from == 'data' ? 'on' : '';

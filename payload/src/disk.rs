@@ -1,8 +1,11 @@
 //! Only daNpM nodes are written; whole USB disks (daN) are only read, for
 //! their GPT. Never the SSD or the flash.
+use crate::config::{USB_DIRS, USB_DISKS, USB_PARTITIONS};
 use crate::registry::{Blob, Image, partition, write_partition};
 use crate::{log, sys};
+use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::cmdline;
+use ps5_bootc_common::filesystem::{EXT4, Filesystem, is_disk_image};
 use ps5_bootc_common::probe::{PROBE, fs_in, probe};
 use ps5_bootc_common::root::{Disks, USB_ROOT};
 use std::fs::{File, OpenOptions};
@@ -26,6 +29,7 @@ fn media_size(f: &File) -> Option<u64> {
     unsafe extern "C" {
         fn ioctl(fd: i32, req: u64, ...) -> i32;
     }
+    /// FreeBSD <sys/disk.h>: _IOR('d', 129, off_t).
     const DIOCGMEDIASIZE: u64 = 0x4008_6481;
     let mut size: i64 = 0;
     (unsafe { ioctl(f.as_raw_fd(), DIOCGMEDIASIZE, &mut size as *mut i64) } == 0).then_some(size as u64)
@@ -41,7 +45,7 @@ struct Usb;
 
 impl Disks for Usb {
     fn disks(&self) -> Vec<(PathBuf, u64)> {
-        (0..16).map(|d| sys(&format!("/dev/da{d}"))).filter(|d| d.exists()).map(|d| (d, 512)).collect()
+        (0..USB_DISKS).map(|d| sys(&format!("/dev/da{d}"))).filter(|d| d.exists()).map(|d| (d, 512)).collect()
     }
 
     fn partition(&self, disk: &Path, n: u32) -> Option<PathBuf> {
@@ -49,7 +53,10 @@ impl Disks for Usb {
     }
 
     fn devices(&self) -> Vec<PathBuf> {
-        (0..16).flat_map(|d| (1..=8).map(move |p| sys(&format!("/dev/da{d}p{p}")))).filter(|d| d.exists()).collect()
+        (0..USB_DISKS)
+            .flat_map(|d| (1..=USB_PARTITIONS).map(move |p| sys(&format!("/dev/da{d}p{p}"))))
+            .filter(|d| d.exists())
+            .collect()
     }
 }
 
@@ -60,7 +67,7 @@ fn what(dev: &Path) -> Option<&'static str> {
     if b.starts_with(PENDING) {
         return Some("pending");
     }
-    Some(fs_in(&b).filter(|f| ["ext4", "btrfs", "xfs"].contains(&f.kind)).map_or("none", |f| f.kind))
+    Some(fs_in(&b).filter(|f| Filesystem::named(f.kind).is_ok()).map_or("none", |f| f.kind))
 }
 
 /// A file system labelled ps5root or one reinstall() emptied; else the
@@ -83,14 +90,12 @@ pub fn find_root() -> Result<Root, String> {
     Ok(Root { fs: what(&dev).unwrap_or("none"), dev, size })
 }
 
+/// The folder on a USB drive the loader boots from: the first with a kernel, in its order.
 pub fn fat_dir() -> Option<PathBuf> {
-    (0..4)
-        .flat_map(|n| [format!("/mnt/usb{n}/"), format!("/mnt/usb{n}/PS5/Linux/")])
-        .map(|d| sys(&d))
-        .find(|d| d.join("bzImage").exists())
+    USB_DIRS.iter().map(|d| sys(d)).find(|d| d.join("bzImage").exists())
 }
 
-/// After a failed run the root no longer says which image it had.
+/// The image reinstall() last wrote, on the FAT: after a failed run the root no longer says.
 const LAST: &str = "ps5-reinstall.last";
 
 pub fn usb_image(root: &Root) -> Result<String, String> {
@@ -118,15 +123,10 @@ pub fn reinstall(image: &str, fs: &str, backend: &str) -> Result<(), String> {
             log(&format!("cannot save {LAST}: {e}"));
         }
     }
-    let fs = match fs {
-        "" => "ext4",
-        "ext4" | "btrfs" | "xfs" => fs,
-        _ => return Err(format!("filesystem {fs}: ext4, btrfs or xfs")),
-    };
-    match backend {
-        "" | "ostree" if fs == "ext4" => {}
-        "" | "ostree" | "composefs" => return in_linux(&root, &image, fs, backend),
-        _ => return Err(format!("backend {backend}: ostree or composefs")),
+    let fs = if fs.is_empty() { &EXT4 } else { Filesystem::named(fs)? };
+    let backend = if backend.is_empty() { Backend::default() } else { backend.parse()? };
+    if !is_disk_image(fs, backend) {
+        return in_linux(&root, &image, fs.name, backend.name());
     }
     let mut img = Image::new(&blob);
     let mut gpt = vec![0; 1 << 20];
@@ -163,7 +163,7 @@ fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), Str
         ));
     }
     let backend = if backend.is_empty() { "ostree" } else { backend };
-    let (settings, ssid) =
+    let settings =
         crate::settings::installer(&format!("image={image}\nfilesystem={fs}\nbackend={backend}\ntarget=usb\n"));
     let conf = crate::databoot::cpio(ps5_bootc_common::conf::INSTALL, settings.as_bytes());
     crate::databoot::write_in(&dir, "bzImage", &[&files["bzImage"]])?;
@@ -176,7 +176,7 @@ fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), Str
     let mut head = PENDING.to_vec();
     head.resize(1 << 20, 0);
     f.write_all_at(&head, 0).and_then(|_| f.sync_all()).map_err(|e| format!("{}: {e}", root.dev.display()))?;
-    let net = ssid.map_or(String::new(), |s| format!(" or in reach of the Wi-Fi {s}"));
+    let net = crate::settings::first_wifi().map_or(String::new(), |s| format!(" or in reach of the Wi-Fi {s}"));
     log(&format!(
         "Start Linux with the ethernet cable in{net}: it installs {image} on the USB drive as {fs} on {backend}, then boots it."
     ));

@@ -283,13 +283,14 @@ dependencies = [
 
 [[package]]
 name = "ps5-bootc"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "ps5",
  "ps5-bootc-common",
  "ps5-bootc-registry",
  "ps5-std-rt",
  "ruzstd",
+ "serde",
  "serde_json",
  "sha2",
  "standin",
@@ -440,6 +441,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
 dependencies = [
  "serde_core",
+ "serde_derive",
 ]
 
 [[package]]

@@ -37,21 +37,30 @@ fn read(dir: &Path, name: &str, max: usize) -> Option<Vec<u8>> {
     std::fs::read(dir.join(name)).ok().filter(|b| !b.is_empty() && b.len() <= max)
 }
 
-/// psboot/connection.json: the pairings in ps5-bt-sync.json and the PS5 OS's Wi-Fi networks.
+/// Wi-Fi networks for Linux, the one typed on the page first, then the PS5 OS's, each name once.
+fn networks() -> Vec<Value> {
+    let mut out: Vec<(String, Option<String>)> = crate::settings::typed_wifi().into_iter().collect();
+    for n in crate::ps5os::networks() {
+        if !out.iter().any(|o| o.0 == n.0) {
+            out.push(n);
+        }
+    }
+    out.into_iter()
+        .map(|(ssid, psk)| match psk {
+            Some(psk) => json!({ "ssid": ssid, "psk": psk }),
+            None => json!({ "ssid": ssid }),
+        })
+        .collect()
+}
+
+/// psboot/connection.json: the pairings in ps5-bt-sync.json and the Wi-Fi networks.
 fn connection(dir: &Path) -> Vec<u8> {
     let devices = read(dir, "ps5-bt-sync.json", 32 << 10)
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .and_then(|mut v| v.get_mut("devices").map(Value::take))
         .filter(Value::is_array)
         .unwrap_or_else(|| json!([]));
-    let networks: Vec<Value> = crate::ps5os::networks()
-        .into_iter()
-        .map(|(ssid, psk)| match psk {
-            Some(psk) => json!({ "ssid": ssid, "psk": psk }),
-            None => json!({ "ssid": ssid }),
-        })
-        .collect();
-    let mut out = serde_json::to_vec(&json!({ "version": 2, "devices": devices, "networks": networks })).unwrap();
+    let mut out = serde_json::to_vec(&json!({ "version": 2, "devices": devices, "networks": networks() })).unwrap();
     out.push(b'\n');
     out
 }

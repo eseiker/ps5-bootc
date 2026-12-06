@@ -3,12 +3,15 @@
 //! install, whose /var and changes to /etc come along. The old install stays
 //! in /ps5-ostree, ext4's copy in ext2_saved, until `--finish`.
 use crate::bootc::{self, inside, inside_code};
-use crate::m2::{self, Part, disk_path, layout, open_disk, write_table};
+use crate::m2::{self, Part, disk_path, layout, open_disk, part, write_table};
 use crate::root::Root;
 use crate::{Res, ask, log, out, run, wait_for, with_mounted, with_mounted_as};
-use ps5_bootc_common::gpt;
+use ps5_bootc_common::backend::Backend;
+use ps5_bootc_common::filesystem::{BTRFS, EXT4};
+use ps5_bootc_common::origin::image_ref;
 use ps5_bootc_common::probe::probe;
 use ps5_bootc_common::root::{M2_ESP, M2_ROOT};
+use ps5_bootc_common::{dev_name, gpt, part_path};
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -31,13 +34,8 @@ struct Old {
     packages: String,
 }
 
-fn part(n: u32) -> String {
-    format!("{}p{n}", disk_path())
-}
-
 fn is_btrfs(part: &str) -> bool {
-    let mut magic = [0; 8];
-    File::open(part).and_then(|f| f.read_exact_at(&mut magic, 0x10040)).is_ok() && &magic == b"_BHRfS_M"
+    probe(Path::new(part)).is_some_and(|f| f.kind == BTRFS.name)
 }
 
 fn err(p: &Path) -> impl Fn(io::Error) -> String + '_ {
@@ -81,21 +79,6 @@ fn old_install(root: &Path) -> Res<Old> {
     Ok(Old { deploy, stateroot, image: image_ref(&origin), options, packages })
 }
 
-/// The image an ostree origin follows, without ostree's transport.
-fn image_ref(origin: &str) -> Option<String> {
-    let v = origin.lines().find_map(|l| l.trim().strip_prefix("container-image-reference="))?.trim();
-    if let Some((_, r)) = v.split_once("docker://") {
-        return Some(r.to_string());
-    }
-    let v = v
-        .strip_prefix("ostree-unverified-registry:")
-        .or_else(|| v.strip_prefix("ostree-unverified-image:registry:"))
-        .or_else(|| v.strip_prefix("ostree-remote-registry:").and_then(|r| r.split_once(':').map(|x| x.1)))
-        .or_else(|| v.strip_prefix("ostree-image-signed:registry:"))
-        .unwrap_or(v);
-    (!v.starts_with("ostree-") && !v.is_empty()).then(|| v.to_string())
-}
-
 /// What changed in old, a deployment's /etc, against base, its /usr/etc:
 /// what to copy and what to delete, relative to both.
 fn etc_changes(old: &Path, base: &Path) -> io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
@@ -134,7 +117,7 @@ fn same(a: &Path, am: &fs::Metadata, b: &Path, bm: &fs::Metadata) -> bool {
     am.is_file() && am.len() == bm.len() && fs::read(a).ok() == fs::read(b).ok()
 }
 
-/// Gives new, a fresh deployment's /etc, what old changed against base.
+/// Applies to new, the new deployment's /etc, what old, the old one's /etc, changed against base, its /usr/etc.
 fn carry_etc(old: &Path, base: &Path, new: &Path) -> Res {
     let (copy, delete) = etc_changes(old, base).map_err(|e| format!("/etc changes: {e}"))?;
     log(&format!("/etc: {} changed or added, {} deleted", copy.len(), delete.len()));
@@ -208,6 +191,9 @@ fn deployment(root: &Path) -> Option<PathBuf> {
 }
 
 const BLKPG: libc::Ioctl = 0x1269;
+const BLKPG_ADD_PARTITION: i32 = 1;
+const BLKPG_DEL_PARTITION: i32 = 2;
+const BLKPG_RESIZE_PARTITION: i32 = 3;
 
 #[repr(C)]
 struct BlkpgPart {
@@ -230,12 +216,11 @@ struct BlkpgArg {
 /// PS5 kernel re-reads the SSD's table when the writer closes it; others
 /// (a test's loop disk) cannot read it, so BLKPG tells them.
 fn kernel_parts(parts: &[(u32, u64, u64)]) -> Res {
-    let disk = disk_path();
+    let disk = disk_path()?;
     crate::ok("udevadm", &["settle", "--timeout=10"]);
-    let name = fs::canonicalize(&disk).map_err(|e| format!("{disk}: {e}"))?;
-    let name = name.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let name = dev_name(&disk).ok_or_else(|| format!("{disk}: no such device"))?;
     let now = |n: u32| -> Option<(u64, u64)> {
-        let p = format!("/sys/class/block/{name}p{n}");
+        let p = part_path(&format!("/sys/class/block/{name}"), n);
         let v = |f: &str| fs::read_to_string(format!("{p}/{f}")).ok()?.trim().parse::<u64>().ok();
         Some((v("start")?, v("size")?))
     };
@@ -258,14 +243,15 @@ fn kernel_parts(parts: &[(u32, u64, u64)]) -> Res {
             unsafe { libc::ioctl(f.as_raw_fd(), BLKPG, &a) }
         };
         let r = match have {
-            Some((s, _)) if s == first => call(3),
+            Some((s, _)) if s == first => call(BLKPG_RESIZE_PARTITION),
             Some(_) => {
-                call(2);
-                call(1)
+                call(BLKPG_DEL_PARTITION);
+                call(BLKPG_ADD_PARTITION)
             }
-            None => call(1),
+            None => call(BLKPG_ADD_PARTITION),
         };
-        if r != 0 || !wait_for(10, || now(n) == Some(want) && Path::new(&part(n)).exists()) {
+        let path = part(n)?;
+        if r != 0 || !wait_for(10, || now(n) == Some(want) && Path::new(&path).exists()) {
             return Err(format!(
                 "the kernel did not take partition {n} as LBA {first}..{last}: {}; boot again and run migrate again",
                 io::Error::last_os_error()
@@ -277,7 +263,7 @@ fn kernel_parts(parts: &[(u32, u64, u64)]) -> Res {
 
 /// The disk GUID of the PS5 GPT header.
 fn disk_guid() -> Res<[u8; 16]> {
-    let disk = disk_path();
+    let disk = disk_path()?;
     let mut h = [0; 512];
     File::open(&disk)
         .and_then(|f| f.read_exact_at(&mut h, gpt::PS5_HEADER_LBA * 512))
@@ -286,7 +272,7 @@ fn disk_guid() -> Res<[u8; 16]> {
 }
 
 pub fn start(image: Option<&str>, yes: bool, r: &Root) -> Res {
-    let disk = disk_path();
+    let disk = disk_path()?;
     let (d, last_lba) = open_disk(false)?;
     drop(d);
     let table = gpt::ps5_table(Path::new(&disk), 512).ok_or_else(|| format!("{disk} has no PS5 M.2 GPT"))?;
@@ -296,13 +282,13 @@ pub fn start(image: Option<&str>, yes: bool, r: &Root) -> Res {
     if p1.first_lba != start || (!has_esp && p1.last_lba < end) || table.iter().any(|e| e.n > 2) {
         return Err(format!("{disk}'s partitions are not as ps5-bootc-install init makes them"));
     }
-    let (root, esp) = (part(1), part(2));
+    let (root, esp) = (part(1)?, part(2)?);
     let btrfs = is_btrfs(&root);
     let label = probe(Path::new(&root)).map(|f| f.label).filter(|l| !l.is_empty()).unwrap_or(r.label.clone());
-    let r = Root::new("btrfs", &label, "composefs", Some(r.runtime.clone()))?;
+    let r = Root::new(&BTRFS, &label, Backend::Composefs, Some(r.runtime.clone()))?;
 
     if !btrfs {
-        if probe(Path::new(&root)).is_none_or(|f| f.kind != "ext4") {
+        if probe(Path::new(&root)).is_none_or(|f| f.kind != EXT4.name) {
             return Err(format!("{root} is neither ext4 nor btrfs"));
         }
         let mut old = None;
@@ -368,7 +354,7 @@ pub fn start(image: Option<&str>, yes: bool, r: &Root) -> Res {
 
 /// The steps after btrfs-convert, in the runtime rt; each skipped when done.
 fn migrate(rt: &Path, image: Option<&str>, root: &str, esp: &str, r: &Root) -> Res {
-    let t = bootc::mount_target(rt, root, "btrfs")?;
+    let t = bootc::mount_target(rt, root, &BTRFS)?;
     let old_root = t.join(OLD);
     if !old_root.exists() {
         mutable(&t)?;
@@ -416,16 +402,15 @@ fn migrate(rt: &Path, image: Option<&str>, root: &str, esp: &str, r: &Root) -> R
         log("/var: the old install's, moved");
     }
     unsafe { libc::sync() };
-    log("done. Run the ps5-bootc payload's \"Keep the Linux on the M.2 SSD\" once in PS5 OS, so");
-    log("/data has the current psboot, take the USB drive out and start Linux. When it works:");
-    log("  sudo ps5-bootc-install migrate --finish");
-    log("If it does not, boot from the USB drive and run: sudo ps5-bootc-install migrate --rollback");
+    log("done: run the payload's \"Keep the Linux on the M.2 SSD\" in PS5 OS, then start Linux without the USB drive");
+    log("when it works, run: sudo ps5-bootc-install migrate --finish");
+    log("if it does not, start from the USB drive and run: sudo ps5-bootc-install migrate --rollback");
     Ok(())
 }
 
 /// The SSD's root mounted (again, if it is the running system's), for f.
 fn with_root(f: impl FnOnce(&Path) -> Res) -> Res {
-    let root = part(1);
+    let root = part(1)?;
     if !is_btrfs(&root) {
         return Err(format!("{root} is not btrfs: nothing migrated"));
     }
@@ -441,7 +426,11 @@ pub fn rollback(yes: bool) -> Res {
     with_root(|m| {
         let old_root = m.join(OLD);
         let old = old_install(&old_root)?;
-        ask(yes, &format!("This deletes the composefs install on {} and puts the old one back.", part(1)), "ROLLBACK")?;
+        ask(
+            yes,
+            &format!("This deletes the composefs install on {} and puts the old one back.", part(1)?),
+            "ROLLBACK",
+        )?;
         let (old_var, new_var) =
             (old_root.join("ostree/deploy").join(&old.stateroot).join("var"), m.join("state/os/default/var"));
         if !old_var.exists() && new_var.is_dir() {
@@ -457,7 +446,7 @@ pub fn rollback(yes: bool) -> Res {
         fs::remove_dir(&old_root).map_err(err(&old_root))?;
         unsafe { libc::sync() };
         log("the old install is back, on btrfs; ext4's copy is still in ext2_saved");
-        log(&format!("(btrfs-convert -r {} would bring ext4 back)", part(1)));
+        log(&format!("(btrfs-convert -r {} would bring ext4 back)", part(1)?));
         Ok(())
     })
 }
@@ -478,7 +467,7 @@ pub fn finish(yes: bool) -> Res {
         if let Some(v) = vars.first() {
             return Err(format!("{} is still there: run migrate again to move /var", v.display()));
         }
-        ask(yes, &format!("This deletes the old install on {} and ext4's copy, for good.", part(1)), "DELETE")?;
+        ask(yes, &format!("This deletes the old install on {} and ext4's copy, for good.", part(1)?), "DELETE")?;
         for s in fs::read_dir(old_root.join("ostree/deploy")).into_iter().flatten().flatten() {
             for d in fs::read_dir(s.path().join("deploy")).into_iter().flatten().flatten() {
                 mutable(&d.path())?;
@@ -497,17 +486,6 @@ pub fn finish(yes: bool) -> Res {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn image_refs() {
-        let o = |v: &str| image_ref(&format!("[origin]\ncontainer-image-reference={v}\n"));
-        assert_eq!(o("ostree-unverified-registry:ghcr.io/a/b:latest").as_deref(), Some("ghcr.io/a/b:latest"));
-        assert_eq!(o("ostree-unverified-image:docker://ghcr.io/a/b").as_deref(), Some("ghcr.io/a/b"));
-        assert_eq!(o("ostree-image-signed:docker://quay.io/x:1").as_deref(), Some("quay.io/x:1"));
-        assert_eq!(o("ostree-remote-registry:fedora:quay.io/x").as_deref(), Some("quay.io/x"));
-        assert_eq!(o("ostree-unverified-image:oci:/tmp/x"), None);
-        assert_eq!(image_ref("[origin]\nrefspec=fedora:fedora/x\n"), None);
-    }
 
     #[test]
     fn etc() {

@@ -1,15 +1,19 @@
 //! The installer stage-1 runs (README): the M.2 SSD, or with target=usb
 //! the USB drive. Exit 2: no network, stage-1 reboots.
-use crate::m2::{disk_path, esp, init, install, part_name};
+use crate::config::{Fat, config};
+use crate::m2::{self, disk_path, esp, init, install, part_name};
 use crate::net::{ADDR, WPA_LOG, network};
 use crate::root::Root;
-use crate::{Res, env, log, me, usb, wait_for};
-use ps5_bootc_common::conf::{self, get, on};
-use ps5_bootc_common::root::{M2_ROOT, USB_ROOT};
+use crate::{Res, log, me, usb, wait_for};
+use ps5_bootc_common::backend::Backend;
+use ps5_bootc_common::conf::{get, on};
+use ps5_bootc_common::filesystem::{EXT4, Filesystem};
+use ps5_bootc_common::probe::probe;
+use ps5_bootc_common::root::{CONNECTION, M2_ROOT, USB_ROOT};
 use ps5_bootc_registry::{find, find_layer};
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -18,9 +22,20 @@ use std::thread::sleep;
 use std::time::Duration;
 
 pub const LOG: &str = "/tmp/ps5-bootc-install.log";
+/// The progress page's.
 const PORT: u16 = 8085;
-/// psboot's: what the loader hands over in memory.
-const HANDOFF: &str = "/psboot/connection.json";
+/// How long the M.2 SSD's first install waits before it erases the SSD, and how often it says so.
+const ERASE_DELAY: Duration = Duration::from_secs(30);
+const ERASE_NOTICE: Duration = Duration::from_secs(5);
+/// How long a disk or partition takes to show up.
+const DEVICE_WAIT: u32 = 10;
+/// Lines of the installer's and the kernel's log on the progress page.
+const PAGE_LOG_LINES: usize = 80;
+const PAGE_KERNEL_LINES: usize = 30;
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
+/// syslog(2)'s actions.
+const SYSLOG_ACTION_READ_ALL: libc::c_int = 3;
+const SYSLOG_ACTION_SIZE_BUFFER: libc::c_int = 10;
 
 pub fn offline(msg: &str) -> ! {
     log(msg);
@@ -31,14 +46,14 @@ pub fn run(root: &str) -> Res {
     if let Ok(f) = File::create(LOG) {
         let _ = crate::LOG_FILE.set(f);
     }
-    let path = env("PS5_BOOTC_INSTALL_CONF").unwrap_or_else(|| format!("/{}", conf::INSTALL));
-    let conf = fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+    let path = &config().settings;
+    let conf = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let conf = conf.as_str();
     let dry = on(conf, "dryrun");
     let usb = get(conf, "target") == Some("usb");
     let label = get(conf, "label").unwrap_or(if usb { USB_ROOT } else { M2_ROOT });
-    let (fs, backend) = (get(conf, "filesystem").unwrap_or("ext4"), get(conf, "backend").unwrap_or(""));
-    let r = Root::new(fs, label, backend, get(conf, "runtime").map(String::from))?;
+    let (fs, backend) = (get(conf, "filesystem").unwrap_or(""), get(conf, "backend").unwrap_or(""));
+    let r = Root::parse(fs, label, backend, get(conf, "runtime").map(String::from))?;
     let runtime = &r.runtime;
     if dry {
         log("dryrun: the network and ghcr.io only; nothing is written");
@@ -46,24 +61,20 @@ pub fn run(root: &str) -> Res {
     {
         return Err(format!("psboot.root is {root}, not LABEL={label}; not installing"));
     }
-    if !usb {
-        // Booted from /data: no FAT to put a kernel on.
-        unsafe { std::env::set_var("PS5_BOOTC_INSTALL_EFI", "none") };
-    }
     let image = get(conf, "image").ok_or("no image= in the installer settings")?;
     load_modules();
     let target = match (dry, usb) {
         (true, _) => None,
         (false, true) => Some(prepare_usb()?),
         (false, false) => {
-            prepare_disk(image, r.composefs)?;
+            prepare_disk(image, r.backend)?;
             None
         }
     };
-    if let Some(t) = get(conf, "time").filter(|t| t.parse().is_ok_and(|t: u64| now() < t)) {
-        if let Ok(o) = Command::new("date").args(["-u", "-s", &format!("@{t}")]).output() {
-            log(&format!("clock set to {}", String::from_utf8_lossy(&o.stdout).trim()));
-        }
+    if let Some(t) = get(conf, "time").filter(|t| t.parse().is_ok_and(|t: u64| now() < t))
+        && let Ok(o) = Command::new("date").args(["-u", "-s", &format!("@{t}")]).output()
+    {
+        log(&format!("clock set to {}", String::from_utf8_lossy(&o.stdout).trim()));
     }
     let handed = handed_wifi();
     let (ssid, psk) = match get(conf, "wifi_ssid") {
@@ -95,14 +106,14 @@ pub fn run(root: &str) -> Res {
     }
     let r = match &target {
         Some(s) => usb::install(s, image, &r),
-        None => install(Some(image), true, false, &r),
+        None => install(Some(image), true, false, &r, &Fat::None),
     };
     r.map_err(|e| format!("{e}; install failed, start the loader again to retry"))
 }
 
 /// The first Wi-Fi network the loader handed over in memory: the one PS5 OS uses.
 fn handed_wifi() -> Option<(String, Option<String>)> {
-    let j: serde_json::Value = serde_json::from_str(&fs::read_to_string(HANDOFF).ok()?).ok()?;
+    let j: serde_json::Value = serde_json::from_str(&fs::read_to_string(Path::new("/").join(CONNECTION)).ok()?).ok()?;
     let n = j["networks"].as_array()?.first()?;
     Some((n["ssid"].as_str()?.to_string(), n["psk"].as_str().map(String::from)))
 }
@@ -110,8 +121,8 @@ fn handed_wifi() -> Option<(String, Option<String>)> {
 /// Only a USB drive the payload emptied, or one an earlier run left unlabelled.
 fn prepare_usb() -> Res<usb::Drive> {
     let s = usb::find()?;
-    let (t, l) = blkid(&s.part)?;
-    if !unfinished(&t, &l) {
+    let (t, l) = fs_on(&s.part);
+    if !unfinished(t, &l) {
         return Err(format!("{} has a {t} file system labelled '{l}'; not touching it", s.part));
     }
     log(&format!("installing to {}", s.part));
@@ -129,60 +140,73 @@ fn load_modules() {
     }
 }
 
-fn tag(blkid: &str, name: &str) -> String {
-    blkid.split_once(&format!(" {name}=\"")).and_then(|(_, v)| v.split('"').next()).unwrap_or("").to_string()
-}
-
-fn prepare_disk(image: &str, composefs: bool) -> Res {
-    let disk = disk_path();
-    let part = format!("{disk}p1");
-    if !wait_for(10, || Path::new(&disk).exists()) {
+fn prepare_disk(image: &str, backend: Backend) -> Res {
+    let (disk, part) = (disk_path()?, m2::part(1)?);
+    if !wait_for(DEVICE_WAIT, || Path::new(&disk).exists()) {
         return Err(format!("no M.2 SSD ({disk})"));
     }
     if part_name(&part).is_none_or(|n| n != M2_ROOT) {
         log("the M.2 SSD has no Linux partition yet.");
         log(&format!("It will be ERASED for {image}: games and apps PS5 OS keeps on it too."));
-        for s in (5..=30).rev().step_by(5) {
-            log(&format!("erasing in {s} s; turn the PS5 off to keep the SSD as it is"));
-            sleep(Duration::from_secs(5));
+        let mut left = ERASE_DELAY;
+        while !left.is_zero() {
+            log(&format!("erasing in {} s; turn the PS5 off to keep the SSD as it is", left.as_secs()));
+            sleep(ERASE_NOTICE);
+            left = left.saturating_sub(ERASE_NOTICE);
         }
         init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
-        wait_for(10, || Path::new(&part).exists());
+        wait_for(DEVICE_WAIT, || Path::new(&part).exists());
         return Ok(());
     }
-    match blkid(&part)? {
-        (t, l) if unfinished(&t, &l) || (t == "ext4" && l == USB_ROOT) => {
+    match fs_on(&part) {
+        (t, l) if unfinished(t, &l) || (t == EXT4.name && l == USB_ROOT) => {
             log(&format!("{part} holds an install that did not finish; installing again"))
         }
         (t, l) => return Err(format!("{part} has a {t} file system labelled '{l}'; not touching it")),
     }
     // Partitioned before init made an ESP: nothing on it to keep.
-    if composefs && esp().is_err() {
-        log("the M.2 SSD has no ESP for the composefs backend; partitioning it again");
+    if backend.uses_esp() && esp().is_err() {
+        log(&format!("the M.2 SSD has no ESP for the {} backend; partitioning it again", backend.name()));
         init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
-        wait_for(10, || Path::new(&part).exists() && esp().is_ok_and(|e| Path::new(&e).exists()));
+        wait_for(DEVICE_WAIT, || Path::new(&part).exists() && esp().is_ok_and(|e| Path::new(&e).exists()));
     }
     Ok(())
 }
 
 /// Nothing there, or a root without its label yet.
 fn unfinished(t: &str, l: &str) -> bool {
-    l.is_empty() && ["?", "ext4", "btrfs", "xfs"].contains(&t)
+    l.is_empty() && (t == "?" || Filesystem::named(t).is_ok())
 }
 
-/// (TYPE, LABEL), "?" for no TYPE.
-fn blkid(part: &str) -> Res<(String, String)> {
-    let out = Command::new("blkid").arg(part).output().map_err(|e| format!("blkid: {e}"))?;
-    let out = String::from_utf8_lossy(&out.stdout);
-    let t = tag(&out, "TYPE");
-    Ok((if t.is_empty() { "?".into() } else { t }, tag(&out, "LABEL")))
+/// The file system's type and label, "?" for none it knows.
+fn fs_on(part: &str) -> (&'static str, String) {
+    match probe(Path::new(part)) {
+        Some(f) => (f.kind, f.label),
+        None => (other_signature(part).unwrap_or("?"), String::new()),
+    }
+}
+
+/// Data the probe does not know as a file system but that is someone's: (offset, magic, blkid's name).
+const OTHER_SIGNATURES: [(usize, &[u8], &str); 6] = [
+    (0, b"LUKS\xba\xbe", "crypto_LUKS"),
+    (0, b"SKUL\xba\xbe", "crypto_LUKS"),
+    (0, b"LABELONE", "LVM2_member"),
+    (512, b"LABELONE", "LVM2_member"),
+    (4086, b"SWAPSPACE2", "swap"),
+    (4086, b"SWAP-SPACE", "swap"),
+];
+
+fn other_signature(part: &str) -> Option<&'static str> {
+    let mut b = vec![0; 4096];
+    File::open(part).ok()?.read_exact(&mut b).ok()?;
+    OTHER_SIGNATURES.iter().find(|(at, magic, _)| b[*at..].starts_with(magic)).map(|s| s.2)
 }
 
 /// The kernel's log, as dmesg shows it.
 fn kernel_log() -> String {
-    let size = unsafe { libc::klogctl(10, std::ptr::null_mut(), 0) }.max(0) as usize;
+    let size = unsafe { libc::klogctl(SYSLOG_ACTION_SIZE_BUFFER, std::ptr::null_mut(), 0) }.max(0) as usize;
     let mut b = vec![0u8; size];
-    let n = unsafe { libc::klogctl(3, b.as_mut_ptr().cast(), size as _) }.max(0) as usize;
+    let n = unsafe { libc::klogctl(SYSLOG_ACTION_READ_ALL, b.as_mut_ptr().cast(), size as _) }.max(0) as usize;
     let log = String::from_utf8_lossy(&b[..n]);
     // Each line starts with its level, as <6>.
     let lines = log.lines().map(|l| l.strip_prefix('<').and_then(|l| l.split_once('>')).map_or(l, |(_, l)| l));
@@ -202,7 +226,7 @@ fn page(path: &str) -> (&'static str, Vec<u8>) {
         "/wpa.txt" => ("text/plain", text(WPA_LOG).into_bytes()),
         "/kernel.txt" => ("text/plain", kernel_log().into_bytes()),
         _ => {
-            let (last, kernel) = (tail(&text(LOG), 80), tail(&kernel_log(), 30));
+            let (last, kernel) = (tail(&text(LOG), PAGE_LOG_LINES), tail(&kernel_log(), PAGE_KERNEL_LINES));
             let cancel = match installers().is_empty() {
                 true => "",
                 false => "<button formaction=\"cancel\">Cancel the install</button> ",
@@ -288,8 +312,8 @@ fn reboot() {
 pub fn serve_log() -> Res {
     let l = TcpListener::bind(("0.0.0.0", PORT)).map_err(|e| format!("port {PORT}: {e}"))?;
     for mut s in l.incoming().flatten() {
-        let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
-        let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
+        let _ = s.set_read_timeout(Some(CLIENT_TIMEOUT));
+        let _ = s.set_write_timeout(Some(CLIENT_TIMEOUT));
         let mut line = String::new();
         if BufReader::new(&s).read_line(&mut line).is_err() {
             continue;
@@ -312,16 +336,4 @@ pub fn serve_log() -> Res {
         let _ = s.write_all(head.as_bytes()).and_then(|_| s.write_all(&body));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn blkid() {
-        let out = "/dev/nvme0n1p1: LABEL=\"ps5root\" UUID=\"1-2\" TYPE=\"ext4\"\n";
-        assert_eq!((tag(out, "TYPE"), tag(out, "LABEL")), ("ext4".into(), "ps5root".into()));
-        assert_eq!(tag("", "TYPE"), "");
-    }
 }

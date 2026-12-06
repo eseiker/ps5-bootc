@@ -1,7 +1,6 @@
 name: boot
 
-# ghcr.io/<owner>/ps5-boot (:latest, :pr-<n>, :<kernel_tag> from a dispatch): boot files only, for the payload's "Update boot files".
-# ghcr.io/<owner>/ps5-install-runtime (:latest, :<key>, :pr-<n>): what ps5-bootc-install runs bootc install in.
+# ps5-boot (the boot files, for the payload) and ps5-install-runtime (what ps5-bootc-install runs bootc install in).
 
 on:
   push:
@@ -26,7 +25,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 # A cancelled check is a red X on its commit, so main queues (only the newest waiting run is kept) instead of cancelling.
 concurrency:
@@ -47,20 +45,24 @@ jobs:
       needs.changes.outputs.run == 'true' &&
       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Tags
         id: tags
         env:
           KERNEL_TAG: ${{ inputs.kernel_tag }}
+          PR: ${{ github.event.number }}
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           kernel="ghcr.io/$owner/ps5-kernel@$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/$owner/ps5-kernel:${KERNEL_TAG:-latest}")"
           # shellcheck disable=SC2046 # one path per word
           key="$( (echo "$kernel"; cat $(find stage1 crates Cargo.toml Cargo.lock disk/cmdline.txt disk/vram.txt -type f | sort)) | sha256sum | cut -c1-12)"
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            tags="pr-${{ github.event.number }}"
+            tags="pr-$PR"
           elif [ -n "$KERNEL_TAG" ]; then
             tags="$KERNEL_TAG"
           else
@@ -71,7 +73,7 @@ jobs:
           echo "image=ghcr.io/$owner/ps5-boot" >> "$GITHUB_OUTPUT"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         if: steps.tags.outputs.tags != ''
         with:
           path: work/stage1-cache
@@ -102,8 +104,9 @@ jobs:
         env:
           IMAGE: ${{ steps.tags.outputs.image }}
           TAGS: ${{ steps.tags.outputs.tags }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for t in $TAGS; do
             sudo podman artifact add "$IMAGE:$t" out/bzImage out/initrd.img out/install.img out/uboot-shim out/psboot.efi out/cmdline.txt out/vram.txt
             sudo podman artifact push "$IMAGE:$t"
@@ -126,14 +129,20 @@ jobs:
       needs.changes.outputs.run == 'true' &&
       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
     outputs:
       ref: ${{ steps.r.outputs.ref }}
       built: ${{ steps.r.outputs.built }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Build and push unless main has it
         id: r
+        env:
+          PR: ${{ github.event.number }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-install-runtime"
           dir=stage1/installer/runtime
@@ -143,7 +152,7 @@ jobs:
           have="$(skopeo inspect --raw "docker://$image:$key" 2>/dev/null || true)"
           tags=
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            [ -n "$have" ] || tags="pr-${{ github.event.number }}"
+            [ -n "$have" ] || tags="pr-$PR"
           elif [ -z "$have" ] || [ "$have" != "$(skopeo inspect --raw "docker://$image:latest" 2>/dev/null)" ]; then
             tags="$key latest"
           fi
@@ -154,7 +163,7 @@ jobs:
           sudo podman export "$cid" | zstd -q -T0 -19 -o runtime.tar.zst
           sudo podman rm -f "$cid" >/dev/null
           ls -l runtime.tar.zst
-          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for t in $tags; do
             sudo podman artifact add "$image:$t" runtime.tar.zst
             sudo podman artifact push "$image:$t"
@@ -176,17 +185,21 @@ jobs:
     if: github.event_name == 'pull_request' || needs.runtime.outputs.built == 'true'
     name: install (${{ matrix.backend }})
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
         backend: [ostree, composefs, migrate]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: bootc install from the runtime, to btrfs on ostree or ext4 on composefs, or the M.2 migration
         env:
           BACKEND: ${{ matrix.backend }}
           RUNTIME: ${{ needs.runtime.outputs.ref }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq btrfs-progs attr dosfstools >/dev/null
           PS5_BOOTC_REPO="$GITHUB_REPOSITORY" cargo build --quiet --release --locked -p ps5-bootc-install
@@ -195,7 +208,7 @@ jobs:
           if ! skopeo inspect --raw "docker://$image" >/dev/null 2>&1; then
             printf 'FROM quay.io/fedora/fedora-bootc:45\nRUN dnf -y install systemd-boot-unsigned && dnf clean all\n' |
               sudo podman build -q -t "$image" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -f - .
-            echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+            echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
             sudo podman push "$image"
           fi
           sudo env PS5_BOOTC_INSTALL_RUNTIME="$RUNTIME" bash tests/bootc-test.sh target/release/ps5-bootc-install "$BACKEND" "$image"
@@ -206,6 +219,8 @@ jobs:
     needs: [changes, boot, runtime, install]
     runs-on: ubuntu-26.04
     steps:
-      - run: |
-          echo "${{ join(needs.*.result, ' ') }}"
-          ! grep -qE 'failure|cancelled' <<<"${{ join(needs.*.result, ' ') }}"
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          ! grep -qE 'failure|cancelled' <<<"$RESULTS"

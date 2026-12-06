@@ -30,6 +30,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  # What the payload is built from. on.push.paths and the changes job list them too: they cannot read env.
+  PAYLOAD_PATHS: payload crates/ps5-bootc-common crates/ps5-bootc-registry .github/images.json .github/workflows/loader.yml
   UPSTREAM: ps5-linux/ps5-linux-loader
   SDK_REPO: ps5-payload-dev/sdk
   GH_TOKEN: ${{ github.token }}
@@ -68,10 +70,11 @@ jobs:
           sha="$(git -C loader rev-parse HEAD)"
           # --long: v2.6-0-g<sha> on a tag, so the commit count always comes before the hash.
           version="$(git -C loader describe --tags --long --always)-ps5-bootc.$GITHUB_RUN_NUMBER"
-          rsha="$(git -C self log -1 --format=%H -- payload crates/ps5-bootc-common crates/ps5-bootc-registry .github/images.json .github/workflows/loader.yml)"
+          read -ra paths <<<"$PAYLOAD_PATHS"
+          rsha="$(git -C self log -1 --format=%H -- "${paths[@]}")"
           # Cargo.toml's version + this workflow's run: a new loader, built in, makes a new run.
           rversion="$(sed -n 's/^version = "\(.*\)"/\1/p' self/payload/Cargo.toml | head -1)+$GITHUB_RUN_NUMBER-g${rsha:0:7}"
-          rdate="$( { git -C self log -1 --format=%cs -- payload crates/ps5-bootc-common crates/ps5-bootc-registry .github/images.json; git -C loader log -1 --format=%cs; } | sort | tail -1)"
+          rdate="$( { git -C self log -1 --format=%cs -- "${paths[@]}"; git -C loader log -1 --format=%cs; } | sort | tail -1)"
           sdk="$SDK"
           [ -n "$sdk" ] || sdk="$(gh release view -R "$SDK_REPO" --json tagName -q .tagName)"
           [ -n "$sdk" ]

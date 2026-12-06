@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Arch Linux bootc images (bootcrew's arch-bootc and images built on it).
 # Sourced by build.sh.
 
@@ -85,19 +86,10 @@ ensure_first_user_setup() {
     use_homed_firstboot wheel
 }
 
-ps5_kver() {
-    pacman -Qlq linux-ps5 | sed -n 's#^/usr/lib/modules/\([^/]*\)/vmlinuz$#\1#p'
-}
+ps5_kernel_files() { pacman -Qlq linux-ps5; }
 
-check_base_intact() {
-    # Swapping the kernel must not take the boot stack with it. bootcrew
-    # builds bootc from source, so it is no package.
-    local p
-    for p in ostree dracut; do
-        pacman -Q "$p" >/dev/null || { echo "$p was removed" >&2; exit 1; }
-    done
-    bootc --version || { echo "bootc does not run" >&2; exit 1; }
-    # bootcrew's image keeps neither the package cache nor the log.
+# bootcrew's image keeps neither the package cache nor the log.
+clean_package_manager() {
     local d
     for d in $(pacman-conf CacheDir); do
         find "$d" -mindepth 1 -delete

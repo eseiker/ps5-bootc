@@ -1,9 +1,13 @@
 //! What stage-1, the installer and the payload agree on.
+pub mod backend;
 pub mod cmdline;
 pub mod conf;
 pub mod entries;
+pub mod filesystem;
 pub mod gpt;
 pub mod kmod;
+pub mod mounts;
+pub mod origin;
 pub use psboot_blk::probe;
 pub mod root;
 pub mod udev;
@@ -11,6 +15,27 @@ pub mod udev;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
+
+/// Sony's Salina, the PS5's south bridge, is on the PCI bus.
+pub fn is_ps5() -> bool {
+    const SALINA: (&str, &str) = ("0x104d", "0x9107");
+    let read = |d: &Path, f: &str| fs::read_to_string(d.join(f)).unwrap_or_default().trim().to_string();
+    let devices = fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten();
+    devices.map(|d| d.path()).any(|d| (read(&d, "vendor").as_str(), read(&d, "device").as_str()) == SALINA)
+}
+
+/// The path of a disk's partition n: the kernel puts a p between a name ending in a digit and n.
+pub fn part_path(disk: &str, n: u32) -> String {
+    match disk.ends_with(|c: char| c.is_ascii_digit()) {
+        true => format!("{disk}p{n}"),
+        false => format!("{disk}{n}"),
+    }
+}
+
+/// The kernel's name for a block device, as in /sys/class/block: `nvme0n1p1` for `/dev/disk/by-label/x`.
+pub fn dev_name(path: impl AsRef<Path>) -> Option<String> {
+    Some(fs::canonicalize(path).ok()?.file_name()?.to_string_lossy().into_owned())
+}
 
 /// Writes `path` through `<path>.new`: a reader finds the old file or the new one.
 pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
@@ -26,4 +51,13 @@ pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(&tmp);
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn part_path() {
+        assert_eq!(super::part_path("/dev/nvme0n1", 2), "/dev/nvme0n1p2");
+        assert_eq!(super::part_path("/dev/sda", 1), "/dev/sda1");
+    }
 }

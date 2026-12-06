@@ -1,9 +1,10 @@
 //! The M.2 SSD: its partition table (init) and an install onto it.
+use crate::config::{Fat, config};
 use crate::root::{Root, write_root};
-use crate::{BLKRRPART, Dev, Res, boot_files, confirm, env, log, mounted, open, set_root_arg, sysfs};
-use ps5_bootc_common::cmdline;
+use crate::{BLKRRPART, Dev, Res, boot_files, confirm, log, mounted, open, set_root_arg, sysfs};
 use ps5_bootc_common::gpt::{self, crc32, put};
 use ps5_bootc_common::root::{M2_ESP, M2_ROOT};
+use ps5_bootc_common::{cmdline, dev_name, is_ps5, part_path};
 use ps5_bootc_registry::{find, find_layer, ghcr};
 use serde_json::Value;
 use std::fs::{self, File};
@@ -20,13 +21,23 @@ const ENTRIES: u64 = 32;
 const ENTRY_SECTORS: u64 = ENTRIES * 128 / 512;
 /// The ESP after the root, for the composefs backend's kernels and entries.
 const ESP_SECTORS: u64 = 2048 * 1024;
+const PS5_DISK: &str = "/dev/nvme0n1";
 
-pub fn disk_path() -> String {
-    env("PS5_BOOTC_INSTALL_DISK").unwrap_or_else(|| "/dev/nvme0n1".into())
+/// The M.2 SSD, unless one is named: on a PS5 only, where it is the one NVMe disk.
+pub fn disk_path() -> Res<String> {
+    match &config().disk {
+        Some(d) => Ok(d.clone()),
+        None if is_ps5() => Ok(PS5_DISK.into()),
+        None => Err("this is not a PS5: name the disk with --disk".into()),
+    }
+}
+
+pub fn part(n: u32) -> Res<String> {
+    Ok(part_path(&disk_path()?, n))
 }
 
 pub fn open_disk(write: bool) -> Res<(Dev, u64)> {
-    let path = disk_path();
+    let path = disk_path()?;
     let d = open(&path, "is the M.2 SSD in?", write)?;
     if d.block && sysfs(&path, "queue/logical_block_size").as_deref() != Some("512") {
         return Err(format!("{path} does not have 512-byte sectors"));
@@ -77,7 +88,7 @@ pub struct Part {
 
 /// The GPT the PS5 kernel reads, at LBA 65537 and its backup at the end, as m2_init writes it.
 pub fn write_table(d: &Dev, last_lba: u64, parts: &[Part], disk_guid: [u8; 16]) -> Res {
-    let path = disk_path();
+    let path = disk_path()?;
     let (first, last) = (MBR_LBA + 1 + ENTRY_SECTORS + 1, last_lba - ENTRY_SECTORS - 1);
     let mut entries = vec![0; (ENTRIES * 128) as usize];
     for (i, p) in parts.iter().enumerate() {
@@ -110,10 +121,10 @@ pub fn write_table(d: &Dev, last_lba: u64, parts: &[Part], disk_guid: [u8; 16]) 
     };
     // Protective MBR as m2_init writes it.
     let mut mbr = vec![0; 512];
-    mbr[446 + 4] = 0xee;
-    put(&mut mbr, 446 + 8, MBR_LBA + 1, 4);
-    put(&mut mbr, 446 + 12, (last_lba - MBR_LBA).min(u32::MAX as u64), 4);
-    mbr[510..].copy_from_slice(&[0x55, 0xaa]);
+    mbr[gpt::MBR_TYPE] = gpt::MBR_PROTECTIVE;
+    put(&mut mbr, gpt::MBR_FIRST_LBA, MBR_LBA + 1, 4);
+    put(&mut mbr, gpt::MBR_SECTORS, (last_lba - MBR_LBA).min(u32::MAX as u64), 4);
+    mbr[510..].copy_from_slice(&gpt::MBR_SIGNATURE);
 
     let w = |buf: &[u8], lba: u64| d.f.write_all_at(buf, lba * 512).map_err(|e| format!("{path}: write: {e}"));
     // Backup first, so the primary header only points at a finished table.
@@ -126,7 +137,7 @@ pub fn write_table(d: &Dev, last_lba: u64, parts: &[Part], disk_guid: [u8; 16]) 
 }
 
 pub fn init(yes: bool) -> Res {
-    let path = disk_path();
+    let path = disk_path()?;
     let (d, last_lba) = open_disk(true)?;
     // Never formatted by PS5 OS: it would ask to, erasing this.
     if zeros(&d.f, 0, MBR_LBA * 512)? && zeros(&d.f, (last_lba + 1) * 512, TAIL * 512)? {
@@ -142,8 +153,7 @@ pub fn init(yes: bool) -> Res {
         Part { kind: gpt::guid_bytes(gpt::ROOT_X86_64), guid: guid()?, first: start, last: end, name: M2_ROOT },
         Part { kind: gpt::guid_bytes(gpt::ESP), guid: guid()?, first: end + 1, last: esp_end, name: M2_ESP },
     ];
-    // As init made it before the ESP: for the migration's test.
-    if env("PS5_BOOTC_INSTALL_ESP").as_deref() == Some("0") {
+    if !config().init_esp {
         parts.truncate(1);
         parts[0].last = esp_end;
     }
@@ -155,9 +165,8 @@ pub fn init(yes: bool) -> Res {
             log("the kernel did not re-read the partition table; reboot before installing");
         }
     }
-    log("done. Now boot PS5 OS once and check that it does not ask to format the M.2 SSD");
-    log("(if it does, do not format: the SSD is not usable this way). Then boot Linux");
-    log("from the USB drive again and run: sudo ps5-bootc-install install");
+    log("done: start PS5 OS once; if it asks to format the M.2 SSD, do not, the SSD cannot be used this way");
+    log("then start Linux from the USB drive again and run: sudo ps5-bootc-install install");
     Ok(())
 }
 
@@ -176,11 +185,11 @@ fn followed_image() -> Res<String> {
 
 /// The ESP init makes, for the composefs backend's kernels and entries.
 pub fn esp() -> Res<String> {
-    let disk = disk_path();
+    let disk = disk_path()?;
     gpt::table(Path::new(&disk), 512)
         .iter()
         .find(|e| e.kind == gpt::ESP && e.name == M2_ESP)
-        .map(|e| format!("{disk}p{}", e.n))
+        .map(|e| part_path(&disk, e.n))
         .ok_or_else(|| {
             format!("{disk} has no ESP for the composefs backend; init makes one (and erases the SSD): sudo ps5-bootc-install init")
         })
@@ -188,14 +197,14 @@ pub fn esp() -> Res<String> {
 
 /// The partition's GPT name: the PS5 kernel's, else ours (a test's disk).
 pub fn part_name(part: &str) -> Option<String> {
-    let name = fs::canonicalize(part).ok()?.file_name()?.to_string_lossy().into_owned();
+    let name = dev_name(part)?;
     sysfs(part, "uevent").and_then(|u| u.lines().find_map(|l| l.strip_prefix("PARTNAME=").map(str::to_string))).or_else(
         || ps5_bootc_common::udev::props(&name).into_iter().find(|(k, _)| k == "ID_PART_ENTRY_NAME").map(|p| p.1),
     )
 }
 
-pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
-    let (fs, runtime) = (root.fs, &root.runtime);
+pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root, fat: &Fat) -> Res {
+    let runtime = &root.runtime;
     let image = match image {
         Some(i) => i.to_string(),
         None => followed_image()?,
@@ -209,11 +218,11 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
         }
         return Ok(());
     }
-    let (part, esp) = match env("PS5_BOOTC_INSTALL_PART") {
+    let (part, esp) = match config().part.clone() {
         Some(p) => (p, None),
         None => {
             open_disk(false)?;
-            (format!("{}p1", disk_path()), if root.composefs { Some(esp()?) } else { None })
+            (part(1)?, if root.backend.uses_esp() { Some(esp()?) } else { None })
         }
     };
     if fs::metadata(&part).is_ok_and(|m| m.file_type().is_block_device())
@@ -224,20 +233,23 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
         ));
     }
     let p = open(&part, "run: sudo ps5-bootc-install init", true)?;
-    let efi = env("PS5_BOOTC_INSTALL_EFI").unwrap_or_else(|| "/boot/efi".into());
-    let efi = (efi != "none").then_some(efi);
-    let kver = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_string();
-    let kdir = PathBuf::from(env("PS5_BOOTC_INSTALL_MODULES").unwrap_or_else(|| format!("/usr/lib/modules/{kver}")));
-    if let Some(efi) = &efi {
-        if env("PS5_BOOTC_INSTALL_EFI").is_none() && !mounted(efi) {
-            return Err(format!("the FAT partition is not mounted at {efi}"));
+    let efi = match fat {
+        Fat::Mounted(d) if !mounted(d) => {
+            return Err(format!("the FAT partition is not mounted at {}", d.display()));
         }
+        Fat::Mounted(d) | Fat::Dir(d) => Some(d),
+        Fat::None => None,
+    };
+    let kver = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_string();
+    let kdir = config().modules.clone().unwrap_or_else(|| PathBuf::from(format!("/usr/lib/modules/{kver}")));
+    if efi.is_some() {
         // Stage-1 runs the FAT's kernel, and it has to see the SSD.
         let config = fs::read_to_string(kdir.join("config")).unwrap_or_default();
         let builtin = |o: &str| config.lines().any(|l| l == format!("CONFIG_{o}=y"));
-        if !builtin("BLK_DEV_NVME") || (fs != "ext4" && !builtin(&format!("{}_FS", fs.to_uppercase()))) {
+        if !builtin("BLK_DEV_NVME") || root.fs.kconfig.is_some_and(|o| !builtin(o)) {
             return Err(format!(
-                "kernel {kver} has NVMe or {fs} as a module, stage-1 could not boot the SSD. Update first: sudo bootc upgrade, reboot"
+                "kernel {kver} has NVMe or {} as a module, stage-1 could not boot the SSD. Update first: sudo bootc upgrade, reboot",
+                root.fs.name
             ));
         }
     }
@@ -248,15 +260,13 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
     };
 
     log(&format!("FAT partition: kernel and stage-1 of {kver}, {}=LABEL={}", cmdline::ROOT, root.label));
-    let efi = Path::new(&efi);
-    let stage1 = env("PS5_BOOTC_INSTALL_STAGE1").unwrap_or_else(|| "/usr/lib/ps5-boot/stage1.img".into());
-    boot_files(efi, &kdir.join("vmlinuz"), Path::new(&stage1))?;
+    boot_files(efi, &kdir.join("vmlinuz"), &config().stage1)?;
     let line = set_root_arg(efi, &root.label)?;
     unsafe { libc::sync() };
     println!("{line}");
-    log("done. Reboot to start from the M.2 SSD. To start from the USB drive again, remove");
-    log(&format!("{}=LABEL={} from cmdline.txt on the FAT partition.", cmdline::ROOT, root.label));
-    log("To start without the USB drive: boot from the SSD once with the USB drive in, then run");
-    log("the ps5-bootc payload's \"Keep the Linux on the M.2 SSD\" in PS5 OS and take the USB drive out.");
+    log("done: reboot to start from the M.2 SSD");
+    let arg = format!("{}=LABEL={}", cmdline::ROOT, root.label);
+    log(&format!("to start from the USB drive again, remove {arg} from cmdline.txt on the FAT partition"));
+    log("to start without it, start from the SSD once, then run the payload's \"Keep the Linux on the M.2 SSD\"");
     Ok(())
 }
