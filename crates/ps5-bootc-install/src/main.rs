@@ -13,7 +13,7 @@ use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::filesystem::BTRFS;
 use ps5_bootc_common::mounts::mount_points;
 use ps5_bootc_common::root::{INSTALLER, M2_ROOT};
-use ps5_bootc_common::{cmdline, dev_name, replace};
+use ps5_bootc_common::{UKI, cmdline, dev_name, initrd_in, replace};
 use ps5_bootc_registry::{disk, find_layer, ghcr};
 use root::Root;
 use std::fs::{self, File, OpenOptions};
@@ -279,45 +279,40 @@ fn me() -> std::path::PathBuf {
     std::env::current_exe().unwrap_or_else(|_| Path::new("/").join(INSTALLER))
 }
 
-const BOOT_FILES: [&str; 2] = ["bzImage", "initrd.img"];
-
-/// The loader's bzImage and initrd.img: the kernel and stage-1, or, when uboot-shim and psboot-stub.efi are
-/// beside stage-1, U-Boot and a UKI of the two, so that the OS starts on UEFI.
-fn built(kernel: &Path, stage1: &Path) -> Res<[Vec<u8>; 2]> {
+/// The loader's bzImage and its initrd, by name: the kernel and stage-1 as initrd.img, or, when uboot-shim and
+/// psboot-stub.efi are beside stage-1, U-Boot and a UKI of the two as EFI/BOOT/BOOTX64.EFI, so that the OS starts
+/// on UEFI.
+fn built(kernel: &Path, stage1: &Path) -> Res<[(&'static str, Vec<u8>); 2]> {
     let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
     let (shim, stub) = (stage1.with_file_name("uboot-shim"), stage1.with_file_name("psboot-stub.efi"));
     if !(shim.is_file() && stub.is_file()) {
-        return Ok([read(kernel)?, read(stage1)?]);
+        return Ok([("bzImage", read(kernel)?), ("initrd.img", read(stage1)?)]);
     }
     let (initrd, linux) = (read(stage1)?, read(kernel)?);
     let uki = psboot_core::uki::build(&read(&stub)?, &[(".initrd", &initrd), (".linux", &linux)])
         .map_err(|e| format!("{}: {e}", stub.display()))?;
-    Ok([read(&shim)?, uki])
+    Ok([("bzImage", read(&shim)?), (UKI, uki)])
 }
 
-/// Writes [`built`] into dir; a file that already holds the same is left alone. With was, only when dir holds
-/// what that kernel and stage-1 make: files put there by hand (a test build) stay.
+/// Writes [`built`] into dir; a file that already holds the same is left alone, and initrd.img goes for the UKI.
+/// With was, only when dir holds what that kernel and stage-1 make: files put there by hand (a test build)
+/// stay.
 fn boot_files(dir: &Path, kernel: &Path, stage1: &Path, was: Option<(&Path, &Path)>) -> Res {
-    if let Some((k, s)) = was
-        && BOOT_FILES.iter().map(|n| fs::read(dir.join(n)).ok()).ne(built(k, s)?.map(Some))
-    {
-        log(&format!("{}: boot files not made from {}; left alone", dir.display(), s.display()));
-        return Ok(());
+    let held = |p: &Path| fs::read(p).ok();
+    if let Some((k, s)) = was {
+        let [(_, bz), (_, rd)] = built(k, s)?;
+        if held(&dir.join("bzImage")) != Some(bz) || held(&initrd_in(dir)) != Some(rd) {
+            log(&format!("{}: boot files not made from {}; left alone", dir.display(), s.display()));
+            return Ok(());
+        }
     }
-    let changed: Vec<_> = BOOT_FILES
-        .iter()
-        .zip(built(kernel, stage1)?)
-        .filter(|(n, f)| fs::read(dir.join(n)).ok().as_ref() != Some(f))
-        .collect();
+    let files = built(kernel, stage1)?;
+    let changed: Vec<_> = files.iter().filter(|(n, f)| held(&dir.join(n)).as_ref() != Some(f)).collect();
     for (name, f) in &changed {
-        File::create(dir.join(format!("{name}.new")))
-            .and_then(|mut o| o.write_all(f).and_then(|_| o.sync_all()))
-            .map_err(|e| format!("{name}: {e}"))?;
+        replace(&dir.join(name), f).map_err(|e| format!("{name}: {e}"))?;
     }
-    for (name, _) in &changed {
-        fs::rename(dir.join(format!("{name}.new")), dir.join(name)).map_err(|e| format!("{name}: {e}"))?;
-    }
-    if !changed.is_empty() {
+    let gone = files[1].0 == UKI && fs::remove_file(dir.join("initrd.img")).is_ok();
+    if !changed.is_empty() || gone {
         File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("{}: {e}", dir.display()))?;
         log(&format!("{}: boot files from {}", dir.display(), stage1.display()));
     }

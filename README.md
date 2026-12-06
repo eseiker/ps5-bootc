@@ -19,8 +19,10 @@ picks a BLS entry and kexecs into it. `ps5boot` is
 roots on LVM and in LUKS volumes, and under Secure Boot boots only kernels
 signed by a key the kernel trusts; its README has the details.
 
-The PS5 has no UEFI, so the FAT's `bzImage` is U-Boot and `initrd.img` a
-UKI of the kernel and stage-1. The OS then has `/sys/firmware/efi`,
+The PS5 has no UEFI, so the FAT's `bzImage` is U-Boot and
+`EFI/BOOT/BOOTX64.EFI` a UKI of the kernel and stage-1 (psboot.efi), where a
+PC's UEFI and `bootctl` look for it; the loader takes it when there is no
+`initrd.img` beside `bzImage` (the installer's). The OS then has `/sys/firmware/efi`,
 `efibootmgr` and EFI variables, kept in `psboot/ubootefi.var` next to the
 entries (`/boot/psboot`, or the top of an ESP mounted as /boot).
 
@@ -34,7 +36,7 @@ deployment first. Executables in `/etc/ps5-bootc/health.d` (or
 `/usr/lib/ps5-bootc/health.d`) run before `boot-complete.target`; one that
 fails keeps the boot from counting as good. Nothing reboots on its own.
 
-Once a boot is good, the FAT's `bzImage` and `initrd.img` are rewritten from
+Once a boot is good, the FAT's `bzImage` and UKI are rewritten from
 the running deployment, as a bootloader update would, when they are the
 previous deployment's. A test build placed there stays, and `/data` is out
 of reach: Linux cannot write it.
@@ -60,7 +62,7 @@ points and clicks. A DualSense works by cable, or by Bluetooth when it is
 paired in the PS5 OS or in Linux.
 
 ```
-p2 FAT  "boot"     bzImage (U-Boot), initrd.img (UKI: kernel + stage-1), cmdline.txt, vram.txt
+p2 FAT  "boot"     bzImage (U-Boot), EFI/BOOT/BOOTX64.EFI (UKI: kernel + stage-1), cmdline.txt, vram.txt
 p1 ext4 "ps5root"  bootc root (btrfs or xfs when the installer made it)
 ```
 

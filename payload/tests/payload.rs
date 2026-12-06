@@ -685,9 +685,10 @@ fn updating_the_boot_files() {
     }
     assert!(payload.job("boot-files", r#"{"ref":"pr-7"}"#));
     assert!(ps5.manifest("pr-7"));
-    for (f, to) in [("uboot-shim", "bzImage"), ("psboot.efi", "initrd.img"), ("install.img", "install.img")] {
+    for (f, to) in [("uboot-shim", "bzImage"), ("psboot.efi", "EFI/BOOT/BOOTX64.EFI"), ("install.img", "install.img")] {
         assert!(read(&p(&format!("boot/{f}"))) == read(&p(&format!("fs/mnt/usb0/{to}"))), "{f}");
     }
+    assert!(!p("fs/mnt/usb0/initrd.img").exists(), "initrd.img would win over the UKI");
     assert!(read(&p("in/cmdline.txt")) == read(&p("fs/mnt/usb0/cmdline.txt")));
     assert!(read(&p("boot/bzImage")) == read(&p("fs/data/ps5-linux/bzImage")));
     assert!(has(&ps5.installer_conf("boot/install.img"), "dryrun=1"));
