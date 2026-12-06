@@ -3,6 +3,7 @@ use crate::config::{CMDLINE_BUF, CPIO_BUF, DATA_DIR_BUF, ELF_LOADER, RETRY_WAIT,
 use crate::settings::{data_dir, data_dir_str};
 use crate::{compat, databoot, disk, handoff, log, ps5os, registry, site};
 use ps5_bootc_common::cmdline;
+use sha2::Digest;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 
@@ -81,9 +82,30 @@ impl Once {
     }
 }
 
+/// The sha256 of the loader on the site, from the build that published it.
+fn pinned() -> Option<String> {
+    let sum = option_env!("PS5_BOOTC_LOADER_SHA256").map(str::to_string);
+    #[cfg(not(target_vendor = "sie"))]
+    let sum = sum.or_else(|| std::env::var("PS5_BOOTC_LOADER_SHA256").ok());
+    sum
+}
+
+/// The loader from the site, if it is the one this payload was built with.
+fn download() -> Result<Vec<u8>, String> {
+    let want = pinned().ok_or("this payload has no ps5-linux-loader built in, nor its sha256 to check a download")?;
+    let elf = registry::get_bytes(&site("ps5-linux-loader.elf"))?;
+    let got = format!("{:x}", sha2::Sha256::digest(&elf));
+    if got != want {
+        return Err(format!(
+            "the downloaded ps5-linux-loader is not the one this payload was built for (sha256 {got})"
+        ));
+    }
+    Ok(elf)
+}
+
 fn loader() -> Result<Vec<u8>, String> {
     let elf = if LOADER.is_empty() {
-        registry::get_bytes(&site("ps5-linux-loader.elf"))?
+        download()?
     } else {
         let mut elf = vec![];
         ruzstd::decoding::StreamingDecoder::new(LOADER)

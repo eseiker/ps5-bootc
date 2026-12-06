@@ -129,6 +129,7 @@ jobs:
           done
           make -C loader
           PS5_BOOTC_REPO="$GITHUB_REPOSITORY" PS5_BOOTC_VERSION="$RVERSION" PS5_BOOTC_LOADER="$PWD/loader/bin/ps5-linux-loader.elf" \
+            PS5_BOOTC_LOADER_SHA256="$(sha256sum loader/bin/ps5-linux-loader.elf | cut -d' ' -f1)" \
             PS5_LINUX_LOADER_SRC="$PWD/loader" \
             self/payload/build.sh
           mkdir site

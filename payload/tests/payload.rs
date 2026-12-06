@@ -378,6 +378,7 @@ fn payload() {
     assert_eq!(json("status")["install"]["dryrun"], true);
     assert!(!job(&w, "linux", "{}"));
     assert!(log(&w).contains("installer settings from /data/ps5-bootc.conf"));
+    assert!(log(&w).contains("nor its sha256"), "no loader to check a download against");
     let conf = settings("boot/install.img");
     assert!(has(&conf, "dryrun=1") && !conf.contains("wifi_"));
     let ino = || std::os::unix::fs::MetadataExt::ino(&fs::metadata(p("fs/data/ps5-linux/initrd.img")).unwrap());
@@ -431,6 +432,10 @@ fn payload() {
     elf.resize(elf.len() + 64 * 1024, 0);
     elf.extend(b"rest");
     reg.with(|s| s.loader = elf.clone());
+    // The loader's sha256 as the build that published it would have it built in.
+    let sum = |b: &[u8]| format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(b));
+    drop(payload);
+    let payload = serve(&w, Some(&reg.url), &[("PS5_BOOTC_LOADER_SHA256", &sum(&elf))]);
     let loader = std::net::TcpListener::bind("127.0.0.1:9021").unwrap();
     let sent = |body: &str| {
         assert!(job(&w, "linux", body), "{body}");
@@ -510,7 +515,11 @@ fn payload() {
         .header("Content-Type", "application/json")
         .send(r#"{"entry":"2 init=/bin/sh"}"#);
     assert!(matches!(bad, Err(ureq::Error::StatusCode(400))));
-    reg.with(|s| s.loader = old_loader);
+    reg.with(|s| s.loader = old_loader.clone());
+    assert!(!job(&w, "linux", r#"{"entry":"2"}"#));
+    assert!(log(&w).contains("not the one this payload was built for"));
+    drop(payload);
+    let payload = serve(&w, Some(&reg.url), &[("PS5_BOOTC_LOADER_SHA256", &sum(&old_loader))]);
     assert!(!job(&w, "linux", r#"{"entry":"2"}"#));
     assert!(log(&w).contains("cannot take kernel arguments for one start"));
     fs::remove_dir_all(p("fs/mnt/usb0")).unwrap();

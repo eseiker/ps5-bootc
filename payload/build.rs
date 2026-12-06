@@ -1,4 +1,5 @@
-// Without PS5_BOOTC_LOADER the payload downloads the loader when it starts Linux.
+// Without PS5_BOOTC_LOADER the payload downloads the loader when it starts Linux, and runs it only if its
+// sha256 is PS5_BOOTC_LOADER_SHA256.
 // For the PS5, ps5-linux-loader's offsets and dumps from PS5_LINUX_LOADER_SRC are linked in.
 use std::path::Path;
 use std::process::Command;
@@ -14,6 +15,11 @@ fn main() {
         ruzstd::encoding::compress_to_vec(&elf[..], ruzstd::encoding::CompressionLevel::Fastest)
     });
     fs::write(out.join("ps5-linux-loader.elf.zst"), zst).unwrap();
+    println!("cargo:rerun-if-env-changed=PS5_BOOTC_LOADER_SHA256");
+    if let Ok(sum) = env::var("PS5_BOOTC_LOADER_SHA256") {
+        assert!(sum.len() == 64 && sum.bytes().all(|c| c.is_ascii_hexdigit()), "PS5_BOOTC_LOADER_SHA256: {sum}");
+        println!("cargo:rustc-env=PS5_BOOTC_LOADER_SHA256={}", sum.to_ascii_lowercase());
+    }
     if env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("sie") {
         upstream(out);
     }

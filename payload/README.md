@@ -11,6 +11,7 @@ Settings live in `/data/ps5-bootc.conf`: `image=`, `boot=`, `dryrun=1`, `wifi_ss
 `filesystem=`, `backend=`, `label=`, `data_dir=` (under `/data/`).
 
 Build (Rust nightly, [ps5-rust](https://github.com/neokuze/ps5-rust) pinned by `deps.sh`, ps5-payload-sdk):
-`PS5_BOOTC_LOADER=ps5-linux-loader.elf ./build.sh`; without it the payload downloads the loader.
+`PS5_BOOTC_LOADER=ps5-linux-loader.elf ./build.sh`; without it the payload downloads the loader from Pages and runs it
+only if its sha256 is `PS5_BOOTC_LOADER_SHA256` at build time.
 
 Test on a Linux host: `./deps.sh && cargo test` (needs `cpio`, `zstd`, `mke2fs`, `sfdisk`, `mkfs.vfat`, `mcopy`).
