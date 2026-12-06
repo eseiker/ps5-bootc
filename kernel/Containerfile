@@ -1,4 +1,5 @@
 # /rpm and /alt from rpm.sh, /pacman from pacman.sh, /deb from deb.sh: the
-# same files for each family's package manager (build/family-*.sh).
+# same files for each family's package manager (build/family-*.sh). kernel.yml also packs
+# the compiled kernel's staging tree with it (ps5-kernel-build).
 FROM scratch
 COPY . /
