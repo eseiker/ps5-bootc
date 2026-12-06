@@ -330,7 +330,8 @@ fn payload() {
 
     eprintln!("=== boot files and the installer from ps5-boot ===");
     fs::remove_dir_all(p("fs/mnt/usb0")).unwrap();
-    let install = r#"{"install":true}"#;
+    let install = r#"{"install":true,"erase_ok":true}"#;
+    assert_eq!(send("data-boot", br#"{"install":true}"#), 400, "the page did not ask before the M.2 SSD is erased");
     assert!(!job(&w, "data-boot", install));
     eprintln!("=== /data/ps5-bootc.conf: what the page does not set stays ===");
     fs::create_dir_all(p("fs/data")).unwrap();
