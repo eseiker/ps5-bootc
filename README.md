@@ -34,7 +34,8 @@ changes it, `0` turns it off), stage-1 takes one off at each boot, and
 is reached. Three boots that never get there and stage-1 boots the previous
 deployment first. Executables in `/etc/ps5-bootc/health.d` (or
 `/usr/lib/ps5-bootc/health.d`) run before `boot-complete.target`; one that
-fails keeps the boot from counting as good. Nothing reboots on its own.
+fails, or is not done after 90 s, keeps the boot from counting as good.
+Nothing reboots on its own.
 
 Once a boot of the default deployment is good, the FAT's `bzImage` and UKI
 are rewritten from it, as a bootloader update would, when they are the
