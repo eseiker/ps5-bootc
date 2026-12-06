@@ -111,6 +111,14 @@ done
 if [ -f /usr/lib/systemd/system/ublue-os-media-automount.service ]; then
     systemctl disable ublue-os-media-automount.service
 fi
+# Bazzite asks rpm-ostree about the image in every terminal where /ostree is,
+# which a composefs root has too; only ostree boots have /run/ostree-booted.
+motd=/etc/profile.d/verify_motd.sh
+if [ -f "$motd" ]; then
+    sed -i 's|\[ -e "/ostree" \] && \[ -e "/sysroot" \]|[ -e /run/ostree-booted ]|' "$motd"
+    grep -q /run/ostree-booted "$motd" ||
+        echo "::warning::$motd changed: composefs terminals get rpm-ostree errors"
+fi
 
 [ -x /usr/libexec/ps5/ps5boot ] || { echo "no /usr/libexec/ps5/ps5boot" >&2; exit 1; }
 command -v ps5-bootc-install >/dev/null || { echo "no ps5-bootc-install" >&2; exit 1; }
