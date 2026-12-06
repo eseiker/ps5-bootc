@@ -160,7 +160,7 @@ fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), Str
         ));
     }
     let backend = if backend.is_empty() { "ostree" } else { backend };
-    let (settings, ssid) =
+    let settings =
         crate::settings::installer(&format!("image={image}\nfilesystem={fs}\nbackend={backend}\ntarget=usb\n"));
     let conf = crate::databoot::cpio(ps5_bootc_common::conf::INSTALL, settings.as_bytes());
     crate::databoot::write_in(&dir, "bzImage", &[&files["bzImage"]])?;
@@ -173,7 +173,7 @@ fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), Str
     let mut head = PENDING.to_vec();
     head.resize(1 << 20, 0);
     f.write_all_at(&head, 0).and_then(|_| f.sync_all()).map_err(|e| format!("{}: {e}", root.dev.display()))?;
-    let net = ssid.map_or(String::new(), |s| format!(" or in reach of the Wi-Fi {s}"));
+    let net = crate::settings::first_wifi().map_or(String::new(), |s| format!(" or in reach of the Wi-Fi {s}"));
     log(&format!(
         "Start Linux with the ethernet cable in{net}: it installs {image} on the USB drive as {fs} on {backend}, then boots it."
     ));

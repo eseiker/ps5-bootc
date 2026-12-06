@@ -114,6 +114,7 @@ fn origin(dir: &Path, name: &str, reference: &str, time: Option<u64>) {
 fn payload() {
     let w = Work::new("ps5-bootc-test");
     let p = |rel: &str| w.p(rel);
+    let holds = |b: &[u8], s: &[u8]| b.windows(s.len()).any(|w| w == s);
     let mkfs = |tree: Option<&str>, out: &str, size: &str| {
         let mut a = vec!["-q", "-F", "-t", "ext4", "-L", "ps5root"];
         a.extend(tree.map(|t| ["-d", t]).into_iter().flatten());
@@ -319,7 +320,9 @@ fn payload() {
     let conf = settings("in/install.img");
     eprintln!("{conf}");
     let has = |conf: &str, line: &str| conf.lines().any(|l| l == line);
-    assert!(has(&conf, "image=ghcr.io/x/y:t") && has(&conf, "wifi_psk=secret") && has(&conf, "mine=1"));
+    assert!(has(&conf, "image=ghcr.io/x/y:t") && has(&conf, "mine=1"));
+    // The Wi-Fi goes to Linux in memory, never into a boot file.
+    assert!(!conf.contains("wifi_") && !holds(&read(&p("fs/data/ps5-linux/initrd.img")), b"secret"));
     assert!(!conf.contains("x/old"));
     assert!(conf.lines().any(|l| l.strip_prefix("time=").is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit()))));
     assert_eq!(data_cmdline().trim_end(), "root=LABEL=ps5root rw console=tty0 psboot.root=LABEL=ps5root-m2");
@@ -333,12 +336,12 @@ fn payload() {
     assert_eq!(fs::read_to_string(p("fs/data/ps5-linux/vram.txt")).unwrap(), "0x10\n");
 
     eprintln!("=== Start Linux: the settings as they are now ===");
-    post("settings", r#"{"dryrun":true,"boot":"pr-7","wifi_ssid":"","wifi_psk":""}"#);
+    post("settings", r#"{"dryrun":true,"boot":"pr-7"}"#);
     assert_eq!(json("status")["install"]["dryrun"], true);
     assert!(!job(&w, "linux", "{}"));
     assert!(log(&w).contains("installer settings from /data/ps5-bootc.conf"));
     let conf = settings("boot/install.img");
-    assert!(has(&conf, "dryrun=1") && !conf.contains("wifi_psk"));
+    assert!(has(&conf, "dryrun=1") && !conf.contains("wifi_"));
     assert_eq!(conf.lines().filter(|l| l.starts_with("time=")).count(), 1);
     let bad =
         ureq::post(format!("{API}settings")).header("Content-Type", "application/json").send(r#"{"wifi_ssid":"a\nb"}"#);
@@ -396,7 +399,6 @@ fn payload() {
         c.write_all(b"Going to rest mode in 5 seconds\r\n").unwrap();
         sent
     };
-    let holds = |b: &[u8], s: &[u8]| b.windows(s.len()).any(|w| w == s);
     // The files for Linux in the loader: the cpio after the marker, its size first.
     let files = |elf: &[u8]| {
         let at = elf.windows(14).position(|w| w == b"PS5BOOTC_CPIO=").unwrap() + 14;
@@ -407,7 +409,9 @@ fn payload() {
     fs::write(p("fs/data/linux2/ps5-bt-sync.json"), r#"{"version":1,"devices":[{"address":"AA:BB"}]}"#).unwrap();
     fs::create_dir_all(p("fs/data/linux2/lib/nxp")).unwrap();
     fs::write(p("fs/data/linux2/lib/nxp/pcieuartiw620_combo_v1.bin"), "wifi").unwrap();
+    post("settings", r#"{"wifi_ssid":"open","wifi_psk":"typed pass"}"#);
     let got = sent("{}");
+    post("settings", r#"{"wifi_ssid":"","wifi_psk":""}"#);
     assert_eq!(got.len(), elf.len());
     assert!(holds(&got, b"PS5BOOTC_DATA_DIR=/data/linux2/\0") && holds(&got, b"PS5BOOTC_CMDLINE=\0"));
     assert!(got.ends_with(b"\0rest") && !holds(&got, b"ps5-linux/"));
@@ -422,7 +426,8 @@ fn payload() {
     assert_eq!(conn["devices"], serde_json::json!([{ "address": "AA:BB" }]));
     assert_eq!(
         conn["networks"],
-        serde_json::json!([{ "ssid": "home \"5G\"", "psk": "pass\\word" }, { "ssid": "open" }])
+        serde_json::json!([{ "ssid": "open", "psk": "typed pass" }, { "ssid": "home \"5G\"", "psk": "pass\\word" }]),
+        "the Wi-Fi typed on the page first, each name once"
     );
 
     eprintln!("=== a boot entry for one start ===");

@@ -72,8 +72,7 @@ pub fn refresh_settings() -> Result<(), String> {
     let Ok(initrd) = std::fs::read(&path) else { return Ok(()) };
     let Some(rest) = after_settings(&initrd) else { return Ok(()) };
     let (conf, _) = install_conf()?;
-    let (text, _) = settings::installer(&conf);
-    write("initrd.img", &[&cpio(INSTALL, text.as_bytes()), rest])?;
+    write("initrd.img", &[&cpio(INSTALL, settings::installer(&conf).as_bytes()), rest])?;
     let cmdline = std::fs::read_to_string(data_dir().join("cmdline.txt")).unwrap_or_default();
     write("cmdline.txt", &[with_label(&cmdline).as_bytes()])?;
     log("installer settings from /data/ps5-bootc.conf");
@@ -95,7 +94,7 @@ pub fn update(r: &str) -> Result<(), String> {
         let old = std::fs::read(data_dir().join("initrd.img")).unwrap_or_default();
         match after_settings(&old) {
             Some(_) => {
-                let (text, _) = settings::installer(&install_conf()?.0);
+                let text = settings::installer(&install_conf()?.0);
                 write("bzImage", &[&files["bzImage"]])?;
                 write("initrd.img", &[&cpio(INSTALL, text.as_bytes()), &files["install.img"]])?;
             }
@@ -122,12 +121,9 @@ pub fn has_installer() -> bool {
 pub fn run(install: bool) -> Result<(), String> {
     let conf = conf();
     let files = boot_files(get(&conf, "boot").unwrap_or(""))?;
-    let mut ssid = None;
     let image = if install {
         let (conf, image) = install_conf()?;
-        let text;
-        (text, ssid) = settings::installer(&conf);
-        write("initrd.img", &[&cpio(INSTALL, text.as_bytes()), &files["install.img"]])?;
+        write("initrd.img", &[&cpio(INSTALL, settings::installer(&conf).as_bytes()), &files["install.img"]])?;
         write("bzImage", &[&files["bzImage"]])?;
         Some(image)
     } else {
@@ -147,7 +143,7 @@ pub fn run(install: bool) -> Result<(), String> {
         crate::toast("Boot files ready. Start Linux to boot the Linux on the M.2 SSD.");
         return Ok(());
     };
-    let net = ssid.map_or(String::new(), |s| format!(" or in reach of the Wi-Fi {s}"));
+    let net = settings::first_wifi().map_or(String::new(), |s| format!(" or in reach of the Wi-Fi {s}"));
     log(&format!(
         "The boot files and the installer for {image} are in {}. Start Linux with the ethernet cable in{net}: \
          if the M.2 SSD has no Linux yet, it ERASES the SSD, installs the image and boots it.",
