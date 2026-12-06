@@ -1,5 +1,5 @@
 //! The disk images to pick from: the names in .github/images.json (on Pages), the tags from ghcr.io.
-use crate::config::{IMAGE_CACHE, LOOKUP_THREADS, STACK};
+use crate::config::{IMAGE_CACHE, IMAGE_RETRY, LOOKUP_THREADS, STACK};
 use crate::{ghcr, registry, site};
 use serde_json::{Value, json};
 use std::sync::Mutex;
@@ -39,13 +39,7 @@ fn lookup(name: &str) -> Vec<Value> {
     tags.into_iter().map(|tag| json!({ "ref": format!("{image}:{tag}"), "name": name, "tag": tag })).collect()
 }
 
-pub fn list() -> Value {
-    static CACHE: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
-    if let Some((t, v)) = &*CACHE.lock().unwrap()
-        && t.elapsed() < IMAGE_CACHE
-    {
-        return v.clone();
-    }
+fn look_up() -> Value {
     let names = match names() {
         Ok(n) => n,
         Err(e) => return json!({ "error": e }),
@@ -61,10 +55,34 @@ pub fn list() -> Value {
             .collect();
         jobs.into_iter().flat_map(|j| j.ok().and_then(|j| j.join().ok()).unwrap_or_default()).collect()
     });
-    if found.is_empty() {
-        return json!({ "error": "could not reach ghcr.io" });
+    match found.is_empty() {
+        true => json!({ "error": "could not reach ghcr.io" }),
+        false => json!({ "images": found }),
     }
-    let v = json!({ "images": found });
-    *CACHE.lock().unwrap() = Some((Instant::now(), v.clone()));
-    v
+}
+
+#[derive(Default)]
+struct Cache {
+    looking: bool,
+    found: Option<(Instant, Value)>,
+}
+
+/// The list as last looked up, `pending` while the first lookup runs. The lookups have a thread of their own:
+/// the registry can take minutes, and the page's other requests go on.
+pub fn list() -> Value {
+    static CACHE: Mutex<Cache> = Mutex::new(Cache { looking: false, found: None });
+    let mut c = CACHE.lock().unwrap();
+    let keep = |v: &Value| if v["error"].is_null() { IMAGE_CACHE } else { IMAGE_RETRY };
+    if !c.looking && c.found.as_ref().is_none_or(|(t, v)| t.elapsed() >= keep(v)) {
+        let look = || {
+            let v = look_up();
+            *CACHE.lock().unwrap() = Cache { looking: false, found: Some((Instant::now(), v)) };
+        };
+        c.looking = std::thread::Builder::new().stack_size(STACK).spawn(look).is_ok();
+    }
+    match &c.found {
+        Some((_, v)) if !c.looking || v["error"].is_null() => v.clone(),
+        _ if c.looking => json!({ "pending": true }),
+        _ => json!({ "error": "cannot start a thread" }),
+    }
 }

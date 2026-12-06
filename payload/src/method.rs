@@ -23,10 +23,19 @@ pub struct Reinstall {
     image: String,
     filesystem: String,
     backend: String,
+    /// The user was told that the Linux on the USB drive is erased.
+    erase_ok: bool,
 }
 
 impl InstallMethod for Reinstall {
     const JOB: Job = Job::Reinstall;
+
+    fn check(&self) -> Result<(), String> {
+        match self.erase_ok {
+            true => Ok(()),
+            false => Err("this erases the Linux on the USB drive: erase_ok is needed".into()),
+        }
+    }
 
     fn run(self) -> Result<(), String> {
         disk::reinstall(&images::normalize(&self.image), &self.filesystem, &self.backend)

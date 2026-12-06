@@ -148,17 +148,27 @@
   var token = sessionStorage.getItem('token') || '';
   var given = /[?&]token=([^&#]*)/.exec(location.search);
   if (given) { token = decodeURIComponent(given[1]); sessionStorage.setItem('token', token); history.replaceState(null, '', location.pathname); }
-  function post(url, body, again) {
-    var headers = { 'Content-Type': 'application/json' };
-    if (token) headers.Authorization = 'Bearer ' + token;
-    return fetch(url, { method: 'POST', headers: headers, body: JSON.stringify(body || {}) })
-      .then(function (r) {
-        if (r.status != 401 || again) return r.json();
-        token = (prompt('The code on the PS5 screen (http://…/?token=CODE):') || '').trim();
-        sessionStorage.setItem('token', token);
-        return post(url, body, true);
-      })
-      .then(function (j) { if (j.error && !again) alert(j.error); return j; });
+  // A request with the code, which is asked for once when the payload wants one.
+  var declined = false;
+  function request(url, body, again) {
+    var sent = token, opts = { headers: {} };
+    if (sent) opts.headers.Authorization = 'Bearer ' + sent;
+    if (body) { opts.method = 'POST'; opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+    return fetch(url, opts).then(function (r) {
+      if (r.status != 401 || again) return r.json();
+      if (token == sent && !declined) {
+        var typed = prompt('The code on the PS5 screen (http://…/?token=CODE):');
+        declined = typed === null;
+        if (!declined) { token = typed.trim(); sessionStorage.setItem('token', token); }
+      }
+      return token == sent ? r.json() : request(url, body, true);
+    });
+  }
+  function get(url) {
+    return request(url).then(function (j) { if (j.error) throw new Error(j.error); return j; });
+  }
+  function post(url, body) {
+    return request(url, body || {}).then(function (j) { if (j.error) alert(j.error); return j; });
   }
   function short(ref) {
     if (!ref) return '?';
@@ -304,7 +314,7 @@
   function reinstall() {
     var image = imageValue() || (s.usb && s.usb.image);
     var fs = v('filesystem'), backend = v('backend');
-    if (confirm('ERASE Linux on ' + s.usb.dev + ' and install ' + image + ' as ' + fs + ' on ' + backend + '?')) run('reinstall', { image: imageValue(), filesystem: fs, backend: backend });
+    if (confirm('ERASE Linux on ' + s.usb.dev + ' and install ' + image + ' as ' + fs + ' on ' + backend + '?')) run('reinstall', { image: imageValue(), filesystem: fs, backend: backend, erase_ok: true });
   }
   function dataBoot() {
     if (mode == 'keep') return run('data-boot', { install: false });
@@ -332,7 +342,7 @@
   }
   function save(name, text) { return post('/api/file?name=' + name, { text: text }); }
   function load(name) {
-    return fetch('/api/file?name=' + name).then(function (r) { return r.json(); }).then(function (j) { return j.text; });
+    return request('/api/file?name=' + name).then(function (j) { return j.text; });
   }
   function loadCmdline() { load(v('which')).then(function (t) { $('cmdline').value = t || ''; }); }
   function log(line) { var el = $('log'); el.textContent += line + '\n'; el.scrollTop = el.scrollHeight; }
@@ -377,7 +387,7 @@
   function poll() {
     if (polling) return;
     polling = true;
-    fetch('/api/log?from=' + next).then(function (r) { return r.json(); }).then(function (j) {
+    get('/api/log?from=' + next).then(function (j) {
       polling = false;
       if (j.lines.length) log(j.lines.join('\n'));
       next = j.next;
@@ -385,12 +395,17 @@
     }).catch(function () { polling = false; });
   }
   function status() {
-    return fetch('/api/status').then(function (r) { return r.json(); }).then(function (j) { var first = !s; s = j; show(first); })
-      .catch(function () { $('status').textContent = 'offline'; });
+    return get('/api/status').then(function (j) { var first = !s; s = j; show(first); })
+      .catch(function (e) { $('status').textContent = declined ? e.message : 'offline'; });
   }
-  status().then(function () {
-    fetch('/api/images').then(function (r) { return r.json(); }).then(function (j) { images = j.images || false; if (s) fillImages(); });
-  });
+  function loadImages() {
+    request('/api/images').then(function (j) {
+      if (j.pending) return setTimeout(loadImages, 2000);
+      images = j.images || false;
+      if (s) fillImages();
+    });
+  }
+  status().then(loadImages);
   poll();
   setInterval(poll, 1000); setInterval(status, 3000);
 </script>

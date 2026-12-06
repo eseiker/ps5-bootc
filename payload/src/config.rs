@@ -6,6 +6,8 @@ pub const PORT: u16 = 8085;
 /// HTTP workers: the PS5 browser can leave a response unsent for a minute.
 pub const WORKERS: usize = 4;
 pub const MAX_BODY: usize = 64 << 10;
+/// Before the answer to a wrong token: guessing one takes long.
+pub const WRONG_TOKEN_WAIT: Duration = Duration::from_secs(1);
 /// What the page's log keeps.
 pub const LOG_BYTES: usize = 64 << 10;
 
@@ -22,6 +24,8 @@ pub const ROUTE_PROBE: &str = "1.1.1.1:53";
 pub const STACK: usize = 8 << 20;
 pub const LOOKUP_THREADS: usize = 4;
 pub const IMAGE_CACHE: Duration = Duration::from_secs(600);
+/// How long a lookup that failed is not tried again.
+pub const IMAGE_RETRY: Duration = Duration::from_secs(30);
 
 /// The settings, on the PS5's internal storage.
 pub const CONF: &str = "/data/ps5-bootc.conf";

@@ -1,5 +1,5 @@
 //! The page and its JSON API.
-use crate::config::{MAX_BODY, STACK};
+use crate::config::{MAX_BODY, STACK, WRONG_TOKEN_WAIT};
 use crate::method::{self, InstallMethod};
 use crate::{Job, SSID, STATE, VERSION, databoot, disk, ghcr, images, local_ip, log, port, settings, toast, uptime};
 use ps5_bootc_common::{cmdline, conf, entries};
@@ -41,7 +41,7 @@ fn refused(req: &Request) -> Option<&'static str> {
     (*req.method() == Method::Post && !(json && own)).then_some("not a request of the ps5-bootc page")
 }
 
-/// What a POST from another address needs as `Authorization: Bearer`: made at start, shown on the PS5's own page.
+/// What a request from another address needs as `Authorization: Bearer`: made at start, shown on the PS5's own page.
 fn token() -> &'static str {
     static TOKEN: OnceLock<String> = OnceLock::new();
     TOKEN.get_or_init(|| {
@@ -56,13 +56,24 @@ fn from_ps5(req: &Request) -> bool {
     req.remote_addr().is_some_and(|a| a.ip().is_loopback())
 }
 
-/// A POST from the PS5 itself, or with the token. PS5_BOOTC_TOKEN_ALL: the token from the PS5 too (tests).
-fn authorized(req: &Request) -> bool {
-    if from_ps5(req) && std::env::var_os("PS5_BOOTC_TOKEN_ALL").is_none() {
-        return true;
+enum Auth {
+    Ok,
+    NoToken,
+    WrongToken,
+}
+
+/// A request from the PS5 itself, or one with the token. PS5_BOOTC_TOKEN_ALL (tests): the token from the PS5 too,
+/// but for its status, which shows the token there.
+fn auth(req: &Request, path: &str) -> Auth {
+    if from_ps5(req) && (std::env::var_os("PS5_BOOTC_TOKEN_ALL").is_none() || path == "/api/status") {
+        return Auth::Ok;
     }
-    let auth = req.headers().iter().find(|h| h.field.equiv("Authorization")).map(|h| h.value.as_str());
-    auth.and_then(|a| a.strip_prefix("Bearer ")).is_some_and(|t| t.trim().eq_ignore_ascii_case(token()))
+    let given = req.headers().iter().find(|h| h.field.equiv("Authorization")).map(|h| h.value.as_str());
+    match given.and_then(|a| a.strip_prefix("Bearer ")) {
+        None => Auth::NoToken,
+        Some(t) if t.trim().eq_ignore_ascii_case(token()) => Auth::Ok,
+        Some(_) => Auth::WrongToken,
+    }
 }
 
 /// `f` with the POST's JSON arguments; T's defaults when it has none.
@@ -111,12 +122,16 @@ pub fn handle(mut req: Request) {
         let _ = req.respond(reply(403, "text/plain", why.as_bytes().to_vec()));
         return;
     }
-    if *req.method() == Method::Post && !authorized(&req) {
+    let url = req.url().to_string();
+    let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    let auth = if path == "/" { Auth::Ok } else { auth(&req, path) };
+    if !matches!(auth, Auth::Ok) {
+        if matches!(auth, Auth::WrongToken) {
+            std::thread::sleep(WRONG_TOKEN_WAIT);
+        }
         let _ = req.respond(json_reply(401, json!({ "error": "the code on the PS5 screen is needed" })));
         return;
     }
-    let url = req.url().to_string();
-    let (path, query) = url.split_once('?').unwrap_or((&url, ""));
     let res = match (req.method().clone(), path) {
         (Method::Get, "/") => page(),
         (Method::Get, "/api/status") => json_reply(200, status(from_ps5(&req))),

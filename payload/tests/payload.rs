@@ -257,6 +257,13 @@ fn ghcr(name: &str) -> String {
 
 const INSTALL: &str = r#"{"install":true,"erase_ok":true}"#;
 
+/// A reinstall's arguments with the page's "the user was asked".
+fn erase(args: &str) -> String {
+    let mut v: Value = serde_json::from_str(args).unwrap();
+    v["erase_ok"] = json!(true);
+    v.to_string()
+}
+
 #[test]
 fn a_post_from_another_address_needs_the_token() {
     let ps5 = Ps5::new("ps5-bootc-token");
@@ -267,8 +274,16 @@ fn a_post_from_another_address_needs_the_token() {
     assert!(!p.log().contains(&token));
     let host = format!("{}Content-Type: application/json\r\n", p.host());
     assert_eq!(p.code("POST", "cancel", &host), 401);
+    let t = std::time::Instant::now();
     assert_eq!(p.code("POST", "cancel", &format!("{host}Authorization: Bearer nope\r\n")), 401);
+    assert!(t.elapsed() >= Duration::from_secs(1), "a wrong token is answered late");
     assert_eq!(p.code("POST", "cancel", &format!("{host}Authorization: Bearer {token}\r\n")), 200);
+
+    eprintln!("=== what the page reads, too ===");
+    for path in ["log", "images", "file?name=data/cmdline.txt"] {
+        assert_eq!(p.code("GET", path, &p.host()), 401, "{path}");
+        assert_eq!(p.code("GET", path, &format!("{}Authorization: Bearer {token}\r\n", p.host())), 200, "{path}");
+    }
 }
 
 #[test]
@@ -335,7 +350,9 @@ fn reinstall_from_ghcr() {
     assert_eq!(payload.json("status")["usb"]["image"], "ghcr.io/someone/ps5-bazzite:latest");
 
     eprintln!("=== reinstall ===");
-    assert!(payload.job("reinstall", "{}"));
+    assert_eq!(payload.send("reinstall", b"{}"), 400, "the page did not ask before the USB drive is erased");
+    assert!(same_head());
+    assert!(payload.job("reinstall", &erase("{}")));
     let now = read(&dev);
     assert!(now[..100 * MIB] == root_bin[..] && now[100 * MIB..] == orig[100 * MIB..]);
     let last = fs::read_to_string(p("fs/mnt/usb0/ps5-reinstall.last")).unwrap();
@@ -351,7 +368,7 @@ fn reinstall_from_ghcr() {
     eprintln!("=== a wrong digest writes everything but the first MiB ===");
     ps5.put_root(&orig);
     let digest = ps5.reg.with(|s| std::mem::replace(&mut s.digest, format!("sha256:{}", "0".repeat(64))));
-    assert!(!payload.job("reinstall", r#"{"image":"x/y:t"}"#));
+    assert!(!payload.job("reinstall", &erase(r#"{"image":"x/y:t"}"#)));
     assert!(payload.log().contains("looking up ghcr.io/x/y:t"));
     assert!(payload.log().contains("FAILED: digest"));
     assert!(same_head());
@@ -361,7 +378,7 @@ fn reinstall_from_ghcr() {
     ps5.put_root(&orig);
     ps5.reg.with(|s| s.slow = true);
     let n = payload.ends("reinstall").len();
-    payload.post("reinstall", "{}");
+    payload.post("reinstall", &erase("{}"));
     assert!(until(30, || payload.json("log")["progress"]["done"].as_u64().is_some_and(|d| d > 10_000_000)));
     payload.post("cancel", "");
     assert!(until(30, || payload.ends("reinstall").len() > n));
@@ -373,7 +390,7 @@ fn reinstall_from_ghcr() {
     ps5.mkfs(None, "small.img", "64M");
     let small = read(&p("small.img"));
     ps5.put_root(&small);
-    assert!(!payload.job("reinstall", "{}"));
+    assert!(!payload.job("reinstall", &erase("{}")));
     assert!(payload.log().contains("does not fit"));
     assert!(read(&dev) == small);
 }
@@ -391,7 +408,7 @@ fn install_at_the_next_start() {
     btrfs[0x1012b..0x10132].copy_from_slice(b"ps5root");
     ps5.put_root(&btrfs);
     assert_eq!(payload.json("status")["usb"]["fs"], "btrfs");
-    assert!(payload.job("reinstall", r#"{"image":"ghcr.io/someone/ps5-bazzite:latest","filesystem":"btrfs"}"#));
+    assert!(payload.job("reinstall", &erase(r#"{"image":"ghcr.io/someone/ps5-bazzite:latest","filesystem":"btrfs"}"#)));
     let now = read(&ps5.root_dev());
     assert!(now.starts_with(b"ps5-bootc: ") && now[64..MIB].iter().all(|&b| b == 0) && now[MIB..] == btrfs[MIB..]);
     assert_eq!(payload.json("status")["usb"]["fs"], "pending");
@@ -403,13 +420,15 @@ fn install_at_the_next_start() {
         "{conf}"
     );
     assert!(initrd.ends_with(&read(&p("in/install.img"))));
-    assert!(!payload.job("reinstall", r#"{"filesystem":"zfs"}"#));
-    assert!(!payload.job("reinstall", r#"{"backend":"zfs"}"#));
+    assert!(!payload.job("reinstall", &erase(r#"{"filesystem":"zfs"}"#)));
+    assert!(!payload.job("reinstall", &erase(r#"{"backend":"zfs"}"#)));
     fs::remove_file(p("fs/mnt/usb0/initrd.img")).unwrap();
 
     eprintln!("=== composefs: ext4 too goes through the installer ===");
     ps5.put_root(&btrfs);
-    assert!(payload.job("reinstall", r#"{"image":"ghcr.io/someone/ps5-bazzite:latest","backend":"composefs"}"#));
+    assert!(
+        payload.job("reinstall", &erase(r#"{"image":"ghcr.io/someone/ps5-bazzite:latest","backend":"composefs"}"#))
+    );
     assert_eq!(payload.json("status")["usb"]["fs"], "pending");
     let initrd = read(&p("fs/mnt/usb0/initrd.img"));
     let conf = String::from_utf8_lossy(&initrd[..512]);
@@ -655,13 +674,9 @@ fn start_linux() {
     let menu = format!("PS5BOOTC_CMDLINE=ps5boot.menu={0} psboot.menu={0}\0", u64::MAX);
     assert!(holds(&sent(r#"{"rollback":true}"#), menu.as_bytes()), "one entry: nothing to go back to");
     assert!(payload.log().contains("pick it in the boot menu"));
-    fs::write(
-        p("fs/mnt/usb0/ps5boot-entries.txt"),
-        format!(
-            "LABEL=other\tother\tonly\tOther\nPARTUUID={uuid}\tps5root-m2\tc0ffee.0\tNew\nPARTUUID={uuid}\tps5root-m2\tc0ffee.1\tOld\n"
-        ),
-    )
-    .unwrap();
+    let m2 = format!("PARTUUID={uuid}\tps5root-m2");
+    let list = format!("LABEL=other\tother\tonly\tOther\n{m2}\tc0ffee.0\tNew\n{m2}\tc0ffee.1\tOld\n");
+    fs::write(p("fs/mnt/usb0/ps5boot-entries.txt"), list).unwrap();
     assert_eq!(payload.json("status")["previous"], "Old");
     let once = format!("ps5boot.{root} psboot.{root} ps5boot.entry=c0ffee.1 psboot.entry=c0ffee.1");
     assert!(holds(&sent(r#"{"rollback":true}"#), format!("PS5BOOTC_CMDLINE={once}\0").as_bytes()));
@@ -735,6 +750,7 @@ fn updating_the_boot_files() {
 fn the_images_to_pick_from() {
     let ps5 = Ps5::new("ps5-bootc-images");
     let payload = ps5.serve(&[]);
+    assert!(until(30, || payload.json("images")["pending"].is_null()), "the lookup has a thread of its own");
     let images: Vec<String> = payload.json("images")["images"]
         .as_array()
         .unwrap()
