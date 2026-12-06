@@ -3,20 +3,12 @@ name: loader
 # ps5-payload-manager repository on Pages: https://<owner>.github.io/<repo>/payloads.json
 
 on:
-  schedule:
-    - cron: "0 0 * * *"
   push:
     branches: [main]
     paths: [".github/workflows/loader.yml", ".github/images.json", "payload/**", "crates/ps5-bootc-common/**", "crates/ps5-bootc-registry/**"]
   pull_request:
   workflow_dispatch:
     inputs:
-      loader_ref:
-        description: ps5-linux-loader branch, tag or commit (empty = main)
-        required: false
-      sdk_version:
-        description: ps5-payload-sdk release tag (empty = latest)
-        required: false
       force:
         description: deploy even if Pages already has this build
         type: boolean
@@ -32,8 +24,12 @@ concurrency:
 env:
   # What the payload is built from. on.push.paths and the changes job list them too: they cannot read env.
   PAYLOAD_PATHS: payload crates/ps5-bootc-common crates/ps5-bootc-registry .github/images.json .github/workflows/loader.yml
+  # Bumped by hand: ps5-linux-loader's commit, ps5-payload-sdk's release and the sha256 of its ps5-payload-sdk.zip.
   UPSTREAM: ps5-linux/ps5-linux-loader
+  LOADER_REF: 14276a7bdbd735c3b87dcd80a7deabbf351aa0b3
   SDK_REPO: ps5-payload-dev/sdk
+  SDK: v0.50
+  SDK_SHA256: ""
   GH_TOKEN: ${{ github.token }}
 
 jobs:
@@ -54,7 +50,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ env.UPSTREAM }}
-          ref: ${{ inputs.loader_ref || 'main' }}
+          ref: ${{ env.LOADER_REF }}
           path: loader
           fetch-depth: 0   # for git describe
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -65,7 +61,6 @@ jobs:
       - name: Resolve versions
         id: v
         env:
-          SDK: ${{ inputs.sdk_version }}
           FORCE: ${{ inputs.force }}
         run: |
           sha="$(git -C loader rev-parse HEAD)"
@@ -76,38 +71,38 @@ jobs:
           # Cargo.toml's version + this workflow's run: a new loader, built in, makes a new run.
           rversion="$(sed -n 's/^version = "\(.*\)"/\1/p' self/payload/Cargo.toml | head -1)+$GITHUB_RUN_NUMBER-g${rsha:0:7}"
           rdate="$( { git -C self log -1 --format=%cs -- "${paths[@]}"; git -C loader log -1 --format=%cs; } | sort | tail -1)"
-          sdk="$SDK"
-          [ -n "$sdk" ] || sdk="$(gh release view -R "$SDK_REPO" --json tagName -q .tagName)"
-          [ -n "$sdk" ]
           {
             echo "sha=$sha"
             echo "version=$version"
-            echo "sdk=$sdk"
             echo "rsha=$rsha"
             echo "rversion=$rversion"
             echo "rdate=$rdate"
           } >> "$GITHUB_OUTPUT"
-          echo "### ps5-linux-loader $version, ps5-bootc $rversion, SDK $sdk" >> "$GITHUB_STEP_SUMMARY"
+          echo "### ps5-linux-loader $version, ps5-bootc $rversion, SDK $SDK" >> "$GITHUB_STEP_SUMMARY"
 
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           site="https://$owner.github.io/${GITHUB_REPOSITORY#*/}"
           echo "site=$site" >> "$GITHUB_OUTPUT"
           deployed="$(curl -fsSL "$site/build-info.json" 2>/dev/null || true)"
           if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$FORCE" != true ] &&
-             [ "$(jq -r '.loader_commit + " " + .payload_commit + " " + .sdk' <<<"$deployed" 2>/dev/null)" = "$sha $rsha $sdk" ]; then
+             [ "$(jq -r '.loader_commit + " " + .payload_commit + " " + .sdk' <<<"$deployed" 2>/dev/null)" = "$sha $rsha $SDK" ]; then
             echo "Pages already has this build, nothing to do." >> "$GITHUB_STEP_SUMMARY"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Install the SDK and Rust
         if: steps.v.outputs.skip != 'true'
-        env:
-          SDK: ${{ steps.v.outputs.sdk }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xxd libclang-dev >/dev/null
           (cd self/payload && rustup toolchain install)
           gh release download "$SDK" -R "$SDK_REPO" \
             -p ps5-payload-sdk.zip -D "$RUNNER_TEMP"
+          sum="$(sha256sum "$RUNNER_TEMP/ps5-payload-sdk.zip" | cut -d' ' -f1)"
+          if [ -z "$SDK_SHA256" ]; then
+            echo "::warning::ps5-payload-sdk.zip $SDK is not pinned: SDK_SHA256 is empty (this one: $sum)"
+          elif [ "$sum" != "$SDK_SHA256" ]; then
+            echo "::error::ps5-payload-sdk.zip $SDK is $sum, not SDK_SHA256"; exit 1
+          fi
           unzip -q "$RUNNER_TEMP/ps5-payload-sdk.zip" -d "$RUNNER_TEMP"
           echo "PS5_PAYLOAD_SDK=$RUNNER_TEMP/ps5-payload-sdk" >> "$GITHUB_ENV"
 
@@ -116,7 +111,6 @@ jobs:
         env:
           SHA: ${{ steps.v.outputs.sha }}
           VERSION: ${{ steps.v.outputs.version }}
-          SDK: ${{ steps.v.outputs.sdk }}
           SITE: ${{ steps.v.outputs.site }}
           RSHA: ${{ steps.v.outputs.rsha }}
           RVERSION: ${{ steps.v.outputs.rversion }}
@@ -174,7 +168,7 @@ jobs:
               filename: $rfile,
               url: $rurl,
               source: "https://github.com/\(env.GITHUB_REPOSITORY)",
-              description: ("Installs and starts ps5-bootc Linux, from a web UI in the PS5 browser and at http://<PS5>:8085/: reinstalls the USB drive from ghcr.io, puts the boot files into /data/ps5-linux/ (or another folder under /data) for the M.2 SSD, edits cmdline.txt. Starts ps5-linux-loader " + $version + " (upstream main with the ps5-bootc patches, ps5-payload-sdk " + $sdk + "), built in."),
+              description: ("Installs and starts ps5-bootc Linux, from a web UI in the PS5 browser and at http://<PS5>:8085/: reinstalls the USB drive from ghcr.io, puts the boot files into /data/ps5-linux/ (or another folder under /data) for the M.2 SSD, edits cmdline.txt. Starts ps5-linux-loader " + $version + " (upstream with the ps5-bootc patches, ps5-payload-sdk " + $sdk + "), built in."),
               last_update: $rdate,
               version: $rversion,
               category: "Loaders",
@@ -197,7 +191,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: steps.v.outputs.skip != 'true'
         with:
-          name: ps5-linux-loader-${{ steps.v.outputs.version }}-sdk-${{ steps.v.outputs.sdk }}
+          name: ps5-linux-loader-${{ steps.v.outputs.version }}-sdk-${{ env.SDK }}
           path: site/
           retention-days: 90
 
