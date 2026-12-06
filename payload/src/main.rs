@@ -142,7 +142,7 @@ fn main() {
         ps5os::open_browser();
         return;
     };
-    let url = format!("http://{}:{PORT}/", local_ip());
+    let url = format!("http://{}:{}/", local_ip(), port());
     log(&format!("ps5-bootc {VERSION} at {url}"));
     toast(&format!("{url}?token={}", api::token()));
     std::thread::spawn(ps5os::open_browser);
@@ -162,13 +162,23 @@ fn main() {
     workers.into_iter().for_each(|w| drop(w.join()));
 }
 
-/// The server on PORT. A payload already there is asked to quit; None if it has a job running.
+static PORT_IN_USE: OnceLock<u16> = OnceLock::new();
+
+/// The page's port: PORT, or PS5_BOOTC_PORT (tests: 0 for a free one); once it listens, the one it got.
+pub fn port() -> u16 {
+    let want = || std::env::var("PS5_BOOTC_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(PORT);
+    PORT_IN_USE.get().copied().unwrap_or_else(want)
+}
+
+/// The server on port(). A payload already there is asked to quit; None if it has a job running.
 fn listen() -> Option<Server> {
+    let want = port();
     for _ in 0..TRIES {
-        if let Ok(s) = Server::http(("0.0.0.0", PORT)) {
+        if let Ok(s) = Server::http(("0.0.0.0", want)) {
+            let _ = PORT_IN_USE.set(s.server_addr().to_ip().map_or(want, |a| a.port()));
             return Some(s);
         }
-        let quit = TcpStream::connect(("127.0.0.1", PORT)).and_then(|mut c| {
+        let quit = TcpStream::connect(("127.0.0.1", want)).and_then(|mut c| {
             c.write_all(b"POST /api/quit HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 0\r\n\r\n")?;
             let mut r = String::new();
             c.read_to_string(&mut r).map(|_| r)

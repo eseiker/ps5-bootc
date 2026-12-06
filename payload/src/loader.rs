@@ -96,13 +96,16 @@ fn loader() -> Result<Vec<u8>, String> {
 }
 
 fn elf_loader() -> Result<TcpStream, String> {
+    let at = ELF_LOADER.to_string();
+    #[cfg(not(target_vendor = "sie"))]
+    let at = std::env::var("PS5_BOOTC_ELF_LOADER").unwrap_or(at);
     for _ in 0..TRIES {
-        match TcpStream::connect(ELF_LOADER) {
+        match TcpStream::connect(&at) {
             Ok(s) => return Ok(s),
             Err(_) => std::thread::sleep(RETRY_WAIT),
         }
     }
-    Err(format!("no ELF loader at {ELF_LOADER}"))
+    Err(format!("no ELF loader at {at}"))
 }
 
 pub fn start(once: &str) -> Result<(), String> {

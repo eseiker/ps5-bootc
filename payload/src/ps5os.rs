@@ -1,6 +1,6 @@
 //! What the payload asks of PS5 OS.
-use crate::config::PORT;
 use crate::log;
+use crate::port;
 use ps5::sys::{sceSystemServiceLaunchWebBrowser, sceUserServiceInitialize};
 
 #[link(name = "SceSystemService")]
@@ -37,7 +37,7 @@ pub fn open_browser() {
         let mut prio: i32 = 256;
         unsafe { sceUserServiceInitialize(&mut prio as *mut i32 as *mut _) };
     });
-    let url = std::ffi::CString::new(format!("http://127.0.0.1:{PORT}/")).unwrap();
+    let url = std::ffi::CString::new(format!("http://127.0.0.1:{}/", port())).unwrap();
     let r = unsafe { sceSystemServiceLaunchWebBrowser(url.as_ptr(), std::ptr::null_mut()) };
     if r != 0 {
         log(&format!("could not open the browser: {:#x}", r as u32));
