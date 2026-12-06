@@ -107,7 +107,10 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "build=$BUILD" >> "$GITHUB_OUTPUT"
           [ "$FORCE" != true ] || exit 0
-          if [ -z "$EXPERIMENT" ] && sudo skopeo inspect --raw "docker://$IMAGE:$TAG" >/dev/null 2>&1; then
+          have="$(sudo skopeo inspect --raw "docker://$IMAGE:$TAG" 2>/dev/null || true)"
+          # Built before; on main only while it is latest too (after a revert latest is the build reverted from).
+          if [ -z "$EXPERIMENT" ] && [ -n "$have" ] && { [ "$GITHUB_REF" != refs/heads/main ] ||
+             [ "$have" = "$(sudo skopeo inspect --raw "docker://$IMAGE:latest" 2>/dev/null)" ]; }; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           elif sudo skopeo inspect --raw "docker://$BUILD" >/dev/null 2>&1; then
             echo "compiled=true" >> "$GITHUB_OUTPUT"

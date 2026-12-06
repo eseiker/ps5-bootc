@@ -61,13 +61,16 @@ jobs:
           kernel="ghcr.io/$owner/ps5-kernel@$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/$owner/ps5-kernel:${KERNEL_TAG:-latest}")"
           # shellcheck disable=SC2046 # one path per word
           key="$( (echo "$kernel"; cat $(find stage1 crates Cargo.toml Cargo.lock disk/cmdline.txt disk/vram.txt -type f | sort)) | sha256sum | cut -c1-12)"
+          files() { skopeo inspect --raw "docker://ghcr.io/$owner/ps5-boot:$1" 2>/dev/null | jq -c '[.layers[].digest]'; }
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             tags="pr-$PR"
           elif [ -n "$KERNEL_TAG" ]; then
             tags="$KERNEL_TAG"
           else
             tags="$key latest"
-            if skopeo inspect --raw "docker://ghcr.io/$owner/ps5-boot:$key" >/dev/null 2>&1; then tags=; fi
+            # Built before and latest still holds its files (after a revert latest is the build reverted from).
+            have="$(files "$key")"
+            if [ -n "$have" ] && [ "$have" = "$(files latest)" ]; then tags=; fi
           fi
           echo "kernel=$kernel" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/$owner/ps5-boot" >> "$GITHUB_OUTPUT"
@@ -149,11 +152,13 @@ jobs:
           base="$(sed -n 's/^FROM //p' "$dir/Containerfile")"
           # shellcheck disable=SC2046 # one path per word
           key="$( (skopeo inspect --format '{{.Digest}}' "docker://$base"; cat $(find "$dir" -type f | sort)) | sha256sum | cut -c1-12)"
-          have="$(skopeo inspect --raw "docker://$image:$key" 2>/dev/null || true)"
+          # Each tag's manifest has its own time: the same build by its file.
+          files() { skopeo inspect --raw "docker://$image:$1" 2>/dev/null | jq -c '[.layers[].digest]'; }
+          have="$(files "$key")"
           tags=
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             [ -n "$have" ] || tags="pr-$PR"
-          elif [ -z "$have" ] || [ "$have" != "$(skopeo inspect --raw "docker://$image:latest" 2>/dev/null)" ]; then
+          elif [ -z "$have" ] || [ "$have" != "$(files latest)" ]; then
             tags="$key latest"
           fi
           if [ -z "$tags" ]; then echo "ref=$image:$key" >> "$GITHUB_OUTPUT"; exit 0; fi
