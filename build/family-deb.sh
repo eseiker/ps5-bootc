@@ -38,15 +38,9 @@ ensure_first_user_setup() {
     use_homed_firstboot sudo
 }
 
-ps5_kver() {
-    dpkg-query -L linux-ps5 | sed -n 's#^/usr/lib/modules/\([^/]*\)/vmlinuz$#\1#p'
-}
+ps5_kernel_files() { dpkg-query -L linux-ps5; }
 
-check_base_intact() {
-    local c
-    for c in bootc ostree dracut; do
-        command -v "$c" >/dev/null || { echo "$c was removed" >&2; exit 1; }
-    done
+clean_package_manager() {
     apt-get clean
     rm -rf /var/lib/apt/lists/*
 }
