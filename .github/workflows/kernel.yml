@@ -64,7 +64,12 @@ jobs:
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           ref="$REF"
-          if [ -z "$ref" ]; then
+          if [ -n "$ref" ]; then
+            # A branch or tag as the commit it names now: a build of it is not reused once it moves.
+            repo="$(sed -nE 's/^PATCHES_REPO="\$\{PATCHES_REPO:-([^}]+)\}"$/\1/p' kernel/build.sh)"
+            sha="$(git ls-remote "$repo" "refs/heads/$ref" "refs/tags/$ref" "refs/tags/$ref^{}" | tail -n 1 | cut -f1)"
+            ref="${sha:-$ref}"
+          else
             upstream="$(sed -nE 's/^UPSTREAM_REF="\$\{UPSTREAM_REF:-([0-9a-f]{40})\}"$/\1/p' kernel/build.sh)"
             [ -n "$upstream" ] || { echo "::error::no UPSTREAM_REF commit in kernel/build.sh"; exit 1; }
             ref="$(curl -fsSL "https://raw.githubusercontent.com/ps5-linux/ps5-linux-image/$upstream/build_image.sh" |
@@ -154,7 +159,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" work
 
       - name: Push
-        if: steps.exists.outputs.skip != 'true' && github.event_name != 'pull_request'
+        if: steps.exists.outputs.skip != 'true'
         env:
           IMAGE: ${{ steps.ref.outputs.image }}
           TAG: ${{ steps.exists.outputs.tag }}
@@ -166,8 +171,9 @@ jobs:
             sudo podman push "$BUILD"
           fi
           kver="$(cat work/kernel/VERSION)"
-          tags=("$TAG" "$kver" latest)
-          [ -z "$EXPERIMENT" ] || tags=("$TAG")
+          tags=("$TAG")
+          # latest, which boot and images build on, only from main.
+          if [ -z "$EXPERIMENT" ] && [ "$GITHUB_REF" = refs/heads/main ]; then tags+=("$kver" latest); fi
           for t in "${tags[@]}"; do
             sudo podman tag "$IMAGE:latest" "$IMAGE:$t"
             sudo podman push "$IMAGE:$t"
