@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::io::Read;
 use std::net::IpAddr;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::sync::atomic::Ordering;
 use tiny_http::{Header, Method, Request, Response};
 
@@ -37,6 +38,28 @@ fn refused(req: &Request) -> Option<&'static str> {
     let json = header("Content-Type").is_some_and(|c| c.starts_with("application/json"));
     let own = header("Origin").is_none_or(|o| o.strip_prefix("http://") == Some(host));
     (*req.method() == Method::Post && !(json && own)).then_some("not a request of the ps5-bootc page")
+}
+
+/// What a POST from another address needs as `Authorization: Bearer`: made at start, shown in the
+/// notification with the page's address.
+pub fn token() -> &'static str {
+    static TOKEN: OnceLock<String> = OnceLock::new();
+    TOKEN.get_or_init(|| {
+        const CHARS: &[u8; 32] = b"23456789abcdefghijkmnpqrstuvwxyz";
+        let mut b = [0u8; 8];
+        crate::ps5os::random(&mut b);
+        b.iter().map(|&c| CHARS[c as usize % 32] as char).collect()
+    })
+}
+
+/// A POST from the PS5 itself, or with the token. PS5_BOOTC_TOKEN_ALL: the token from the PS5 too (tests).
+fn authorized(req: &Request) -> bool {
+    let local = req.remote_addr().is_some_and(|a| a.ip().is_loopback());
+    if local && std::env::var_os("PS5_BOOTC_TOKEN_ALL").is_none() {
+        return true;
+    }
+    let auth = req.headers().iter().find(|h| h.field.equiv("Authorization")).map(|h| h.value.as_str());
+    auth.and_then(|a| a.strip_prefix("Bearer ")).is_some_and(|t| t.trim().eq_ignore_ascii_case(token()))
 }
 
 /// `f` with the POST's JSON arguments; T's defaults when it has none.
@@ -104,6 +127,10 @@ fn query_arg<'a>(query: &'a str, key: &str) -> &'a str {
 pub fn handle(mut req: Request) {
     if let Some(why) = refused(&req) {
         let _ = req.respond(reply(403, "text/plain", why.as_bytes().to_vec()));
+        return;
+    }
+    if *req.method() == Method::Post && !authorized(&req) {
+        let _ = req.respond(json_reply(401, json!({ "error": "the code from the PS5 notification is needed" })));
         return;
     }
     let url = req.url().to_string();

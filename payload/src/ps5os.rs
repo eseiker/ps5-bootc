@@ -18,6 +18,14 @@ pub fn toast(msg: &str) {
     let _ = ps5::Toast::new(msg).sub("ps5-bootc").send();
 }
 
+unsafe extern "C" {
+    fn arc4random_buf(buf: *mut u8, n: usize);
+}
+
+pub fn random(buf: &mut [u8]) {
+    unsafe { arc4random_buf(buf.as_mut_ptr(), buf.len()) };
+}
+
 pub fn power_tick() {
     unsafe { sceSystemServicePowerTick() };
 }

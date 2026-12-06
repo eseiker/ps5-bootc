@@ -142,7 +142,7 @@ fn main() {
     };
     let url = format!("http://{}:{PORT}/", local_ip());
     log(&format!("ps5-bootc {VERSION} at {url}"));
-    toast(&url);
+    toast(&format!("{url}?token={}", api::token()));
     std::thread::spawn(ps5os::open_browser);
     std::thread::spawn(|| {
         let ssid = wifi();

@@ -3,6 +3,10 @@ pub fn toast(msg: &str) {
     eprintln!("toast: {msg}");
 }
 pub fn power_tick() {}
+pub fn random(buf: &mut [u8]) {
+    use std::io::Read;
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(buf)).expect("/dev/urandom");
+}
 pub fn open_browser() {}
 pub fn wifi() -> Option<String> {
     None
