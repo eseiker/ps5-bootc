@@ -111,10 +111,10 @@ pub fn write_table(d: &Dev, last_lba: u64, parts: &[Part], disk_guid: [u8; 16]) 
     };
     // Protective MBR as m2_init writes it.
     let mut mbr = vec![0; 512];
-    mbr[446 + 4] = 0xee;
-    put(&mut mbr, 446 + 8, MBR_LBA + 1, 4);
-    put(&mut mbr, 446 + 12, (last_lba - MBR_LBA).min(u32::MAX as u64), 4);
-    mbr[510..].copy_from_slice(&[0x55, 0xaa]);
+    mbr[gpt::MBR_TYPE] = gpt::MBR_PROTECTIVE;
+    put(&mut mbr, gpt::MBR_FIRST_LBA, MBR_LBA + 1, 4);
+    put(&mut mbr, gpt::MBR_SECTORS, (last_lba - MBR_LBA).min(u32::MAX as u64), 4);
+    mbr[510..].copy_from_slice(&gpt::MBR_SIGNATURE);
 
     let w = |buf: &[u8], lba: u64| d.f.write_all_at(buf, lba * 512).map_err(|e| format!("{path}: write: {e}"));
     // Backup first, so the primary header only points at a finished table.

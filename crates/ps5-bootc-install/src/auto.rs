@@ -9,7 +9,7 @@ use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::conf::{get, on};
 use ps5_bootc_common::filesystem::{EXT4, Filesystem};
 use ps5_bootc_common::probe::probe;
-use ps5_bootc_common::root::{M2_ROOT, USB_ROOT};
+use ps5_bootc_common::root::{CONNECTION, M2_ROOT, USB_ROOT};
 use ps5_bootc_registry::{find, find_layer};
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -22,9 +22,20 @@ use std::thread::sleep;
 use std::time::Duration;
 
 pub const LOG: &str = "/tmp/ps5-bootc-install.log";
+/// The progress page's.
 const PORT: u16 = 8085;
-/// psboot's: what the loader hands over in memory.
-const HANDOFF: &str = "/psboot/connection.json";
+/// How long the M.2 SSD's first install waits before it erases the SSD, and how often it says so.
+const ERASE_DELAY: Duration = Duration::from_secs(30);
+const ERASE_NOTICE: Duration = Duration::from_secs(5);
+/// How long a disk or partition takes to show up.
+const DEVICE_WAIT: u32 = 10;
+/// Lines of the installer's and the kernel's log on the progress page.
+const PAGE_LOG_LINES: usize = 80;
+const PAGE_KERNEL_LINES: usize = 30;
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
+/// syslog(2)'s actions.
+const SYSLOG_ACTION_READ_ALL: libc::c_int = 3;
+const SYSLOG_ACTION_SIZE_BUFFER: libc::c_int = 10;
 
 pub fn offline(msg: &str) -> ! {
     log(msg);
@@ -102,7 +113,7 @@ pub fn run(root: &str) -> Res {
 
 /// The first Wi-Fi network the loader handed over in memory: the one PS5 OS uses.
 fn handed_wifi() -> Option<(String, Option<String>)> {
-    let j: serde_json::Value = serde_json::from_str(&fs::read_to_string(HANDOFF).ok()?).ok()?;
+    let j: serde_json::Value = serde_json::from_str(&fs::read_to_string(Path::new("/").join(CONNECTION)).ok()?).ok()?;
     let n = j["networks"].as_array()?.first()?;
     Some((n["ssid"].as_str()?.to_string(), n["psk"].as_str().map(String::from)))
 }
@@ -132,18 +143,20 @@ fn load_modules() {
 fn prepare_disk(image: &str, backend: Backend) -> Res {
     let disk = disk_path();
     let part = format!("{disk}p1");
-    if !wait_for(10, || Path::new(&disk).exists()) {
+    if !wait_for(DEVICE_WAIT, || Path::new(&disk).exists()) {
         return Err(format!("no M.2 SSD ({disk})"));
     }
     if part_name(&part).is_none_or(|n| n != M2_ROOT) {
         log("the M.2 SSD has no Linux partition yet.");
         log(&format!("It will be ERASED for {image}: games and apps PS5 OS keeps on it too."));
-        for s in (5..=30).rev().step_by(5) {
-            log(&format!("erasing in {s} s; turn the PS5 off to keep the SSD as it is"));
-            sleep(Duration::from_secs(5));
+        let mut left = ERASE_DELAY;
+        while !left.is_zero() {
+            log(&format!("erasing in {} s; turn the PS5 off to keep the SSD as it is", left.as_secs()));
+            sleep(ERASE_NOTICE);
+            left = left.saturating_sub(ERASE_NOTICE);
         }
         init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
-        wait_for(10, || Path::new(&part).exists());
+        wait_for(DEVICE_WAIT, || Path::new(&part).exists());
         return Ok(());
     }
     match fs_on(&part) {
@@ -156,7 +169,7 @@ fn prepare_disk(image: &str, backend: Backend) -> Res {
     if backend.uses_esp() && esp().is_err() {
         log(&format!("the M.2 SSD has no ESP for the {} backend; partitioning it again", backend.name()));
         init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
-        wait_for(10, || Path::new(&part).exists() && esp().is_ok_and(|e| Path::new(&e).exists()));
+        wait_for(DEVICE_WAIT, || Path::new(&part).exists() && esp().is_ok_and(|e| Path::new(&e).exists()));
     }
     Ok(())
 }
@@ -173,9 +186,9 @@ fn fs_on(part: &str) -> (&'static str, String) {
 
 /// The kernel's log, as dmesg shows it.
 fn kernel_log() -> String {
-    let size = unsafe { libc::klogctl(10, std::ptr::null_mut(), 0) }.max(0) as usize;
+    let size = unsafe { libc::klogctl(SYSLOG_ACTION_SIZE_BUFFER, std::ptr::null_mut(), 0) }.max(0) as usize;
     let mut b = vec![0u8; size];
-    let n = unsafe { libc::klogctl(3, b.as_mut_ptr().cast(), size as _) }.max(0) as usize;
+    let n = unsafe { libc::klogctl(SYSLOG_ACTION_READ_ALL, b.as_mut_ptr().cast(), size as _) }.max(0) as usize;
     let log = String::from_utf8_lossy(&b[..n]);
     // Each line starts with its level, as <6>.
     let lines = log.lines().map(|l| l.strip_prefix('<').and_then(|l| l.split_once('>')).map_or(l, |(_, l)| l));
@@ -195,7 +208,7 @@ fn page(path: &str) -> (&'static str, Vec<u8>) {
         "/wpa.txt" => ("text/plain", text(WPA_LOG).into_bytes()),
         "/kernel.txt" => ("text/plain", kernel_log().into_bytes()),
         _ => {
-            let (last, kernel) = (tail(&text(LOG), 80), tail(&kernel_log(), 30));
+            let (last, kernel) = (tail(&text(LOG), PAGE_LOG_LINES), tail(&kernel_log(), PAGE_KERNEL_LINES));
             let cancel = match installers().is_empty() {
                 true => "",
                 false => "<button formaction=\"cancel\">Cancel the install</button> ",
@@ -281,8 +294,8 @@ fn reboot() {
 pub fn serve_log() -> Res {
     let l = TcpListener::bind(("0.0.0.0", PORT)).map_err(|e| format!("port {PORT}: {e}"))?;
     for mut s in l.incoming().flatten() {
-        let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
-        let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
+        let _ = s.set_read_timeout(Some(CLIENT_TIMEOUT));
+        let _ = s.set_write_timeout(Some(CLIENT_TIMEOUT));
         let mut line = String::new();
         if BufReader::new(&s).read_line(&mut line).is_err() {
             continue;

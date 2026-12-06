@@ -1,6 +1,7 @@
 //! Overrides from the environment, read once. The tests use them to point the installer at files.
 use ps5_bootc_common::conf;
-use std::path::PathBuf;
+use ps5_bootc_common::root::{EFI_MOUNT, STAGE1};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// Where the boot files go after an M.2 SSD install.
@@ -53,12 +54,12 @@ impl Config {
             disk: v("DISK"),
             part: v("PART"),
             fat: match v("EFI") {
-                None => Fat::Mounted("/boot/efi".into()),
+                None => Fat::Mounted(Path::new("/").join(EFI_MOUNT)),
                 Some(n) if n == "none" => Fat::None,
                 Some(d) => Fat::Dir(d.into()),
             },
             modules: v("MODULES").map(PathBuf::from),
-            stage1: v("STAGE1").unwrap_or_else(|| "/usr/lib/ps5-boot/stage1.img".into()).into(),
+            stage1: v("STAGE1").map_or_else(|| Path::new("/").join(STAGE1), PathBuf::from),
             runtime: v("RUNTIME"),
             bootc_args: v("BOOTC_ARGS").map(|a| a.split_whitespace().map(String::from).collect()).unwrap_or_default(),
             init_esp: v("ESP").is_none_or(|e| e != "0"),
