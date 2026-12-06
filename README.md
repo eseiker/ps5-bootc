@@ -61,8 +61,9 @@ line. In it:
   `PARTUUID=` or `/dev/...` (default `LABEL=ps5root`, after 10 s
   `LABEL=ps5root-m2`). A root without entries boots the XBOOTLDR or ESP on
   its disk that has them (the composefs backend). With no root by that
-  name stage-1 boots the first GPT partition that has BLS entries, USB
-  drives before the SSD.
+  name after 30 s stage-1 boots the first GPT partition that has BLS
+  entries, USB drives before the SSD; with the installer's settings it
+  waits 10 s for their root, then runs the installer.
 - `psboot.menu=` sets the menu's countdown in seconds; `0`: no menu.
 - `psboot.ui=text`: the menu as text on the console.
 - `psboot.shell` opens a shell in stage-1 (serial console only).
@@ -97,8 +98,10 @@ Settings → Manage Sources.
 ## Images
 
 Each entry in [`.github/images.json`](.github/images.json) is built as
-`ghcr.io/<owner>/ps5-<name>:latest` from its `base`. The `per_release`
-entries (BlueBuild) are built for the two newest Fedora releases as
+`ghcr.io/<owner>/ps5-<name>:latest` from its `base`, all of them after
+every run of the kernel workflow (daily, too), even when the kernel did not
+change. The `per_release` entries (BlueBuild) are built for the two newest
+Fedora releases as
 `:<release>`, the newest also as `:latest`; move on with `bootc switch ghcr.io/<owner>/ps5-<name>:<release>`.
 
 The `kernel` workflow runs daily and on pushes to main that touch the build,
