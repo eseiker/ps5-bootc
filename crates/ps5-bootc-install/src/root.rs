@@ -1,4 +1,5 @@
 //! The root file system: ext4 on ostree from the disk image, the others through bootc.
+use crate::auto::{Step, cancel_point};
 use crate::config::config;
 use crate::{Dev, Res, bootc, confirm, log, out, run, with_mounted};
 use ps5_bootc_common::backend::Backend;
@@ -51,6 +52,7 @@ pub fn write_root(
     then: impl FnOnce(&Path) -> Res,
 ) -> Res {
     let label = root.label.as_str();
+    let _step = Step::start("writing the image")?;
     if root.via_bootc() {
         let (fs, backend) = (root.fs.name, root.backend.name());
         log(&format!("installs {image} as {fs} on {backend} to {part} ({} MiB)", p.size >> 20));
@@ -72,6 +74,7 @@ pub fn write_root(
     // No file system until the download is in and checked.
     p.f.write_all_at(&vec![0; size.min(1 << 20) as usize], 0).map_err(|e| format!("{part}: {e}"))?;
     let head = write_partition(&mut img, start, size, &p.f, part)?;
+    cancel_point()?;
     p.f.write_all_at(&head, 0).and_then(|_| p.f.sync_all()).map_err(|e| format!("{part}: {e}"))?;
     drop(p);
 

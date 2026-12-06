@@ -255,6 +255,8 @@ pub fn deploy(root: &Path, image: &str, part: &str, r: &Root, then: impl FnOnce(
     args.push("/target");
     watch(image, part, || inside(root, "bootc", &args))?;
 
+    // Without its label the root is an unfinished install, which the next one overwrites.
+    crate::auto::cancel_point()?;
     // bootc leaves it read-only.
     run("mount", &["-o", "remount,rw", &t], 0)?;
     set_label(&target, label)?;
