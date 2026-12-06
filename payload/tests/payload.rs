@@ -209,6 +209,8 @@ fn payload() {
     };
     assert_eq!(send("settings", b"{\"image\":"), 400);
     assert_eq!(send("settings", &vec![b' '; 100 << 10]), 413);
+    assert_eq!(send("settings", br#"{"imgae":"x"}"#), 400, "a key the page does not send");
+    assert_eq!(send("reinstall", br#"{"image":1}"#), 400);
     assert_eq!(status(ureq::get(format!("{API}file?name=ps5-bootc.conf")).call()), 404);
     assert_eq!(send("file?name=ps5-bootc.conf", text("x").as_bytes()), 404);
     let page = ureq::get("http://localhost:8085/").call().unwrap();

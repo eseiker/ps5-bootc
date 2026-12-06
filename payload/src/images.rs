@@ -1,8 +1,9 @@
 //! The disk images to pick from: the names in .github/images.json (on Pages), the tags from ghcr.io.
+use crate::config::{IMAGE_CACHE, LOOKUP_THREADS, STACK};
 use crate::{ghcr, registry, site};
 use serde_json::{Value, json};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// bazzite, ps5-bazzite, owner/ps5-bazzite or ghcr.io/owner/ps5-bazzite, with or without a tag.
 pub fn normalize(r: &str) -> String {
@@ -41,7 +42,7 @@ fn lookup(name: &str) -> Vec<Value> {
 pub fn list() -> Value {
     static CACHE: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
     if let Some((t, v)) = &*CACHE.lock().unwrap()
-        && t.elapsed() < Duration::from_secs(600)
+        && t.elapsed() < IMAGE_CACHE
     {
         return v.clone();
     }
@@ -51,10 +52,10 @@ pub fn list() -> Value {
     };
     let found: Vec<Value> = std::thread::scope(|s| {
         let jobs: Vec<_> = names
-            .chunks(names.len().div_ceil(4).max(1))
+            .chunks(names.len().div_ceil(LOOKUP_THREADS).max(1))
             .map(|c| {
                 std::thread::Builder::new()
-                    .stack_size(8 << 20)
+                    .stack_size(STACK)
                     .spawn_scoped(s, || c.iter().flat_map(|n| lookup(n)).collect::<Vec<_>>())
             })
             .collect();

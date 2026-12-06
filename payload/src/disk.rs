@@ -1,5 +1,6 @@
 //! Only daNpM nodes are written; whole USB disks (daN) are only read, for
 //! their GPT. Never the SSD or the flash.
+use crate::config::{USB_DIRS, USB_DISKS, USB_PARTITIONS};
 use crate::registry::{Blob, Image, partition, write_partition};
 use crate::{log, sys};
 use ps5_bootc_common::backend::Backend;
@@ -43,7 +44,7 @@ struct Usb;
 
 impl Disks for Usb {
     fn disks(&self) -> Vec<(PathBuf, u64)> {
-        (0..16).map(|d| sys(&format!("/dev/da{d}"))).filter(|d| d.exists()).map(|d| (d, 512)).collect()
+        (0..USB_DISKS).map(|d| sys(&format!("/dev/da{d}"))).filter(|d| d.exists()).map(|d| (d, 512)).collect()
     }
 
     fn partition(&self, disk: &Path, n: u32) -> Option<PathBuf> {
@@ -51,7 +52,10 @@ impl Disks for Usb {
     }
 
     fn devices(&self) -> Vec<PathBuf> {
-        (0..16).flat_map(|d| (1..=8).map(move |p| sys(&format!("/dev/da{d}p{p}")))).filter(|d| d.exists()).collect()
+        (0..USB_DISKS)
+            .flat_map(|d| (1..=USB_PARTITIONS).map(move |p| sys(&format!("/dev/da{d}p{p}"))))
+            .filter(|d| d.exists())
+            .collect()
     }
 }
 
@@ -85,11 +89,9 @@ pub fn find_root() -> Result<Root, String> {
     Ok(Root { fs: what(&dev).unwrap_or("none"), dev, size })
 }
 
+/// The folder on a USB drive the loader boots from: the first with a kernel, in its order.
 pub fn fat_dir() -> Option<PathBuf> {
-    (0..4)
-        .flat_map(|n| [format!("/mnt/usb{n}/"), format!("/mnt/usb{n}/PS5/Linux/")])
-        .map(|d| sys(&d))
-        .find(|d| d.join("bzImage").exists())
+    USB_DIRS.iter().map(|d| sys(d)).find(|d| d.join("bzImage").exists())
 }
 
 /// After a failed run the root no longer says which image it had.
