@@ -1,6 +1,7 @@
 //! The page and its JSON API.
 use crate::config::{MAX_BODY, STACK};
-use crate::{Job, SSID, STATE, VERSION, databoot, disk, ghcr, images, loader, local_ip, log, settings, toast, uptime};
+use crate::method::{self, InstallMethod};
+use crate::{Job, SSID, STATE, VERSION, databoot, disk, ghcr, images, local_ip, log, settings, toast, uptime};
 use ps5_bootc_common::{cmdline, conf, entries};
 use ps5_bootc_registry::CANCEL;
 use serde::Deserialize;
@@ -94,29 +95,6 @@ fn page() -> Resp {
 
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
-struct Reinstall {
-    image: String,
-    filesystem: String,
-    backend: String,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-struct DataBoot {
-    install: bool,
-    /// The user was told that the installer erases the M.2 SSD, games and apps too.
-    erase_ok: bool,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-struct BootFiles {
-    #[serde(rename = "ref")]
-    reference: String,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
 struct Text {
     text: String,
 }
@@ -151,22 +129,10 @@ pub fn handle(mut req: Request) {
             Ok(()) => json_reply(200, json!({})),
             Err(e) => json_reply(400, json!({ "error": e })),
         }),
-        (Method::Post, "/api/reinstall") => with(&mut req, |r: Reinstall| {
-            start(Job::Reinstall, move || disk::reinstall(&images::normalize(&r.image), &r.filesystem, &r.backend))
-        }),
-        (Method::Post, "/api/data-boot") => with(&mut req, |d: DataBoot| {
-            if d.install && !d.erase_ok {
-                return json_reply(400, json!({ "error": "the installer erases the M.2 SSD: erase_ok is needed" }));
-            }
-            start(Job::DataBoot, move || databoot::run(d.install))
-        }),
-        (Method::Post, "/api/boot-files") => {
-            with(&mut req, |b: BootFiles| start(Job::BootFiles, move || databoot::update(&b.reference)))
-        }
-        (Method::Post, "/api/linux") => with(&mut req, |o: loader::Once| match o.args() {
-            Ok(once) => start(Job::Linux, move || loader::start(&once)),
-            Err(e) => json_reply(400, json!({ "error": e })),
-        }),
+        (Method::Post, "/api/reinstall") => install::<method::Reinstall>(&mut req),
+        (Method::Post, "/api/data-boot") => install::<method::DataBoot>(&mut req),
+        (Method::Post, "/api/boot-files") => install::<method::BootFiles>(&mut req),
+        (Method::Post, "/api/linux") => install::<method::Linux>(&mut req),
         (Method::Post, "/api/cancel") => cancel(),
         (Method::Post, "/api/quit") => match running() {
             Some(j) => json_reply(409, json!({ "error": format!("{j} is running") })),
@@ -260,6 +226,14 @@ fn status() -> Value {
             .and_then(|d| std::fs::read_to_string(d.join("cmdline.txt")).ok())
             .and_then(|c| cmdline::get(&c, cmdline::ROOT).map(str::to_string)),
         "wifi": SSID.get().cloned().flatten(),
+    })
+}
+
+/// The page's request for `M`, started as its job unless refused.
+fn install<M: InstallMethod>(req: &mut Request) -> Resp {
+    with(req, |m: M| match m.check() {
+        Ok(()) => start(M::JOB, move || m.run()),
+        Err(e) => json_reply(400, json!({ "error": e })),
     })
 }
 
