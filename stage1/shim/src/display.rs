@@ -162,18 +162,39 @@ fn hex32(s: Option<&str>) -> Option<u32> {
 }
 
 /// psboot.ps5.shim_mode=<mode>: display-modes.txt's values in place of the data's last writes to their
-/// registers, and its video message; the data as it is without one.
+/// registers, and its video messages; the data as it is without one.
 struct Mode {
     name: &'static str,
     /// Register, value, the step of the data's last write to it.
     regs: [(u32, u32, u64); 128],
     n: usize,
-    video: &'static str,
+    video: Video,
+}
+
+/// The messages in place of the data's `video` ones, in turn.
+#[derive(Clone, Copy)]
+struct Video([&'static str; 2]);
+
+impl Video {
+    /// What an `i` step sends; `k` counts the video ones gone by.
+    fn message(
+        &self,
+        m: &'static str,
+        mut tags: core::str::SplitAsciiWhitespace<'static>,
+        k: &mut usize,
+    ) -> &'static str {
+        if !tags.any(|t| t == "video") {
+            return m;
+        }
+        *k += 1;
+        self.0.get(*k - 1).copied().filter(|v| !v.is_empty()).unwrap_or(m)
+    }
 }
 
 impl Mode {
     unsafe fn new(bp: u64) -> Mode {
-        let mut m = Mode { name: "", regs: [(0, 0, 0); 128], n: 0, video: "" };
+        let mut m = Mode { name: "", regs: [(0, 0, 0); 128], n: 0, video: Video([""; 2]) };
+        let mut k = 0;
         let key = b"psboot.ps5.shim_mode=";
         let Some(want) = cmdline(bp).split(|&c| c == b' ').filter_map(|a| a.strip_prefix(key)).next_back() else {
             return m;
@@ -194,7 +215,12 @@ impl Mode {
                         m.n += 1;
                     }
                 }
-                "i" => m.video = f.next().unwrap_or(""),
+                "i" => {
+                    if let Some(v) = m.video.0.get_mut(k) {
+                        *v = f.next().unwrap_or("");
+                        k += 1;
+                    }
+                }
                 _ => {}
             }
         }
@@ -212,11 +238,6 @@ impl Mode {
     /// What step `step`, a write of `v` to `a`, writes.
     fn value(&self, step: u64, a: u32, v: u32) -> u32 {
         self.regs.iter().take(self.n).find(|e| e.0 == a && e.2 == step).map_or(v, |e| e.1)
-    }
-
-    /// The message an `i` step sends: the mode's for the video one.
-    fn message(&self, m: &'static str, mut tags: core::str::SplitAsciiWhitespace<'static>) -> &'static str {
-        if !self.video.is_empty() && tags.any(|t| t == "video") { self.video } else { m }
     }
 }
 
@@ -594,8 +615,8 @@ struct Icc {
     muted: bool,
     replugged: bool,
     rejected: u64,
-    /// The mode's video message, for the replug steps.
-    video: &'static str,
+    /// The mode's video messages, for the replug steps.
+    video: Video,
     buf: [u8; 0x7f0],
 }
 
@@ -672,11 +693,12 @@ impl Icc {
         if edid && self.muted && !self.replugged {
             log.at().s("EDID after HDCP failure: the replug steps again");
             (self.muted, self.replugged) = (false, true);
+            let mut k = 0;
             for (i, (_, op, mut f)) in steps().enumerate() {
                 if let (Some(m), Some("replug")) = (f.next(), f.next())
                     && op == "i"
                 {
-                    let m = if !self.video.is_empty() && f.any(|t| t == "video") { self.video } else { m };
+                    let m = self.video.message(m, f, &mut k);
                     self.send(log, i as u64 + 1, m);
                 }
             }
@@ -731,6 +753,7 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
 
     let regs = m as *mut u32;
     let (start, mut at, mut last) = (_rdtsc(), 0u64, None);
+    let mut videos = 0;
     let mut i = 0u64;
     let (mut ok, mut differ) = (true, 0u64);
     for (t, op, mut f) in steps() {
@@ -822,7 +845,7 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
             "i" => {
                 icc.notes(&mut log);
                 let m = f.next().unwrap_or("");
-                icc.send(&mut log, i, mode.message(m, f));
+                icc.send(&mut log, i, mode.video.message(m, f, &mut videos));
             }
             _ => {}
         }
