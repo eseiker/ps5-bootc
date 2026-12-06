@@ -133,7 +133,7 @@ pub fn reinstall(image: &str, fs: &str, backend: &str) -> Result<(), String> {
         i => i.to_string(),
     };
     log(&format!("looking up {image}"));
-    let blob: Blob = crate::registry::find(&image)?;
+    let blob: Blob = crate::registry::find_layer(&crate::registry::disk(&image)?)?;
     if let Some(d) = fat_dir() {
         let saved = std::fs::write(d.join(LAST), format!("# ps5-bootc: the image it installs here\n{image}\n"));
         if let Err(e) = saved {

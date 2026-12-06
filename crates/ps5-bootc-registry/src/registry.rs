@@ -334,11 +334,6 @@ pub fn find_layer(image: &str) -> Result<Blob, String> {
     layers(image)?.into_iter().next().ok_or_else(|| format!("{image} has no layers"))
 }
 
-/// The disk image of image: the first layer of [`disk`]'s artifact.
-pub fn find(image: &str) -> Result<Blob, String> {
-    find_layer(&disk(image)?)
-}
-
 pub fn files(image: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
     layers(image)?
         .into_iter()

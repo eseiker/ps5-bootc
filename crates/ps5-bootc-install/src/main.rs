@@ -14,7 +14,7 @@ use ps5_bootc_common::filesystem::BTRFS;
 use ps5_bootc_common::mounts::mount_points;
 use ps5_bootc_common::root::{INSTALLER, M2_ROOT};
 use ps5_bootc_common::{cmdline, dev_name, replace};
-use ps5_bootc_registry::{find, find_layer, ghcr};
+use ps5_bootc_registry::{disk, find_layer, ghcr};
 use root::Root;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
@@ -171,7 +171,7 @@ fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
         None => followed_image()?,
     };
     if dry {
-        let blob = find(&image)?;
+        let blob = find_layer(&disk(&image)?)?;
         log(&format!("{image}: {} MiB disk image; dry run, nothing written", blob.size >> 20));
         if root.via_bootc() {
             find_layer(&root.runtime)?;
