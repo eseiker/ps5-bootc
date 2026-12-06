@@ -1,6 +1,7 @@
 //! The boot files in data_dir= (/data/ps5-linux/), where our loader looks when no USB drive has them.
 use crate::settings::{self, conf, data_dir, data_dir_str, install_conf, with_label, with_root};
 use crate::{disk, log, registry};
+use ps5_bootc_common::UKI;
 use ps5_bootc_common::conf::{INSTALL, get};
 use std::collections::HashMap;
 use std::path::Path;
@@ -39,11 +40,11 @@ pub fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
 }
 
 /// The kernel and initrd the loader starts without the installer: U-Boot and the psboot UKI when
-/// ps5-boot has them, so the OS boots through UEFI, else bzImage and stage-1's initrd.img.
-fn booting(files: &HashMap<String, Vec<u8>>) -> (&[u8], &[u8]) {
+/// ps5-boot has them, so the OS boots through UEFI, else bzImage and stage-1's initrd.img; and whether it is the UKI.
+fn booting(files: &HashMap<String, Vec<u8>>) -> (&[u8], &[u8], bool) {
     match (files.get("uboot-shim"), files.get("psboot.efi")) {
-        (Some(shim), Some(uki)) => (shim, uki),
-        _ => (&files["bzImage"], &files["initrd.img"]),
+        (Some(shim), Some(uki)) => (shim, uki, true),
+        _ => (&files["bzImage"], &files["initrd.img"], false),
     }
 }
 
@@ -96,12 +97,17 @@ pub fn refresh_settings() -> Result<(), String> {
 pub fn update(r: &str) -> Result<(), String> {
     let files = boot_files(r)?;
     let mut places = 0;
-    let (kernel, initrd) = booting(&files);
+    let (kernel, initrd, uki) = booting(&files);
     if let Some(dir) = disk::fat_dir() {
         write_in(&dir, "bzImage", &[kernel])?;
-        write_in(&dir, "initrd.img", &[initrd])?;
+        if uki {
+            write_in(&dir, UKI, &[initrd])?;
+            let _ = std::fs::remove_file(dir.join("initrd.img"));
+        } else {
+            write_in(&dir, "initrd.img", &[initrd])?;
+        }
         write_in(&dir, "install.img", &[&files["install.img"]])?;
-        log(&format!("updated bzImage, initrd.img and install.img in {}", dir.display()));
+        log(&format!("updated the boot files in {}", dir.display()));
         places += 1;
     }
     if data_dir().join("bzImage").exists() {
@@ -151,7 +157,7 @@ pub fn run(m2: M2) -> Result<(), String> {
             (Some(image), with_label)
         }
         M2::Keep => {
-            let (kernel, initrd) = booting(&files);
+            let (kernel, initrd, _) = booting(&files);
             write("initrd.img", &[initrd])?;
             write("bzImage", &[kernel])?;
             (None, with_root)

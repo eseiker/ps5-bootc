@@ -95,7 +95,7 @@ jobs:
           sudo cp "work/root/usr/lib/modules/$kver/vmlinuz" out/bzImage
           # U-Boot (out/uboot-shim) and a UKI of the kernel and stage-1: the payload boots these, for UEFI.
           sudo out/ps5-bootc-install boot-files work out/bzImage out/initrd.img
-          sudo mv work/initrd.img out/psboot.efi
+          sudo mv work/EFI/BOOT/BOOTX64.EFI out/psboot.efi
           sudo cp disk/cmdline.txt disk/vram.txt out/
           ls -l out
 

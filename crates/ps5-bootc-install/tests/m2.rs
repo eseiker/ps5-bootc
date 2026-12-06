@@ -312,16 +312,21 @@ fn boot_files() {
     fs::write(p("lib/psboot-stub.efi"), stub()).unwrap();
     assert!(run(&w, &[], &args));
     assert_eq!(fs::read(p("fat/bzImage")).unwrap(), b"shim");
-    let (k, r) = psboot_core::uki::split(&p("fat/initrd.img"), &p("split")).unwrap();
+    let (k, r) = psboot_core::uki::split(&p("fat/EFI/BOOT/BOOTX64.EFI"), &p("split")).unwrap();
     assert_eq!((fs::read(k).unwrap(), fs::read(r).unwrap()), (kernel, stage1));
-    assert!(!p("fat/initrd.img.new").exists());
+    assert!(!p("fat/initrd.img").exists() && !p("fat/EFI/BOOT/BOOTX64.EFI.new").exists());
 
     eprintln!("=== the same files again: nothing written ===");
     let mtime = |f: &str| fs::metadata(p(f)).unwrap().modified().unwrap();
-    let before = (mtime("fat/bzImage"), mtime("fat/initrd.img"));
+    let before = (mtime("fat/bzImage"), mtime("fat/EFI/BOOT/BOOTX64.EFI"));
     std::thread::sleep(std::time::Duration::from_millis(20));
     assert!(run(&w, &[], &args));
-    assert_eq!((mtime("fat/bzImage"), mtime("fat/initrd.img")), before);
+    assert_eq!((mtime("fat/bzImage"), mtime("fat/EFI/BOOT/BOOTX64.EFI")), before);
+
+    eprintln!("=== the UKI as initrd.img (older installs) moves to EFI/BOOT ===");
+    fs::rename(p("fat/EFI/BOOT/BOOTX64.EFI"), p("fat/initrd.img")).unwrap();
+    assert!(run(&w, &[], &["boot-files", "fat", "vmlinuz", "lib/stage1.img", "vmlinuz", "lib/stage1.img"]));
+    assert!(!p("fat/initrd.img").exists() && p("fat/EFI/BOOT/BOOTX64.EFI").is_file());
 
     eprintln!("=== an update, only over the files the old kernel and stage-1 made ===");
     fs::create_dir_all(p("new")).unwrap();
