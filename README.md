@@ -99,13 +99,9 @@ Settings → Manage Sources.
 
 Each entry in [`.github/images.json`](.github/images.json) is built as
 `ghcr.io/<owner>/ps5-<name>:latest` from its `base`, all of them after
-every run of the kernel workflow (daily, too), even when the kernel did not
-change. The `per_release` entries (BlueBuild) are built for the two newest
-Fedora releases as
-`:<release>`, the newest also as `:latest`; move on with `bootc switch ghcr.io/<owner>/ps5-<name>:<release>`.
-
-The `kernel` workflow runs daily and on pushes to main that touch the build,
-and every run of it, new kernel or not, rebuilds and pushes every image.
+every run of the kernel workflow (daily, and on pushes to main that touch
+the build), even when the kernel did not change. The `per_release` entries
+(BlueBuild) are built for the two newest Fedora releases as `:<release>`, the newest also as `:latest`; move on with `bootc switch ghcr.io/<owner>/ps5-<name>:<release>`.
 
 The PS5 layer (`Containerfile`, `build/`) swaps in the PS5 kernel and adds
 kernel arguments, warm reboot and the Wi-Fi/Bluetooth helpers. The PS5
