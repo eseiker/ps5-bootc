@@ -1,11 +1,14 @@
 #!/bin/sh
-# A mount for psboot.efi= (or ps5boot.efi=; UUID=, PARTUUID= or /dev/...): the
-# ESP on the root's disk, else the FAT stage-1 started from. None without it.
+# The ESP mount for a stage-1 from before systemd.mount-extra=, which passes
+# psboot.efi= or ps5boot.efi= (UUID=, PARTUUID= or /dev/...) instead.
 set -f
 efi=
 read -r cmdline < /proc/cmdline
 for a in $cmdline; do
-    case "$a" in psboot.efi=* | ps5boot.efi=*) efi="${a#*.efi=}" ;; esac
+    case "$a" in
+        psboot.efi=* | ps5boot.efi=*) efi="${a#*.efi=}" ;;
+        systemd.mount-extra=*:/boot:* | systemd.mount-extra=*:/boot/efi:*) exit 0 ;;
+    esac
 done
 case "$efi" in
     UUID=*) what="/dev/disk/by-uuid/${efi#UUID=}" ;;
