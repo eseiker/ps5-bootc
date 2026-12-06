@@ -29,6 +29,7 @@ fn media_size(f: &File) -> Option<u64> {
     unsafe extern "C" {
         fn ioctl(fd: i32, req: u64, ...) -> i32;
     }
+    /// FreeBSD <sys/disk.h>: _IOR('d', 129, off_t).
     const DIOCGMEDIASIZE: u64 = 0x4008_6481;
     let mut size: i64 = 0;
     (unsafe { ioctl(f.as_raw_fd(), DIOCGMEDIASIZE, &mut size as *mut i64) } == 0).then_some(size as u64)
@@ -94,7 +95,7 @@ pub fn fat_dir() -> Option<PathBuf> {
     USB_DIRS.iter().map(|d| sys(d)).find(|d| d.join("bzImage").exists())
 }
 
-/// After a failed run the root no longer says which image it had.
+/// The image reinstall() last wrote, on the FAT: after a failed run the root no longer says.
 const LAST: &str = "ps5-reinstall.last";
 
 pub fn usb_image(root: &Root) -> Result<String, String> {

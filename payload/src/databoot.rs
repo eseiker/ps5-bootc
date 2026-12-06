@@ -38,8 +38,8 @@ pub fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
     Ok(files)
 }
 
-/// What the loader starts, the installer aside: U-Boot and the UKI of the kernel
-/// and stage-1 when ps5-boot has them, so the OS gets UEFI; else those two.
+/// The kernel and initrd the loader starts without the installer: U-Boot and the psboot UKI when
+/// ps5-boot has them, so the OS boots through UEFI, else bzImage and stage-1's initrd.img.
 fn booting(files: &HashMap<String, Vec<u8>>) -> (&[u8], &[u8]) {
     match (files.get("uboot-shim"), files.get("psboot.efi")) {
         (Some(shim), Some(uki)) => (shim, uki),

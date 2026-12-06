@@ -22,8 +22,8 @@ fn json_reply(code: u16, v: Value) -> Resp {
     reply(code, "application/json", v.to_string().into_bytes())
 }
 
-/// A page of another site can send requests here too. It cannot send JSON or
-/// our Origin, and a name it rebinds to this address is not an address.
+/// Why a request another site's page could make is refused: a POST without JSON or from another
+/// Origin (cross-site request forgery), or a Host that is a name, not an address (DNS rebinding).
 fn refused(req: &Request) -> Option<&'static str> {
     let header = |n: &'static str| req.headers().iter().find(|h| h.field.equiv(n)).map(|h| h.value.as_str());
     let host = header("Host").unwrap_or("");

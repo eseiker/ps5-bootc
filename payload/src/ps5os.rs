@@ -23,7 +23,7 @@ pub fn power_tick() {
 
 pub fn open_browser() {
     static INIT: std::sync::Once = std::sync::Once::new();
-    // As Payload Manager does.
+    // Once, before the browser opens, as ps5-payload-manager does.
     INIT.call_once(|| {
         let mut prio: i32 = 256;
         unsafe { sceUserServiceInitialize(&mut prio as *mut i32 as *mut _) };
@@ -40,22 +40,33 @@ fn reg_bytes(key: i64, n: usize) -> Option<Vec<u8>> {
     (unsafe { sceRegMgrGetStr(key, b.as_mut_ptr(), n as i32) } == 0).then_some(b)
 }
 
+/// Registry keys of PS5 OS's network settings (ps5-payload-dev/regdump). A profile's key is
+/// `(profile - 1) * PROFILE_STEP + key`, for profiles 1..=PROFILES.
+const CURRENT_PROFILE: i64 = 0x1419_0B00;
+const PROFILE_STEP: i64 = 0x10000;
+const PROFILES: i64 = 10;
+/// 1: a Wi-Fi profile.
+const PROFILE_DEVICE: i64 = 0x143C_0200;
+/// The SSID, 32 bytes and a NUL.
+const PROFILE_SSID: (i64, usize) = (0x143C_4001, 33);
+/// The passphrase, NUL-terminated.
+const PROFILE_PSK: (i64, usize) = (0x143C_4006, 260);
+
 /// The PS5 OS network profiles' Wi-Fi names, the one in use first, and the passphrases.
-/// Key IDs from ps5-payload-dev/regdump.
 fn wifi_profiles() -> impl Iterator<Item = (String, Option<String>)> {
-    let key = |n: i64, key: i64| (n - 1) * 0x10000 + key;
+    let key = |p: i64, key: i64| (p - 1) * PROFILE_STEP + key;
     let mut cur = 0;
-    unsafe { sceRegMgrGetInt(0x1419_0B00, &mut cur) };
+    unsafe { sceRegMgrGetInt(CURRENT_PROFILE, &mut cur) };
     let cur = cur as i64;
     let text = |b: Vec<u8>| String::from_utf8(b.split(|&c| c == 0).next()?.to_vec()).ok().filter(|s| !s.is_empty());
-    std::iter::once(cur).chain((1..=10).filter(move |&p| p != cur)).filter(|p| (1..=10).contains(p)).filter_map(
-        move |p| {
-            let mut dev = 0;
-            (unsafe { sceRegMgrGetInt(key(p, 0x143C_0200), &mut dev) } == 0 && dev == 1).then_some(())?;
-            let ssid = reg_bytes(key(p, 0x143C_4001), 33).filter(|b| b[32] == 0).and_then(text)?;
-            Some((ssid, reg_bytes(key(p, 0x143C_4006), 260).and_then(text)))
-        },
-    )
+    let profiles = std::iter::once(cur).chain((1..=PROFILES).filter(move |&p| p != cur));
+    profiles.filter(|p| (1..=PROFILES).contains(p)).filter_map(move |p| {
+        let mut dev = 0;
+        (unsafe { sceRegMgrGetInt(key(p, PROFILE_DEVICE), &mut dev) } == 0 && dev == 1).then_some(())?;
+        let (ssid_key, ssid_len) = PROFILE_SSID;
+        let ssid = reg_bytes(key(p, ssid_key), ssid_len).filter(|b| b[ssid_len - 1] == 0).and_then(text)?;
+        Some((ssid, reg_bytes(key(p, PROFILE_PSK.0), PROFILE_PSK.1).and_then(text)))
+    })
 }
 
 /// The Wi-Fi PS5 OS uses (its name only).
@@ -99,18 +110,24 @@ unsafe extern "C" {
     fn sysctl(name: *const i32, namelen: u32, old: *mut u8, oldlen: *mut usize, new: *const u8, newlen: usize) -> i32;
 }
 
+/// `struct statfs` of the SDK (FreeBSD 11): its size, and f_mntfromname and f_mntonname.
+const STATFS_SIZE: usize = 472;
+const STATFS_FROM: usize = 296;
+const STATFS_ON: usize = 384;
+const MNAMELEN: usize = 88;
+const MNT_NOWAIT: i32 = 2;
+
 /// The mount table: (from, on) of each mount.
 fn mounts() -> Vec<(String, std::ffi::CString)> {
-    // struct statfs of the SDK (FreeBSD 11): 472 bytes, names of 88 at 296 and 384.
-    const SIZE: usize = 472;
-    const MNT_NOWAIT: i32 = 2;
     let n = unsafe { getfsstat(std::ptr::null_mut(), 0, MNT_NOWAIT) };
-    let mut buf = vec![0u8; (n.max(0) as usize + 16) * SIZE];
+    // Room for mounts made between the two calls.
+    let mut buf = vec![0u8; (n.max(0) as usize + 16) * STATFS_SIZE];
     let n = unsafe { getfsstat(buf.as_mut_ptr(), buf.len() as i64, MNT_NOWAIT) };
-    let name = |m: &[u8], o: usize| std::ffi::CStr::from_bytes_until_nul(&m[o..o + 88]).ok().map(|c| c.to_owned());
-    buf.chunks(SIZE)
+    let name =
+        |m: &[u8], o: usize| std::ffi::CStr::from_bytes_until_nul(&m[o..o + MNAMELEN]).ok().map(|c| c.to_owned());
+    buf.chunks(STATFS_SIZE)
         .take(n.max(0) as usize)
-        .filter_map(|m| Some((name(m, 296)?.to_string_lossy().into_owned(), name(m, 384)?)))
+        .filter_map(|m| Some((name(m, STATFS_FROM)?.to_string_lossy().into_owned(), name(m, STATFS_ON)?)))
         .collect()
 }
 
@@ -126,6 +143,7 @@ fn m2_mounts() -> Vec<(String, std::ffi::CString)> {
 fn sysctl_bytes(mib: &[i32]) -> Option<Vec<u8>> {
     let mut len = 0;
     unsafe { sysctl(mib.as_ptr(), mib.len() as u32, std::ptr::null_mut(), &mut len, std::ptr::null(), 0) };
+    // Room for what changes between the two calls.
     let mut buf = vec![0u8; len + 64 * 1024];
     len = buf.len();
     (unsafe { sysctl(mib.as_ptr(), mib.len() as u32, buf.as_mut_ptr(), &mut len, std::ptr::null(), 0) } == 0).then(
@@ -147,8 +165,7 @@ fn records(buf: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
-/// What keeps `on` busy: mounts inside it or from it, and processes with files (or their
-/// working directory) in it.
+/// `p` is `dir` or under it.
 fn inside(p: &str, dir: &str) -> bool {
     p.strip_prefix(dir).is_some_and(|r| r.is_empty() || r.starts_with('/'))
 }
@@ -167,25 +184,30 @@ fn inner_mounts(on: &str) -> Vec<(String, std::ffi::CString)> {
     m
 }
 
+const CTL_KERN: i32 = 1;
+const KERN_PROC: i32 = 14;
+const KERN_PROC_PROC: i32 = 8;
+const KERN_PROC_FILEDESC: i32 = 33;
+/// `struct kinfo_proc` as this kernel has it (ps5-payload-dev/shsrv): ki_pid and ki_comm.
+const KI_PID: usize = 72;
+const KI_COMM: std::ops::Range<usize> = 447..464;
+
+/// What keeps `on` busy: mounts inside it or from it, and processes with files (or their
+/// working directory) in it.
 fn holders(on: &str) -> Vec<String> {
     let inside = |p: &str| inside(p, on);
     let mut out: Vec<String> =
         inner_mounts(on).iter().map(|(from, o)| format!("mount {from} on {}", o.to_string_lossy())).collect();
-    // kinfo_proc as this kernel has it (ps5-payload-dev/shsrv): pid at 72, name at 447.
-    const CTL_KERN: i32 = 1;
-    const KERN_PROC: i32 = 14;
-    const KERN_PROC_PROC: i32 = 8;
-    const KERN_PROC_FILEDESC: i32 = 33;
     let Some(procs) = sysctl_bytes(&[CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0]) else {
         out.push(format!("no process list: {}", std::io::Error::last_os_error()));
         return out;
     };
     let needle = on.as_bytes();
-    for p in records(&procs).filter(|p| p.len() >= 464) {
-        let pid = i32::from_ne_bytes(p[72..76].try_into().unwrap());
-        let name = std::ffi::CStr::from_bytes_until_nul(&p[447..464]).map(|c| c.to_string_lossy()).unwrap_or_default();
+    for p in records(&procs).filter(|p| p.len() >= KI_COMM.end) {
+        let pid = i32::from_ne_bytes(p[KI_PID..KI_PID + 4].try_into().unwrap());
+        let name = std::ffi::CStr::from_bytes_until_nul(&p[KI_COMM]).map(|c| c.to_string_lossy()).unwrap_or_default();
         let Some(files) = sysctl_bytes(&[CTL_KERN, KERN_PROC, KERN_PROC_FILEDESC, pid]) else { continue };
-        // A path anywhere in a kinfo_file record: its layout is left alone.
+        // The path anywhere in a kinfo_file record, so its layout does not matter.
         let mut paths: Vec<String> = records(&files)
             .filter_map(|f| {
                 let at = f.windows(needle.len()).position(|w| w == needle)?;

@@ -160,7 +160,7 @@ fn main() {
     workers.into_iter().for_each(|w| drop(w.join()));
 }
 
-/// One already running steps aside unless it has a job.
+/// The server on PORT. A payload already there is asked to quit; None if it has a job running.
 fn listen() -> Option<Server> {
     for _ in 0..TRIES {
         if let Ok(s) = Server::http(("0.0.0.0", PORT)) {
