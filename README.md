@@ -205,7 +205,9 @@ packages and hand-added kernel arguments don't). The old install waits in
 3. Start Linux with ethernet or that Wi-Fi. After a 30 s
    countdown (turn the PS5 off to keep the SSD) it partitions the SSD,
    installs and boots the image. Progress is on screen and at
-   `http://<the PS5's address>:8085/`, like the payload.
+   `http://<the PS5's address>:8085/`, like the payload; its Cancel and
+   Restart buttons need the `?token=` address the TV shows, and Cancel
+   stops before the next step.
 
 It only writes an SSD with no finished install. Start Linux rewrites the
 installer's settings, so a new image or turning the dry run off takes

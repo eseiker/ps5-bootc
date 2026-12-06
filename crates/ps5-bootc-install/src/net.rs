@@ -10,7 +10,7 @@ use std::process::Command;
 use std::thread::sleep;
 use std::time::Duration;
 
-pub const WPA_LOG: &str = "/tmp/wpa.log";
+const WPA_LOG: &str = "/tmp/wpa.log";
 pub const ADDR: &str = "/tmp/ps5-bootc-install.addr";
 const WPA_CONF: &str = "/tmp/wpa.conf";
 /// Seconds for a Wi-Fi device's driver to come up, and for a cable's link.
@@ -42,7 +42,7 @@ fn wpa_conf(ssid: &str, psk: Option<&str>) -> Result<String, String> {
 }
 
 /// Readable by root only: it holds the passphrase.
-fn write_private(path: &str, text: &str) -> io::Result<()> {
+pub fn write_private(path: &str, text: &str) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}

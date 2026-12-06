@@ -2,7 +2,7 @@
 //! the USB drive. Exit 2: no network, stage-1 reboots.
 use crate::config::{Fat, config};
 use crate::m2::{self, disk_path, esp, init, install, part_name};
-use crate::net::{ADDR, WPA_LOG, network};
+use crate::net::{ADDR, network, write_private};
 use crate::root::Root;
 use crate::{Res, log, me, usb, wait_for};
 use ps5_bootc_common::backend::Backend;
@@ -36,6 +36,15 @@ const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
 /// syslog(2)'s actions.
 const SYSLOG_ACTION_READ_ALL: libc::c_int = 3;
 const SYSLOG_ACTION_SIZE_BUFFER: libc::c_int = 10;
+/// For serve-log, its own process: the token a POST needs, the page's cancel request and the step the install
+/// is in when that step writes to the disk.
+const TOKEN: &str = "/run/ps5-bootc-install.token";
+const CANCEL: &str = "/run/ps5-bootc-install.cancel";
+const STEP: &str = "/run/ps5-bootc-install.step";
+const TOKEN_LEN: usize = 8;
+const TOKEN_CHARS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
+/// After a wrong token: guessing one takes long.
+const BAD_TOKEN_DELAY: Duration = Duration::from_secs(1);
 
 pub fn offline(msg: &str) -> ! {
     log(msg);
@@ -45,6 +54,9 @@ pub fn offline(msg: &str) -> ! {
 pub fn run(root: &str) -> Res {
     if let Ok(f) = File::create(LOG) {
         let _ = crate::LOG_FILE.set(f);
+    }
+    for f in [CANCEL, STEP] {
+        let _ = fs::remove_file(f);
     }
     let path = &config().settings;
     let conf = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -93,7 +105,13 @@ pub fn run(root: &str) -> Res {
         .spawn()
         .is_ok()
     {
-        log(&format!("progress: http://{}:{PORT}/", addr.as_deref().unwrap_or("?")));
+        let url = format!("http://{}:{PORT}/", addr.as_deref().unwrap_or("?"));
+        log(&format!("progress: {url}"));
+        // On the TV only: the log is on the page.
+        match new_token() {
+            Ok(t) => println!("ps5-bootc-install: progress page, to cancel or restart: {url}?token={t}"),
+            Err(e) => log(&format!("{TOKEN}: {e}; the page cannot cancel or restart")),
+        }
     }
     if dry {
         let found = find(image).and_then(|_| if r.via_bootc() { find_layer(runtime).map(|_| ()) } else { Ok(()) });
@@ -111,6 +129,41 @@ pub fn run(root: &str) -> Res {
     r.map_err(|e| format!("{e}; install failed, start the loader again to retry"))
 }
 
+/// A new token for the page's buttons, readable by root only.
+fn new_token() -> Res<String> {
+    let mut b = [0u8; TOKEN_LEN];
+    File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).map_err(|e| e.to_string())?;
+    let t: String = b.iter().map(|&c| TOKEN_CHARS[c as usize % TOKEN_CHARS.len()] as char).collect();
+    let _ = fs::create_dir_all("/run");
+    write_private(TOKEN, &t).map_err(|e| e.to_string())?;
+    Ok(t)
+}
+
+/// A safe point between steps: stops the install when the page asked to.
+pub fn cancel_point() -> Res {
+    match Path::new(CANCEL).exists() {
+        true => Err("cancelled from the progress page".into()),
+        false => Ok(()),
+    }
+}
+
+/// A step that writes to the disk, which the page's cancel waits for. Ends when dropped.
+pub struct Step;
+
+impl Step {
+    pub fn start(what: &str) -> Res<Step> {
+        cancel_point()?;
+        let _ = fs::write(STEP, what);
+        Ok(Step)
+    }
+}
+
+impl Drop for Step {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(STEP);
+    }
+}
+
 /// The first Wi-Fi network the loader handed over in memory: the one PS5 OS uses.
 fn handed_wifi() -> Option<(String, Option<String>)> {
     let j: serde_json::Value = serde_json::from_str(&fs::read_to_string(Path::new("/").join(CONNECTION)).ok()?).ok()?;
@@ -126,6 +179,7 @@ fn prepare_usb() -> Res<usb::Drive> {
         return Err(format!("{} has a {t} file system labelled '{l}'; not touching it", s.part));
     }
     log(&format!("installing to {}", s.part));
+    cancel_point()?;
     usb::grow(&s)?;
     Ok(s)
 }
@@ -154,6 +208,7 @@ fn prepare_disk(image: &str, backend: Backend) -> Res {
             sleep(ERASE_NOTICE);
             left = left.saturating_sub(ERASE_NOTICE);
         }
+        cancel_point()?;
         init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
         wait_for(DEVICE_WAIT, || Path::new(&part).exists());
         return Ok(());
@@ -167,6 +222,7 @@ fn prepare_disk(image: &str, backend: Backend) -> Res {
     // Partitioned before init made an ESP: nothing on it to keep.
     if backend.uses_esp() && esp().is_err() {
         log(&format!("the M.2 SSD has no ESP for the {} backend; partitioning it again", backend.name()));
+        cancel_point()?;
         init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
         wait_for(DEVICE_WAIT, || Path::new(&part).exists() && esp().is_ok_and(|e| Path::new(&e).exists()));
     }
@@ -219,25 +275,48 @@ fn tail(text: &str, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n").replace('&', "&amp;").replace('<', "&lt;")
 }
 
-fn page(path: &str) -> (&'static str, Vec<u8>) {
+/// The token, when the request's query has the right one.
+fn token(query: &str) -> Option<String> {
+    let t = fs::read_to_string(TOKEN).ok()?.trim().to_string();
+    if t.is_empty() {
+        return None;
+    }
+    query.split('&').any(|kv| kv.strip_prefix("token=") == Some(t.as_str())).then_some(t)
+}
+
+fn page(path: &str, token: Option<&str>) -> (&'static str, Vec<u8>) {
     let text = |f: &str| String::from_utf8_lossy(&fs::read(f).unwrap_or_default()).replace('\r', "\n");
     match path {
         "/log.txt" => ("text/plain", text(LOG).into_bytes()),
-        "/wpa.txt" => ("text/plain", text(WPA_LOG).into_bytes()),
         "/kernel.txt" => ("text/plain", kernel_log().into_bytes()),
         _ => {
             let (last, kernel) = (tail(&text(LOG), PAGE_LOG_LINES), tail(&kernel_log(), PAGE_KERNEL_LINES));
-            let cancel = match installers().is_empty() {
-                true => "",
-                false => "<button formaction=\"cancel\">Cancel the install</button> ",
+            let running = !installers().is_empty();
+            let buttons = match token {
+                None => "<p>To cancel or restart, open the address the TV shows, with its token.</p>".to_string(),
+                Some(t) => {
+                    let cancel = match (running, Path::new(CANCEL).exists()) {
+                        (true, false) => {
+                            format!("<button formaction=\"cancel?token={t}\">Cancel the install</button> ")
+                        }
+                        _ => String::new(),
+                    };
+                    format!(
+                        "<form method=\"post\">{cancel}\
+                         <button formaction=\"reboot?token={t}\">Restart into the PS5 OS</button></form>"
+                    )
+                }
+            };
+            let cancelling = match (running && Path::new(CANCEL).exists(), fs::read_to_string(STEP)) {
+                (false, _) => String::new(),
+                (true, Ok(step)) => format!("<p>Cancelling: the install stops after {}.</p>", tail(&step, 1)),
+                (true, Err(_)) => "<p>Cancelling: the install stops before its next step.</p>".to_string(),
             };
             let html = format!(
                 "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"10\">\
-                 <title>ps5-bootc install</title><pre>{last}</pre>\
-                 <form method=\"post\">{cancel}<button formaction=\"reboot\">Restart into the PS5 OS</button></form>\
+                 <title>ps5-bootc install</title><pre>{last}</pre>{cancelling}{buttons}\
                  <h3>Kernel</h3><pre>{kernel}</pre>\
-                 <p><a href=\"log.txt\">whole log</a> · <a href=\"kernel.txt\">kernel log</a> · \
-                 <a href=\"wpa.txt\">Wi-Fi log</a></p>"
+                 <p><a href=\"log.txt\">whole log</a> · <a href=\"kernel.txt\">kernel log</a></p>"
             );
             ("text/html", html.into_bytes())
         }
@@ -254,18 +333,6 @@ fn note(msg: &str) {
     }
 }
 
-/// (pid, parent) of every process.
-fn processes() -> Vec<(i32, i32)> {
-    let dirs = fs::read_dir("/proc").into_iter().flatten().flatten();
-    dirs.filter_map(|e| {
-        let s = fs::read_to_string(e.path().join("stat")).ok()?;
-        // pid (comm) state ppid: comm may hold spaces and parentheses.
-        let ppid = s.rsplit_once(") ")?.1.split(' ').nth(1)?.parse().ok()?;
-        Some((e.file_name().to_str()?.parse().ok()?, ppid))
-    })
-    .collect()
-}
-
 /// The running installs: this program's `auto`.
 fn installers() -> Vec<i32> {
     let me = me();
@@ -276,27 +343,18 @@ fn installers() -> Vec<i32> {
         let exe = a.next().map(|e| Path::new(OsStr::from_bytes(e)).file_name());
         exe.flatten() == name && a.next() == Some(b"auto")
     };
-    processes().into_iter().map(|(p, _)| p).filter(|&p| ours(p)).collect()
+    let pids = fs::read_dir("/proc").into_iter().flatten().flatten();
+    pids.filter_map(|e| e.file_name().to_str()?.parse().ok()).filter(|&p| ours(p)).collect()
 }
 
-/// The installs, then all they started (bootc, mkfs, wpa_supplicant) but this page.
+/// The install stops at its next safe point (see [`cancel_point`]): a step that writes to the disk finishes.
 fn cancel() {
-    let (all, me) = (processes(), std::process::id() as i32);
-    let mut kill = installers();
-    let mut i = 0;
-    while i < kill.len() {
-        let p = kill[i];
-        let new: Vec<i32> =
-            all.iter().filter(|&&(c, pp)| pp == p && c != me && !kill.contains(&c)).map(|c| c.0).collect();
-        kill.extend(new);
-        i += 1;
-    }
-    if kill.is_empty() {
+    if installers().is_empty() || File::create(CANCEL).is_err() {
         return;
     }
-    note("cancelled from the progress page");
-    for p in kill {
-        unsafe { libc::kill(p, libc::SIGKILL) };
+    match fs::read_to_string(STEP) {
+        Ok(step) => note(&format!("cancelled from the progress page; stopping after {step}")),
+        Err(_) => note("cancelled from the progress page; stopping before the next step"),
     }
 }
 
@@ -319,9 +377,19 @@ pub fn serve_log() -> Res {
             continue;
         }
         let mut w = line.split(' ');
-        let (method, path) = (w.next().unwrap_or(""), w.next().unwrap_or("/"));
+        let (method, target) = (w.next().unwrap_or(""), w.next().unwrap_or("/"));
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        let token = token(query);
+        if token.is_none() && (method == "POST" || query.contains("token=")) {
+            sleep(BAD_TOKEN_DELAY);
+        }
         if method == "POST" {
-            let _ = s.write_all(b"HTTP/1.0 303 See Other\r\nLocation: /\r\nContent-Length: 0\r\n\r\n");
+            let Some(t) = token else {
+                let _ = s.write_all(b"HTTP/1.0 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+                continue;
+            };
+            let head = format!("HTTP/1.0 303 See Other\r\nLocation: /?token={t}\r\nContent-Length: 0\r\n\r\n");
+            let _ = s.write_all(head.as_bytes());
             let _ = s.flush();
             match path {
                 "/cancel" => cancel(),
@@ -330,7 +398,7 @@ pub fn serve_log() -> Res {
             }
             continue;
         }
-        let (kind, body) = page(path);
+        let (kind, body) = page(path, token.as_deref());
         let head =
             format!("HTTP/1.0 200 OK\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\n\r\n", body.len());
         let _ = s.write_all(head.as_bytes()).and_then(|_| s.write_all(&body));
