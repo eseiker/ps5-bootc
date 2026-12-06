@@ -9,6 +9,8 @@ mod net;
 mod root;
 mod usb;
 
+use ps5_bootc_common::backend::Backend;
+use ps5_bootc_common::filesystem::BTRFS;
 use ps5_bootc_common::mounts::mount_points;
 use ps5_bootc_common::root::M2_ROOT;
 use ps5_bootc_common::{cmdline, dev_name, replace};
@@ -75,7 +77,7 @@ fn log(msg: &str) {
 fn main() {
     ps5_bootc_registry::set_hooks(ps5_bootc_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
     let (mut yes, mut dry, mut fs, mut label, mut backend, mut args) =
-        (false, false, "ext4".to_string(), M2_ROOT.to_string(), String::new(), Vec::new());
+        (false, false, String::new(), M2_ROOT.to_string(), String::new(), Vec::new());
     let mut argv = std::env::args().skip(1);
     while let Some(a) = argv.next() {
         match a.as_str() {
@@ -104,12 +106,13 @@ fn main() {
         ["boot-files", dir, kernel, stage1] => boot_files(Path::new(dir), Path::new(kernel), Path::new(stage1)),
         _ if unsafe { libc::geteuid() } != 0 => Err("run as root".into()),
         ["init"] => m2::init(yes),
-        ["install", ref image @ ..] if image.len() < 2 => Root::new(&fs, &label, &backend, None)
+        ["install", ref image @ ..] if image.len() < 2 => Root::parse(&fs, &label, &backend, None)
             .and_then(|r| m2::install(image.first().copied(), yes, dry, &r, &config::config().fat)),
         ["migrate", "--rollback"] => migrate::rollback(yes),
         ["migrate", "--finish"] => migrate::finish(yes),
         ["migrate", ref image @ ..] if image.len() < 2 && !image.iter().any(|i| i.starts_with('-')) => {
-            Root::new("btrfs", &label, "composefs", None).and_then(|r| migrate::start(image.first().copied(), yes, &r))
+            Root::new(&BTRFS, &label, Backend::Composefs, None)
+                .and_then(|r| migrate::start(image.first().copied(), yes, &r))
         }
         ["auto", root] => auto::run(root),
         ["serve-log"] => auto::serve_log(),
