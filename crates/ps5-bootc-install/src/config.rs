@@ -1,6 +1,6 @@
 //! Overrides from the environment, read once. The tests use them to point the installer at files.
 use ps5_bootc_common::conf;
-use ps5_bootc_common::root::{EFI_MOUNT, STAGE1};
+use ps5_bootc_common::root::EFI_MOUNT;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -28,10 +28,8 @@ pub struct Config {
     pub part: Option<String>,
     /// PS5_BOOTC_INSTALL_EFI: a directory, or `none`.
     pub fat: Fat,
-    /// PS5_BOOTC_INSTALL_MODULES: the running kernel's modules directory.
+    /// PS5_BOOTC_INSTALL_MODULES: the running kernel's modules directory, for its config.
     pub modules: Option<PathBuf>,
-    /// PS5_BOOTC_INSTALL_STAGE1: the stage-1 image `install` copies to the FAT partition.
-    pub stage1: PathBuf,
     /// PS5_BOOTC_INSTALL_RUNTIME: the image bootc runs in.
     pub runtime: Option<String>,
     /// PS5_BOOTC_INSTALL_BOOTC_ARGS: more arguments for `bootc install`.
@@ -59,7 +57,6 @@ impl Config {
                 Some(d) => Fat::Dir(d.into()),
             },
             modules: v("MODULES").map(PathBuf::from),
-            stage1: v("STAGE1").map_or_else(|| Path::new("/").join(STAGE1), PathBuf::from),
             runtime: v("RUNTIME"),
             bootc_args: v("BOOTC_ARGS").map(|a| a.split_whitespace().map(String::from).collect()).unwrap_or_default(),
             init_esp: v("ESP").is_none_or(|e| e != "0"),

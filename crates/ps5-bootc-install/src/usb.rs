@@ -3,7 +3,7 @@ use crate::config::config;
 use crate::root::{Root, write_root};
 use crate::{BLKRRPART, Res, log, open, set_root_arg, sysfs, wait_for, with_mounted};
 use ps5_bootc_common::gpt::{self, crc32, le, put};
-use ps5_bootc_common::root::{STAGE1, USB_FAT, USB_ROOT};
+use ps5_bootc_common::root::{USB_FAT, USB_ROOT};
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileExt;
@@ -133,16 +133,8 @@ pub fn grow(s: &Drive) -> Res {
 /// The new deployment's kernel and stage-1 replace the installer on the FAT.
 /// Stage-1 finds a root labelled ps5root itself; cmdline.txt names any other.
 fn boot_files(dir: &Path, fat: &str, label: &str) -> Res {
-    let deploy = crate::root::image_root(dir)?;
-    let modules = deploy.join("usr/lib/modules");
-    let kernel = fs::read_dir(&modules)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|k| k.path().join("vmlinuz"))
-        .find(|k| k.exists())
-        .ok_or_else(|| format!("no kernel in {}", modules.display()))?;
-    let stage1 = deploy.join(STAGE1);
+    let (kdir, stage1) = crate::root::image_boot(dir)?;
+    let kernel = kdir.join("vmlinuz");
     log("FAT partition: the image's kernel and stage-1");
     with_mounted(fat, |m| {
         crate::boot_files(m, &kernel, &stage1)?;

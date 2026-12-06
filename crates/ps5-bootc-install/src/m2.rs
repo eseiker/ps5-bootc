@@ -1,6 +1,6 @@
 //! The M.2 SSD: its partition table (init) and an install onto it.
 use crate::config::{Fat, config};
-use crate::root::{Root, write_root};
+use crate::root::{Root, image_boot, write_root};
 use crate::{BLKRRPART, Dev, Res, boot_files, confirm, log, mounted, open, set_root_arg, sysfs};
 use ps5_bootc_common::gpt::{self, crc32, put};
 use ps5_bootc_common::root::{M2_ESP, M2_ROOT};
@@ -203,6 +203,30 @@ pub fn part_name(part: &str) -> Option<String> {
     )
 }
 
+/// The new deployment's kernel and stage-1 onto the FAT partition, which stage-1 runs, and the root in its
+/// cmdline.txt; returns that line.
+fn fat_files(efi: &Path, dir: &Path, root: &Root) -> Res<String> {
+    let (kdir, stage1) = image_boot(dir)?;
+    let kver = kdir.file_name().map(|v| v.to_string_lossy().into_owned()).unwrap_or_default();
+    // That kernel has to see the SSD. An image without its kernel's config: the running kernel's.
+    let running = || {
+        let v = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+        config().modules.clone().unwrap_or_else(|| PathBuf::from(format!("/usr/lib/modules/{}", v.trim())))
+    };
+    let kconfig = fs::read_to_string(kdir.join("config")).or_else(|_| fs::read_to_string(running().join("config")));
+    let kconfig = kconfig.unwrap_or_default();
+    let builtin = |o: &str| kconfig.lines().any(|l| l == format!("CONFIG_{o}=y"));
+    if !builtin("BLK_DEV_NVME") || root.fs.kconfig.is_some_and(|o| !builtin(o)) {
+        return Err(format!(
+            "the image's kernel {kver} has NVMe or {} as a module: stage-1 could not boot the SSD with it, so the FAT partition is left as it was",
+            root.fs.name
+        ));
+    }
+    log(&format!("FAT partition: kernel and stage-1 of {kver}, {}=LABEL={}", cmdline::ROOT, root.label));
+    boot_files(efi, &kdir.join("vmlinuz"), &stage1)?;
+    set_root_arg(efi, &root.label)
+}
+
 pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root, fat: &Fat) -> Res {
     let runtime = &root.runtime;
     let image = match image {
@@ -240,28 +264,15 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root, fat: &Fat
         Fat::Mounted(d) | Fat::Dir(d) => Some(d),
         Fat::None => None,
     };
-    let kver = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_string();
-    let kdir = config().modules.clone().unwrap_or_else(|| PathBuf::from(format!("/usr/lib/modules/{kver}")));
-    if efi.is_some() {
-        // Stage-1 runs the FAT's kernel, and it has to see the SSD.
-        let config = fs::read_to_string(kdir.join("config")).unwrap_or_default();
-        let builtin = |o: &str| config.lines().any(|l| l == format!("CONFIG_{o}=y"));
-        if !builtin("BLK_DEV_NVME") || root.fs.kconfig.is_some_and(|o| !builtin(o)) {
-            return Err(format!(
-                "kernel {kver} has NVMe or {} as a module, stage-1 could not boot the SSD. Update first: sudo bootc upgrade, reboot",
-                root.fs.name
-            ));
-        }
-    }
-    write_root(&image, &part, p, root, esp.as_deref(), yes, |_| Ok(()))?;
-    let Some(efi) = efi else {
+    let mut line = String::new();
+    write_root(&image, &part, p, root, esp.as_deref(), yes, |d| match efi {
+        Some(efi) => fat_files(efi, d, root).map(|l| line = l),
+        None => Ok(()),
+    })?;
+    if efi.is_none() {
         log("done");
         return Ok(());
-    };
-
-    log(&format!("FAT partition: kernel and stage-1 of {kver}, {}=LABEL={}", cmdline::ROOT, root.label));
-    boot_files(efi, &kdir.join("vmlinuz"), &config().stage1)?;
-    let line = set_root_arg(efi, &root.label)?;
+    }
     unsafe { libc::sync() };
     println!("{line}");
     log("done: reboot to start from the M.2 SSD");
