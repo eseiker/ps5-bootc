@@ -8,6 +8,7 @@ use crate::root::Root;
 use crate::{Res, ask, log, out, run, wait_for, with_mounted, with_mounted_as};
 use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::filesystem::{BTRFS, EXT4};
+use ps5_bootc_common::origin::image_ref;
 use ps5_bootc_common::probe::probe;
 use ps5_bootc_common::root::{M2_ESP, M2_ROOT};
 use ps5_bootc_common::{dev_name, gpt};
@@ -80,21 +81,6 @@ fn old_install(root: &Path) -> Res<Old> {
         .collect::<Vec<_>>()
         .join(" ");
     Ok(Old { deploy, stateroot, image: image_ref(&origin), options, packages })
-}
-
-/// The image an ostree origin follows, without ostree's transport.
-fn image_ref(origin: &str) -> Option<String> {
-    let v = origin.lines().find_map(|l| l.trim().strip_prefix("container-image-reference="))?.trim();
-    if let Some((_, r)) = v.split_once("docker://") {
-        return Some(r.to_string());
-    }
-    let v = v
-        .strip_prefix("ostree-unverified-registry:")
-        .or_else(|| v.strip_prefix("ostree-unverified-image:registry:"))
-        .or_else(|| v.strip_prefix("ostree-remote-registry:").and_then(|r| r.split_once(':').map(|x| x.1)))
-        .or_else(|| v.strip_prefix("ostree-image-signed:registry:"))
-        .unwrap_or(v);
-    (!v.starts_with("ostree-") && !v.is_empty()).then(|| v.to_string())
 }
 
 /// What changed in old, a deployment's /etc, against base, its /usr/etc:
@@ -497,17 +483,6 @@ pub fn finish(yes: bool) -> Res {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn image_refs() {
-        let o = |v: &str| image_ref(&format!("[origin]\ncontainer-image-reference={v}\n"));
-        assert_eq!(o("ostree-unverified-registry:ghcr.io/a/b:latest").as_deref(), Some("ghcr.io/a/b:latest"));
-        assert_eq!(o("ostree-unverified-image:docker://ghcr.io/a/b").as_deref(), Some("ghcr.io/a/b"));
-        assert_eq!(o("ostree-image-signed:docker://quay.io/x:1").as_deref(), Some("quay.io/x:1"));
-        assert_eq!(o("ostree-remote-registry:fedora:quay.io/x").as_deref(), Some("quay.io/x"));
-        assert_eq!(o("ostree-unverified-image:oci:/tmp/x"), None);
-        assert_eq!(image_ref("[origin]\nrefspec=fedora:fedora/x\n"), None);
-    }
 
     #[test]
     fn etc() {
