@@ -199,7 +199,8 @@ impl Plugin for Ps5 {
         efi.iter().cloned().collect()
     }
 
-    /// What the loader put into the initramfs, kept in the deployment's /var:
+    /// What the loader put into the initramfs, kept in the deployment's /var (ostree's, or composefs'
+    /// state/os/default/var):
     /// Linux cannot read /data. A Pro's GPU firmware goes on to amdgpu too.
     /// psboot.ps5.keep_display=<n>, from psboot's command line or else the entry's (ps5-bootc's kargs
     /// have =1): amdgpu leaves the picture on for the next kernel, and puts it in the screen_info that
@@ -219,6 +220,10 @@ impl Plugin for Ps5 {
             .find_map(|a| a.strip_prefix("ostree=/ostree/boot."))
             .and_then(|r| r.split('/').nth(1))
             .map(|s| Path::new(psboot::MNT).join("ostree/deploy").join(s).join("var"))
+            .or_else(|| {
+                let composefs = b.options.iter().any(|a| a.starts_with("composefs="));
+                composefs.then(|| Path::new(psboot::MNT).join("state/os/default/var"))
+            })
             .filter(|v| v.is_dir());
         let var = var.as_deref();
         if psboot_core::option("ps5.trace_display").as_deref() == Some("1") {
