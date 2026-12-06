@@ -150,15 +150,9 @@ jobs:
           # PRs: the family's package made again by this tree's kernel/
           # scripts, which kernel.yml only runs on main.
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            ids="$(sudo podman run --rm "$base" sh -c '. /etc/os-release; echo " $ID $ID_LIKE "')"
-            case "$ids" in
-              *" arch "*) target=pacman ;;
-              *" debian "*) target=deb ;;
-              *" altlinux "*) target=alt ;;
-              *) target= ;;
-            esac
-            if [ -n "$target" ]; then
-              sudo podman build --target "$target" --build-arg KERNEL_IMAGE="$kernel" \
+            family="$(sudo podman run --rm -v "$PWD/build/family.sh:/family.sh:ro" "$base" sh /family.sh)"
+            if [ "$family" != rpm ]; then
+              sudo podman build --target "$family" --build-arg KERNEL_IMAGE="$kernel" \
                 -t localhost/ps5-kernel-pr -f kernel/Containerfile.repack kernel
               kernel=localhost/ps5-kernel-pr
             fi

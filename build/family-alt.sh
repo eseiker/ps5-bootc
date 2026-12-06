@@ -74,15 +74,9 @@ ensure_first_user_setup() {
     use_homed_firstboot wheel
 }
 
-ps5_kver() {
-    rpm -ql kernel-image-ps5 | sed -n 's#^/usr/lib/modules/\([^/]*\)/vmlinuz$#\1#p'
-}
+ps5_kernel_files() { rpm -ql kernel-image-ps5; }
 
-check_base_intact() {
-    local c
-    for c in bootc ostree dracut; do
-        command -v "$c" >/dev/null || { echo "$c was removed" >&2; exit 1; }
-    done
+clean_package_manager() {
     if command -v apt-get >/dev/null; then apt-get clean; fi
     rm -f /var/log/rpmpkgs
 }

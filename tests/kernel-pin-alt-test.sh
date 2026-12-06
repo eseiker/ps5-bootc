@@ -77,7 +77,7 @@ check "files are in place" "$([ -f "/usr/lib/modules/$KVER/vmlinuz" ] &&
 check "depmod output is not shipped" "$([ ! -e "/usr/lib/modules/$KVER/modules.dep" ]; echo $?)"
 check "rpm -V is clean" "$(rpm -V kernel-image-ps5 >&2; echo $?)"
 check "files in /etc are config files" "$(rpm -qc kernel-image-ps5 | grep -qx /etc/ps5-bt-sync.conf; echo $?)"
-check "ps5_kver" "$([ "$(ps5_kver)" = "$KVER" ]; echo $?)"
+check "ps5_kernel_files" "$(ps5_kernel_files | grep -qx "/usr/lib/modules/$KVER/vmlinuz"; echo $?)"
 
 echo "=== after the swap ==="
 check "the stock kernel is refused" "$(! apt-get install -y "$W"/repo/x86_64/kernel-image-6.18-*.rpm >"$W.log" 2>&1 &&
