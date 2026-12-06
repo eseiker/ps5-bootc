@@ -729,6 +729,7 @@ dependencies = [
  "ps5-bootc-common",
  "psboot",
  "psboot-core",
+ "serde_json",
 ]
 
 [[package]]
