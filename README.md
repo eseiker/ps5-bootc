@@ -59,17 +59,18 @@ The FAT is mounted at `/boot/efi`; updates never touch it. Keep
 `cmdline.txt`: without it the loader falls back to its built-in command
 line. In it:
 
-- `psboot.entry=` picks the BLS entry: a number (`2` is the rollback
-  deployment) or an id from `ps5boot-entries.txt`, which stays the same
-  across updates. An id that is gone boots the default entry. No menu shows
+- `psboot.entry=` picks the BLS entry by an id from
+  `ps5boot-entries.txt` (its file name, or the deployment's, which stays
+  the same across updates). An id that is gone boots the default entry. No menu shows
   with it.
 - `psboot.root=` names the root: `LABEL=`, `UUID=`, `PARTLABEL=`,
   `PARTUUID=` or `/dev/...` (default `LABEL=ps5root`, after 10 s
   `LABEL=ps5root-m2`). A root without entries boots the XBOOTLDR or ESP on
-  its disk that has them (the composefs backend). With no root by that
-  name after 30 s stage-1 boots the first GPT partition that has BLS
-  entries, USB drives before the SSD; with the installer's settings it
-  waits 10 s for their root, then runs the installer.
+  its disk that has them (the composefs backend). A named root that is
+  missing after 30 s stops the boot; without one, stage-1 then boots the
+  first GPT partition that has BLS entries, USB drives before the SSD. With
+  the installer's settings it waits 10 s for their root, then runs the
+  installer.
 - `psboot.menu=` sets the menu's countdown in seconds; `0`: no menu.
 - `psboot.ui=text`: the menu as text on the console.
 - `psboot.shell` opens a shell in stage-1 (serial console only).
@@ -88,7 +89,7 @@ only.
 Reboots kexec into stage-1, so they stay in Linux; `sudo systemctl reboot
 ps5` is a firmware reboot, back to the PS5 OS. `entry=`, `root=` and
 `menu=` after `systemctl reboot` count for that start, e.g. `sudo systemctl
-reboot entry=2` boots the rollback.
+reboot entry=ostree-1` boots that entry.
 
 The loader (`ps5-linux-loader.elf`) is built daily from upstream main with
 `payload/loader`'s patches. The `ps5-bootc` payload has it built in and
