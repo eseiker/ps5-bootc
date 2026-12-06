@@ -99,8 +99,8 @@ for c in findmnt lsblk blkid sfdisk partx resize2fs; do
     command -v "$c" >/dev/null || { echo "ps5-grow-root needs $c" >&2; exit 1; }
 done
 cp -RP /ctx/rootfs/. /
-# boot-efi.mount's mount point. ostree mounts the root's /boot over it; the
-# composefs backend's root is the image itself.
+# The ESP's mount point (ps5-boot-efi). ostree mounts the root's /boot over it;
+# composefs images lose it with the rest of /boot and mount the ESP on /boot.
 mkdir -p /boot/efi
 for u in system/bootloader-update system/greenboot-healthcheck \
     system/greenboot-set-rollback-trigger user/grub-boot-success; do
