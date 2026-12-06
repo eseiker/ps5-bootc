@@ -46,7 +46,7 @@ jobs:
       matrix: ${{ steps.m.outputs.matrix }}
       parallel: ${{ steps.m.outputs.parallel }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: m
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,7 +116,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.variants.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Build
         id: build
@@ -227,7 +227,7 @@ jobs:
             getent passwd ps5ci
             id -nG ps5ci | tr ' ' '\n' | grep -qx $group"
 
-      - uses: sigstore/cosign-installer@v4.1.4
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: github.event_name != 'pull_request'
 
       - name: Push and sign
@@ -275,7 +275,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.variants.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Disk image
         env:
@@ -301,7 +301,7 @@ jobs:
           done
 
       - name: Prune old disk images
-        uses: actions/delete-package-versions@v5
+        uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5
         with:
           package-name: ps5-${{ matrix.name }}-disk
           package-type: container

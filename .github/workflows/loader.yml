@@ -51,13 +51,13 @@ jobs:
     outputs:
       skip: ${{ steps.v.outputs.skip }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ env.UPSTREAM }}
           ref: ${{ inputs.loader_ref || 'main' }}
           path: loader
           fetch-depth: 0   # for git describe
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: self
           fetch-depth: 0   # for the last commit that changed the payload
@@ -193,14 +193,14 @@ jobs:
                   payload_source: ("ps5-bootc_" + ($rv | sub("\\+"; "_")) + "-source.tar.gz")}' > site/build-info.json
           cat site/payloads.json
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: steps.v.outputs.skip != 'true'
         with:
           name: ps5-linux-loader-${{ steps.v.outputs.version }}-sdk-${{ steps.v.outputs.sdk }}
           path: site/
           retention-days: 90
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         if: steps.v.outputs.skip != 'true' && github.event_name != 'pull_request'
         with:
           path: site/
@@ -217,7 +217,7 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}payloads.json
     steps:
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
 
   loader-ok:
     if: always()

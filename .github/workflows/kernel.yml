@@ -54,7 +54,7 @@ jobs:
       matrix:
         flavor: [ps5, ogc]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Resolve refs
         id: ref
@@ -113,14 +113,14 @@ jobs:
             echo "compiled=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: steps.exists.outputs.skip != 'true' && steps.exists.outputs.compiled != 'true'
         with:
           path: work/kernel/ccache
           key: ccache-${{ matrix.flavor }}-${{ steps.ref.outputs.tag_ref }}-${{ github.run_id }}
           restore-keys: ccache-${{ matrix.flavor }}-
 
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: steps.exists.outputs.skip != 'true'
         with:
           path: work/stage1-cache

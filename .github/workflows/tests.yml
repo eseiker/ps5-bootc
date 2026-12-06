@@ -28,7 +28,7 @@ jobs:
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Kernel RPMs and the stock-kernel pin
         run: sudo bash tests/kernel-pin-test.sh
       - name: Kernel pacman package and the stock-kernel pin
@@ -43,8 +43,8 @@ jobs:
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: work/stage1-cache
           key: stage1-${{ hashFiles('Cargo.lock', 'stage1/shim/**') }}
@@ -52,7 +52,7 @@ jobs:
       - name: Build the stage-1 and installer initramfs
         run: sudo env STAGE1_CACHE="$PWD/work/stage1-cache" bash stage1/build.sh work/initrd.img work/installer.img none && ls -l work/*.img
       # To try stage-1 on a PS5: copy over initrd.img on the FAT.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: initrd.img
           path: work/initrd.img
@@ -66,7 +66,7 @@ jobs:
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Fit a disk image to its content, then grow it on a bigger USB drive
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq dosfstools e2fsprogs fdisk >/dev/null
@@ -77,7 +77,7 @@ jobs:
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Toolchain
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq zstd cpio dosfstools mtools fdisk e2fsprogs >/dev/null
@@ -96,7 +96,7 @@ jobs:
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: The crates; the M.2 and USB drive installer on files and loop devices
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs fdisk zstd dosfstools mtools >/dev/null

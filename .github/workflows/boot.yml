@@ -49,7 +49,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Tags
         id: tags
@@ -73,7 +73,7 @@ jobs:
           echo "image=ghcr.io/$owner/ps5-boot" >> "$GITHUB_OUTPUT"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: steps.tags.outputs.tags != ''
         with:
           path: work/stage1-cache
@@ -114,7 +114,7 @@ jobs:
 
       - name: Prune untagged versions
         if: steps.tags.outputs.tags != ''
-        uses: actions/delete-package-versions@v5
+        uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5
         with:
           package-name: ps5-boot
           package-type: container
@@ -136,7 +136,7 @@ jobs:
       ref: ${{ steps.r.outputs.ref }}
       built: ${{ steps.r.outputs.built }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Build and push unless main has it
         id: r
@@ -173,7 +173,7 @@ jobs:
 
       - name: Prune untagged runtimes
         if: steps.r.outputs.built == 'true'
-        uses: actions/delete-package-versions@v5
+        uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5
         with:
           package-name: ps5-install-runtime
           package-type: container
@@ -193,7 +193,7 @@ jobs:
       matrix:
         backend: [ostree, composefs, migrate]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: bootc install from the runtime, to btrfs on ostree or ext4 on composefs, or the M.2 migration
         env:
