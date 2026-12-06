@@ -62,15 +62,9 @@ pub fn wifi() -> Option<String> {
     wifi_profiles().map(|(ssid, _)| ssid).find(|s| !s.contains(['\r', '\n']))
 }
 
-/// Every Wi-Fi network PS5 OS knows, once each, for Linux.
+/// Every Wi-Fi network PS5 OS knows, for Linux.
 pub fn networks() -> Vec<(String, Option<String>)> {
-    let mut out: Vec<(String, Option<String>)> = vec![];
-    for n in wifi_profiles() {
-        if !out.iter().any(|o| o.0 == n.0) {
-            out.push(n);
-        }
-    }
-    out
+    wifi_profiles().collect()
 }
 
 unsafe extern "C" {
