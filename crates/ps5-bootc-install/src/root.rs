@@ -5,7 +5,7 @@ use crate::{Dev, Res, bootc, confirm, log, out, run, with_mounted};
 use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::filesystem::{EXT4, Filesystem, is_disk_image};
 use ps5_bootc_common::replace;
-use ps5_bootc_common::root::{STAGE1, USB_ROOT};
+use ps5_bootc_common::root::{PENDING, STAGE1, USB_ROOT};
 use ps5_bootc_registry::{Image, disk, find_layer, partition, write_partition};
 use std::fs;
 use std::io::Read;
@@ -71,8 +71,11 @@ pub fn write_root(
     if size > p.size {
         return Err(format!("the image's root ({} MiB) does not fit into {part}", size >> 20));
     }
-    // No file system until the download is in and checked.
-    p.f.write_all_at(&vec![0; size.min(1 << 20) as usize], 0).map_err(|e| format!("{part}: {e}"))?;
+    // Until the download is in and checked: no file system, and the payload's mark, with which a run that was cut
+    // short starts again.
+    let mut empty = PENDING.to_vec();
+    empty.resize(size.min(1 << 20) as usize, 0);
+    p.f.write_all_at(&empty, 0).map_err(|e| format!("{part}: {e}"))?;
     let head = write_partition(&mut img, start, size, &p.f, part)?;
     cancel_point()?;
     p.f.write_all_at(&head, 0).and_then(|_| p.f.sync_all()).map_err(|e| format!("{part}: {e}"))?;

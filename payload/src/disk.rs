@@ -6,7 +6,7 @@ use crate::{log, sys};
 use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::filesystem::{EXT4, Filesystem, is_disk_image};
 use ps5_bootc_common::probe::{PROBE, fs_in, probe};
-use ps5_bootc_common::root::{Disks, USB_ROOT};
+use ps5_bootc_common::root::{Disks, PENDING, USB_ROOT};
 use ps5_bootc_common::{cmdline, entries};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
@@ -21,9 +21,6 @@ pub struct Root {
     /// Its GPT partition GUID, if it has one.
     uuid: Option<String>,
 }
-
-/// What reinstall() leaves on the root for the installer in stage-1: no file system.
-const PENDING: &[u8] = b"ps5-bootc: Linux installs the root here at its next start\n";
 
 #[cfg(target_vendor = "sie")]
 fn media_size(f: &File) -> Option<u64> {

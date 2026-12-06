@@ -3,6 +3,7 @@ use crate::root::{Root, write_root};
 use crate::{Dev, Res};
 use ps5_bootc_common::filesystem::Filesystem;
 use ps5_bootc_common::probe::probe;
+use ps5_bootc_common::root::PENDING;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -29,6 +30,12 @@ pub fn install(t: &mut dyn Target, image: &str, yes: bool, root: &Root) -> Res {
 /// Nothing there, or a root without its label yet.
 pub fn unfinished(t: &str, l: &str) -> bool {
     l.is_empty() && (t == "?" || Filesystem::named(t).is_ok())
+}
+
+/// The payload's mark on a root it emptied for the installer.
+pub fn pending(part: &str) -> bool {
+    let mut b = [0; PENDING.len()];
+    File::open(part).and_then(|mut f| f.read_exact(&mut b)).is_ok() && b == PENDING
 }
 
 /// The file system's type and label, "?" for none it knows.

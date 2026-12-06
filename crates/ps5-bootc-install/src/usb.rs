@@ -2,7 +2,7 @@
 use crate::auto::cancel_point;
 use crate::config::config;
 use crate::root::{Root, image_boot};
-use crate::target::{Target, fs_on, unfinished};
+use crate::target::{Target, fs_on, pending, unfinished};
 use crate::{BLKRRPART, Dev, Res, log, open, set_root_arg, sysfs, wait_for, with_mounted};
 use ps5_bootc_common::gpt::{self, crc32, le, put};
 use ps5_bootc_common::root::{USB_FAT, USB_ROOT};
@@ -70,7 +70,16 @@ fn grow(s: &Drive) -> Res {
     if !(92..=ss as usize).contains(&hsize) || esize < 128 || num * esize > 1 << 20 {
         return Err(format!("{}: unexpected GPT", s.disk));
     }
+    let signed = |h: &[u8]| {
+        let mut h = h[..hsize].to_vec();
+        h[16..20].fill(0);
+        crc32(&h)
+    };
     let mut e = read(elba * ss, num * esize)?;
+    // A table that is broken stays so: signing it again would make it pass for good.
+    if signed(&h) as u64 != le(&h, 16, 4) || crc32(&e) as u64 != le(&h, 88, 4) {
+        return Err(format!("{}: the GPT's checksums are wrong; not changing it", s.disk));
+    }
     let name: Vec<u8> = USB_ROOT.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let entry = |i: u64| (i * esize) as usize;
     let i = (0..num).find(|&i| {
@@ -91,8 +100,7 @@ fn grow(s: &Drive) -> Res {
     log(&format!("{}: {USB_ROOT} grows to the end of the drive ({} MiB)", s.disk, ((end - first + 1) * ss) >> 20));
     put(&mut e, entry(i) + 40, end, 8);
     let sign = |h: &mut Vec<u8>| {
-        h[16..20].fill(0);
-        let crc = crc32(&h[..hsize]);
+        let crc = signed(h);
         put(h, 16, crc as u64, 4);
     };
     put(&mut h, 32, alt, 8);
@@ -150,6 +158,12 @@ impl Target for Usb {
     fn prepare(&mut self, _image: &str, _root: &Root) -> Res {
         let s = find()?;
         let (t, l) = fs_on(&s.part);
+        if t == "?" && !pending(&s.part) {
+            return Err(format!(
+                "{} is not a root the payload emptied; reinstall the USB drive from the payload",
+                s.part
+            ));
+        }
         if !unfinished(t, &l) {
             return Err(format!("{} has a {t} file system labelled '{l}'; not touching it", s.part));
         }
@@ -209,6 +223,14 @@ mod tests {
         );
         fs::File::options().write(true).open(&img).unwrap().set_len(300 << 20).unwrap();
         let s = Drive { disk: img.to_string_lossy().into(), part: String::new(), fat: String::new() };
+        let f = fs::File::options().read(true).write(true).open(&img).unwrap();
+        let mut name = [0u8; 2];
+        f.read_exact_at(&mut name, 2 * 512 + 56).unwrap();
+        f.write_all_at(b"q\0", 2 * 512 + 56).unwrap();
+        let before = fs::read(&img).unwrap();
+        assert!(grow(&s).unwrap_err().contains("checksums"));
+        assert!(fs::read(&img).unwrap() == before, "a broken table is not signed again");
+        f.write_all_at(&name, 2 * 512 + 56).unwrap();
         grow(&s).unwrap();
         sfdisk(&img, &["--verify"], "");
         let dump = sfdisk(&img, &["--dump"], "");

@@ -263,7 +263,9 @@ fn usb() {
     cmd(&w.0, "mkfs.vfat", &["-F", "32", "-n", "boot", "-C", "fat.img", "3072"]);
     write_at(&p("usb.img"), 1 << 20, &fs::read(p("fat.img")).unwrap());
     // What the payload does before handing over to Linux.
-    write_at(&p("usb.img"), 4 << 20, &vec![0; MIB]);
+    let mut emptied = ps5_bootc_common::root::PENDING.to_vec();
+    emptied.resize(MIB, 0);
+    write_at(&p("usb.img"), 4 << 20, &emptied);
     let dev = Loop(cmd(&w.0, "losetup", &["-P", "--show", "-f", "usb.img"]).trim().to_string());
     let (root, fat) = (format!("{}p1", dev.0), format!("{}p2", dev.0));
     assert!(until(10, || Path::new(&root).exists()));
