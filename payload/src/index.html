@@ -141,10 +141,21 @@
   var chosen = { usb: '', m2: '' };
   function $(id) { return document.getElementById(id); }
   function v(id) { return $(id).value; }
-  function post(url, body) {
-    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
-      .then(function (r) { return r.json(); })
-      .then(function (j) { if (j.error) alert(j.error); return j; });
+  // From another device: the code in the PS5 notification's address, or typed when asked.
+  var token = sessionStorage.getItem('token') || '';
+  var given = /[?&]token=([^&#]*)/.exec(location.search);
+  if (given) { token = decodeURIComponent(given[1]); sessionStorage.setItem('token', token); history.replaceState(null, '', location.pathname); }
+  function post(url, body, again) {
+    var headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = 'Bearer ' + token;
+    return fetch(url, { method: 'POST', headers: headers, body: JSON.stringify(body || {}) })
+      .then(function (r) {
+        if (r.status != 401 || again) return r.json();
+        token = (prompt('The code from the PS5 notification (http://…/?token=CODE):') || '').trim();
+        sessionStorage.setItem('token', token);
+        return post(url, body, true);
+      })
+      .then(function (j) { if (j.error && !again) alert(j.error); return j; });
   }
   function short(ref) {
     if (!ref) return '?';

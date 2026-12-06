@@ -19,10 +19,10 @@ impl Drop for Payload {
     }
 }
 
-fn serve(w: &Work, registry: Option<&str>) -> Payload {
+fn serve(w: &Work, registry: Option<&str>, env: &[(&str, &str)]) -> Payload {
     let log = File::create(w.p("log")).unwrap();
     let mut c = Command::new(env!("CARGO_BIN_EXE_ps5-bootc"));
-    c.env("PS5_BOOTC_FS", w.p("fs")).stdout(log.try_clone().unwrap()).stderr(log);
+    c.env("PS5_BOOTC_FS", w.p("fs")).envs(env.iter().copied()).stdout(log.try_clone().unwrap()).stderr(log);
     match registry {
         Some(r) => c.env("PS5_BOOTC_REGISTRY", r).env("PS5_BOOTC_SITE", r),
         None => c.env_remove("PS5_BOOTC_REGISTRY"),
@@ -186,7 +186,21 @@ fn payload() {
     reg.with(|s| s.images = r#"{"images":[{"name":"bazzite"}],"per_release":[{"name":"fedora-kinoite"}]}"#.into());
     let manifest =
         |tag: &str| reg.with(|s| s.manifests.iter().any(|m| m.ends_with(&format!("/ps5-boot/manifests/{tag}"))));
-    let payload = serve(&w, Some(&reg.url));
+
+    eprintln!("=== from another address, a POST needs the token in the notification ===");
+    let payload = serve(&w, Some(&reg.url), &[("PS5_BOOTC_TOKEN_ALL", "1")]);
+    assert!(until(5, || log(&w).contains("toast: http://")));
+    let toast = log(&w).lines().find_map(|l| l.strip_prefix("toast: http://").map(str::to_string)).unwrap();
+    let token = toast.split_once("/?token=").unwrap().1.to_string();
+    assert!(token.len() == 8 && token.bytes().all(|c| c.is_ascii_alphanumeric()), "{toast}");
+    let host = "Host: localhost:8085\r\nContent-Type: application/json\r\n";
+    assert_eq!(code("GET", "status", host), 200);
+    assert!(!get("status").unwrap().contains(&token));
+    assert_eq!(code("POST", "cancel", host), 401);
+    assert_eq!(code("POST", "cancel", &format!("{host}Authorization: Bearer nope\r\n")), 401);
+    assert_eq!(code("POST", "cancel", &format!("{host}Authorization: Bearer {token}\r\n")), 200);
+    drop(payload);
+    let payload = serve(&w, Some(&reg.url), &[]);
     let same_head = || read(&dev)[..MIB] == orig[..MIB];
 
     eprintln!("=== the image the USB drive follows ===");
@@ -560,7 +574,7 @@ fn payload() {
     eprintln!("=== the boot files {boot} from ghcr.io ===");
     drop(payload);
     fs::remove_dir_all(p("fs/data")).unwrap();
-    let _payload = serve(&w, None);
+    let _payload = serve(&w, None, &[]);
     fs::create_dir_all(p("fs/data")).unwrap();
     fs::write(p("fs/data/ps5-bootc.conf"), format!("image=ghcr.io/x/y\nboot={boot}\n")).unwrap();
     let ok = job(&w, "data-boot", install);
