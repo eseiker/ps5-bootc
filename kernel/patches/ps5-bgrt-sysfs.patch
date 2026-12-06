@@ -22,13 +22,15 @@ diff --git a/drivers/acpi/bgrt.c b/drivers/acpi/bgrt.c
 index 0fdd581..7877323 100644
 --- a/drivers/acpi/bgrt.c
 +++ b/drivers/acpi/bgrt.c
-@@ -73,6 +73,9 @@ static int __init bgrt_init(void)
+@@ -73,6 +73,10 @@ static int __init bgrt_init(void)
  	bin_attr_image.private = bgrt_image;
  	bin_attr_image.size = bgrt_image_size;
  
 +	/* The interpreter may have failed to start (no SCI on the PS5). */
 +	if (!acpi_kobj)
 +		acpi_kobj = kobject_create_and_add("acpi", firmware_kobj);
- 	bgrt_kobj = kobject_create_and_add("bgrt", acpi_kobj);
+-	bgrt_kobj = kobject_create_and_add("bgrt", acpi_kobj);
++	/* Without a parent it would be /sys/bgrt. */
++	bgrt_kobj = acpi_kobj ? kobject_create_and_add("bgrt", acpi_kobj) : NULL;
  	if (!bgrt_kobj) {
  		ret = -EINVAL;
