@@ -221,7 +221,8 @@ impl Plugin for Ps5 {
             .and_then(|r| r.split('/').nth(1))
             .map(|s| Path::new(psboot::MNT).join("ostree/deploy").join(s).join("var"))
             .or_else(|| {
-                let composefs = b.options.iter().any(|a| a.starts_with("composefs="));
+                let composefs =
+                    b.options.iter().any(|a| a.starts_with("composefs=") || a.starts_with("composefs.digest="));
                 composefs.then(|| Path::new(psboot::MNT).join("state/os/default/var"))
             })
             .filter(|v| v.is_dir());
