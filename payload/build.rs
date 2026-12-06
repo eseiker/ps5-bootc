@@ -33,7 +33,7 @@ fn upstream(out: &Path) {
     .unwrap();
     println!("cargo:rerun-if-changed={}", src.join("include").display());
     let mut objs = vec![];
-    for name in ["offsets", "utils", "firmware", "bluetooth"] {
+    for name in ["offsets", "utils", "firmware"] {
         let c = src.join(format!("source/{name}.c"));
         let o = out.join(format!("{name}.o"));
         println!("cargo:rerun-if-changed={}", c.display());
