@@ -1,5 +1,4 @@
-//! ps5-bootc-install: puts a ps5-bootc install on the PS5's M.2 SSD or, run by
-//! stage-1, a USB drive.
+//! Installs ps5-bootc on the PS5's M.2 SSD, or, run by stage-1, on a USB drive.
 mod auto;
 mod bootc;
 mod config;
@@ -25,37 +24,25 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 const USAGE: &str = "\
-Puts a ps5-bootc install on the PS5's M.2 SSD (stage-1 runs `auto` for USB
-drives too). Run it on a PS5 booted from the USB drive.
+Installs a ps5-bootc image on the PS5's M.2 SSD. Run it on a PS5 started from a USB drive.
 
-  ps5-bootc-install init              partition the SSD
-  ps5-bootc-install install [IMAGE]   install IMAGE (default: the image
-                                      this install follows) and boot from
-                                      the SSD
+Usage:
+  ps5-bootc-install init                 partition the SSD, erasing it
+  ps5-bootc-install install [IMAGE]      install IMAGE (default: the image this install follows) and boot
+                                         from the SSD
+  ps5-bootc-install migrate [IMAGE]      turn the SSD's ext4 root on ostree into btrfs on composefs, keeping
+                                         /var and the changes to /etc
+  ps5-bootc-install migrate --rollback   go back to the old install, on btrfs
+  ps5-bootc-install migrate --finish     delete the old install and ext4's copy
 
-  -y, --yes              do not ask
-  --dry-run              install: only look IMAGE up on ghcr.io
-  --filesystem ext4|btrfs|xfs
-                         install: the root's (default ext4); btrfs and xfs
-                         go through bootc install in a runtime from ghcr.io
-  --label NAME           install: the root's label (default ps5root-m2)
-  --backend ostree|composefs
-                         install: bootc's backend (default ostree); composefs
-                         goes through bootc install and needs an ESP on the
-                         root's disk (init makes one on the SSD)
-
-  ps5-bootc-install migrate [IMAGE]   turn the SSD's ext4 root on ostree into
-                                      btrfs on composefs, keeping /var and the
-                                      changes to /etc (IMAGE: default, the one
-                                      the old install follows)
-  ps5-bootc-install migrate --rollback
-                                      back to the old install, on btrfs
-  ps5-bootc-install migrate --finish  delete the old install and ext4's copy
-
-  ps5-bootc-install udev NAME         udev's partition properties of a
-                                      disk with the PS5's GPT (udev rule)
-  ps5-bootc-install boot-files DIR KERNEL STAGE1
-                                      what the loader starts, into DIR";
+Options:
+  -y, --yes                     do not ask
+  --disk DEV                    the SSD (on a PS5, /dev/nvme0n1)
+  --dry-run                     install: only look IMAGE up in its registry
+  --filesystem ext4|btrfs|xfs   install: the root's file system (default ext4)
+  --label NAME                  install: the root's label (default ps5root-m2)
+  --backend ostree|composefs    install: bootc's backend (default ostree); composefs needs the ESP init makes
+  -h, --help                    show this";
 
 const BLKRRPART: libc::Ioctl = 0x125f;
 
@@ -200,9 +187,8 @@ struct Dev {
     block: bool,
 }
 
-/// O_EXCL on a block device: busy while anything on it is mounted. Read-only
-/// where nothing is written: udev re-reads a disk's partitions when a writer
-/// closes it, and only the PS5 kernel finds the M.2 SSD's.
+/// O_EXCL makes it fail on a block device while anything on it is mounted. Read-only unless writing: when a
+/// writer closes a disk, udev re-reads its partitions, and only the PS5 kernel can read the M.2 SSD's.
 fn open(path: &str, missing: &str, write: bool) -> Res<Dev> {
     let block = fs::metadata(path).map_err(|_| format!("no {path}: {missing}"))?.file_type().is_block_device();
     let mut o = OpenOptions::new();
@@ -255,9 +241,8 @@ fn me() -> std::path::PathBuf {
     std::env::current_exe().unwrap_or_else(|_| Path::new("/").join(INSTALLER))
 }
 
-/// The loader's bzImage and initrd.img in dir. With uboot-shim and psboot-stub.efi
-/// beside stage-1 they are U-Boot and a UKI of the kernel and stage-1, which
-/// U-Boot starts as an EFI application, so the OS gets UEFI; else the kernel and stage-1.
+/// Writes the loader's bzImage and initrd.img into dir: the kernel and stage-1, or, when uboot-shim and
+/// psboot-stub.efi are beside stage-1, U-Boot and a UKI of the two, so that the OS starts on UEFI.
 fn boot_files(dir: &Path, kernel: &Path, stage1: &Path) -> Res {
     let new = |name: &str| dir.join(format!("{name}.new"));
     let copy = |src: &Path, name| fs::copy(src, new(name)).map_err(|e| format!("{}: {e}", src.display()));
@@ -279,7 +264,7 @@ fn boot_files(dir: &Path, kernel: &Path, stage1: &Path) -> Res {
     Ok(())
 }
 
-/// cmdline.txt in the FAT dir boots the root labelled label; returns the line.
+/// Sets the root in the FAT dir's cmdline.txt to the one labelled label; returns the new line.
 fn set_root_arg(dir: &Path, label: &str) -> Res<String> {
     let file = dir.join("cmdline.txt");
     let old = match fs::read_to_string(&file) {
@@ -291,7 +276,7 @@ fn set_root_arg(dir: &Path, label: &str) -> Res<String> {
     Ok(line)
 }
 
-/// Not /tmp: a user could have put a link there.
+/// Runs f with dev mounted on a new directory in /run, not /tmp, where another user could plant a symlink.
 fn with_mounted(dev: &str, f: impl FnOnce(&Path) -> Res) -> Res {
     with_mounted_as(dev, &[], f)
 }
@@ -335,7 +320,6 @@ mod tests {
         let d = std::env::temp_dir().join(format!("ps5-bootc-root-arg-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         assert_eq!(set_root_arg(&d, "a").unwrap(), "psboot.root=LABEL=a");
-        // As it was spelled before psboot.root=.
         fs::write(d.join("cmdline.txt"), "quiet ps5boot.root=LABEL=a ps5boot.menu=0\r\n").unwrap();
         assert_eq!(set_root_arg(&d, "b").unwrap(), "quiet ps5boot.menu=0 psboot.root=LABEL=b");
         assert_eq!(fs::read_to_string(d.join("cmdline.txt")).unwrap(), "quiet ps5boot.menu=0 psboot.root=LABEL=b\n");

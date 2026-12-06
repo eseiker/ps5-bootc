@@ -165,9 +165,8 @@ pub fn init(yes: bool) -> Res {
             log("the kernel did not re-read the partition table; reboot before installing");
         }
     }
-    log("done. Now boot PS5 OS once and check that it does not ask to format the M.2 SSD");
-    log("(if it does, do not format: the SSD is not usable this way). Then boot Linux");
-    log("from the USB drive again and run: sudo ps5-bootc-install install");
+    log("done: start PS5 OS once; if it asks to format the M.2 SSD, do not, the SSD cannot be used this way");
+    log("then start Linux from the USB drive again and run: sudo ps5-bootc-install install");
     Ok(())
 }
 
@@ -265,9 +264,9 @@ pub fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root, fat: &Fat
     let line = set_root_arg(efi, &root.label)?;
     unsafe { libc::sync() };
     println!("{line}");
-    log("done. Reboot to start from the M.2 SSD. To start from the USB drive again, remove");
-    log(&format!("{}=LABEL={} from cmdline.txt on the FAT partition.", cmdline::ROOT, root.label));
-    log("To start without the USB drive: boot from the SSD once with the USB drive in, then run");
-    log("the ps5-bootc payload's \"Keep the Linux on the M.2 SSD\" in PS5 OS and take the USB drive out.");
+    log("done: reboot to start from the M.2 SSD");
+    let arg = format!("{}=LABEL={}", cmdline::ROOT, root.label);
+    log(&format!("to start from the USB drive again, remove {arg} from cmdline.txt on the FAT partition"));
+    log("to start without it, start from the SSD once, then run the payload's \"Keep the Linux on the M.2 SSD\"");
     Ok(())
 }
