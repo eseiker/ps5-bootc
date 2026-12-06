@@ -10,6 +10,7 @@ mod disk;
 mod ext4;
 mod handoff;
 mod images;
+mod installed;
 mod loader;
 mod method;
 #[cfg_attr(not(target_vendor = "sie"), path = "host.rs")]
