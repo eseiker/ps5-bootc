@@ -429,7 +429,7 @@ fn payload() {
         elf[at + 8..at + 8 + n].to_vec()
     };
     let names = |a: &[u8]| String::from_utf8(pipe(&w.0, "cpio", &["-t", "--quiet"], a)).unwrap();
-    fs::write(p("fs/data/linux2/ps5-bt-sync.json"), r#"{"version":1,"devices":[{"address":"AA:BB"}]}"#).unwrap();
+    fs::write(p("fs/data/linux2/ps5-bt-sync.json"), r#"{"version":2,"devices":[{"peer":"AA:BB"}]}"#).unwrap();
     fs::create_dir_all(p("fs/data/linux2/lib/nxp")).unwrap();
     fs::write(p("fs/data/linux2/lib/nxp/pcieuartiw620_combo_v1.bin"), "wifi").unwrap();
     post("settings", r#"{"wifi_ssid":"open","wifi_psk":"typed pass"}"#);
@@ -446,7 +446,14 @@ fn payload() {
     );
     assert_eq!(cpio_file(&w, &a, "lib/firmware/nxp/pcieuartiw620_combo_v1.bin"), "wifi");
     let conn: Value = serde_json::from_str(&cpio_file(&w, &a, "psboot/connection.json")).unwrap();
-    assert_eq!(conn["devices"], serde_json::json!([{ "address": "AA:BB" }]));
+    let pad = serde_json::json!([{
+        "peer": "A0:5A:5E:01:02:03", "name": "Wireless Controller", "type": 4, "class": 0x2508,
+        "key": "11111111111111111111111111111111"
+    }]);
+    assert_eq!(conn["devices"], pad, "the pairings from the registry, in memory");
+    let bt: Value = serde_json::from_str(&cpio_file(&w, &a, "ps5-bt-sync.json")).unwrap();
+    assert_eq!((&bt["devices"], &bt["skipped"]), (&pad, &serde_json::json!(0)));
+    assert!(!p("fs/data/linux2/ps5-bt-sync.json").exists(), "a stale copy on /data is gone");
     assert_eq!(
         conn["networks"],
         serde_json::json!([{ "ssid": "open", "psk": "typed pass" }, { "ssid": "home \"5G\"", "psk": "pass\\word" }]),
@@ -468,8 +475,11 @@ fn payload() {
         (e[0]["root"].as_str(), e[0]["name"].as_str(), e[0]["id"].as_str()),
         (Some(&*format!("PARTUUID={uuid}")), Some("ps5root-m2"), Some("c0ffee.0"))
     );
+    fs::write(p("fs/mnt/usb0/ps5-bt-sync.json"), "{}").unwrap();
     let got = sent(&format!(r#"{{"root":"PARTUUID={uuid}","entry":"c0ffee.0"}}"#));
-    assert_eq!(names(&files(&got)), "psboot\npsboot/connection.json\n", "a USB drive: Linux reads the rest itself");
+    let names_usb = "ps5-bt-sync.json\npsboot\npsboot/connection.json\n";
+    assert_eq!(names(&files(&got)), names_usb, "a USB drive: the pairings in memory, Linux reads the rest itself");
+    assert!(!p("fs/mnt/usb0/ps5-bt-sync.json").exists(), "a stale copy on the USB drive is gone");
     // Also as a stage-1 from before psboot.<key> reads them.
     let root = format!("root=PARTUUID={uuid}");
     let once = format!("ps5boot.{root} psboot.{root} ps5boot.entry=c0ffee.0 psboot.entry=c0ffee.0");

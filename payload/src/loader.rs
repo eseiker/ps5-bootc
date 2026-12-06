@@ -125,6 +125,10 @@ pub fn start(once: &str) -> Result<(), String> {
     }
     let (boot, from_data) = disk::fat_dir().map_or_else(|| (data_dir(), true), |d| (d, false));
     ps5os::dump(&boot);
+    // The pairings go in memory: none in a file, where loaders before this one put them.
+    for dir in disk::fat_dir().into_iter().chain([data_dir()]) {
+        let _ = std::fs::remove_file(dir.join(handoff::BT_SYNC));
+    }
     let mut cpio = handoff::archive(&boot, from_data);
     let put = CPIO.put_sized(&mut elf, &cpio);
     cpio.fill(0);

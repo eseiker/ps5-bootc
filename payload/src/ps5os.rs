@@ -11,6 +11,7 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn sceRegMgrGetInt(key: i64, v: *mut i32) -> i32;
     fn sceRegMgrGetStr(key: i64, v: *mut u8, n: i32) -> i32;
+    fn sceRegMgrGetBin(key: i64, v: *mut u8, n: i32) -> i32;
 }
 
 pub fn toast(msg: &str) {
@@ -79,15 +80,28 @@ pub fn networks() -> Vec<(String, Option<String>)> {
     wifi_profiles().collect()
 }
 
+/// The Bluetooth pairings: 32 registry slots from this key on, 0x10000 apart (ps5-linux-loader's bluetooth.c).
+const BT_INFO_KEY: i64 = 0x1201_0100;
+const BT_SLOTS: i64 = 32;
+
+/// The registry's Bluetooth pairing slots, the unreadable ones left out.
+pub fn bluetooth_slots() -> Vec<Vec<u8>> {
+    (0..BT_SLOTS)
+        .filter_map(|i| {
+            let mut b = vec![0u8; crate::handoff::BT_SLOT_SIZE];
+            let key = BT_INFO_KEY + i * 0x10000;
+            (unsafe { sceRegMgrGetBin(key, b.as_mut_ptr(), b.len() as i32) } == 0).then_some(b)
+        })
+        .collect()
+}
+
 unsafe extern "C" {
     fn set_offsets() -> i32;
     fn init_global_vars() -> i32;
     fn dump_device_firmwares(boot_file_path: *const std::ffi::c_char) -> i32;
-    fn dump_bluetooth_pairings(boot_file_path: *const std::ffi::c_char) -> i32;
 }
 
-/// ps5-linux-loader's dumps into `dir`, beside the boot files: the Wi-Fi (and PS5 Pro GPU)
-/// firmware and the Bluetooth pairings.
+/// ps5-linux-loader's dump of the Wi-Fi (and PS5 Pro GPU) firmware into `dir`, beside the boot files.
 pub fn dump(dir: &std::path::Path) {
     static READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if !*READY.get_or_init(|| unsafe { set_offsets() == 0 && init_global_vars() == 0 }) {
@@ -97,9 +111,6 @@ pub fn dump(dir: &std::path::Path) {
     let Ok(path) = std::ffi::CString::new(dir.join("initrd.img").into_os_string().into_encoded_bytes()) else { return };
     if unsafe { dump_device_firmwares(path.as_ptr()) } < 0 {
         log("could not dump the device firmware for Linux");
-    }
-    if unsafe { dump_bluetooth_pairings(path.as_ptr()) } < 0 {
-        log("could not export the Bluetooth pairings");
     }
 }
 
