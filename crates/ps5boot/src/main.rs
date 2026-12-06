@@ -13,6 +13,7 @@ use std::time::Duration;
 
 mod fat;
 mod firmware;
+mod modeset;
 mod reboot;
 mod regdump;
 mod regtrace;
@@ -238,6 +239,13 @@ impl Plugin for Ps5 {
                 ),
                 Err(e) => log!("trace_display: {e}"),
             }
+        }
+        if psboot_core::option("ps5.trace_modes").as_deref() == Some("1") {
+            let keep = |tmp: &Path, name: &str| {
+                let to = format!("lib/ps5-bootc/amdgpu-{name}.txt");
+                firmware::keep(var, &format!("the {name} trace"), tmp, &to, 0o644);
+            };
+            modeset::trace(keep).unwrap_or_else(|e| log!("trace_modes: {e}"));
         }
         if Path::new(DUMP).exists() {
             firmware::keep(var, "the display registers", Path::new(DUMP), "lib/ps5-bootc/display-psboot.txt", 0o644);

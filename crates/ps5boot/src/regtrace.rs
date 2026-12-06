@@ -27,6 +27,8 @@ pub fn start() -> io::Result<()> {
     mount()?;
     set("buffer_size_kb", "16384")?;
     set("options/overwrite", "0")?;
+    // An earlier trace's events out.
+    set("trace", "")?;
     // The whole message, up to ICC_MSG_MAX_SIZE, and its length (struct icc_msg).
     let words: String = (0..4).map(|i| format!(" b{i}=+{}(%di):x64[64]", i * 512)).collect();
     set("kprobe_events", &format!("p:ps5/icc icc_query len=+8(%di):x16{words}"))?;
