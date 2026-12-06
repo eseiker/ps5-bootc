@@ -18,6 +18,8 @@ pub struct Root {
     pub size: u64,
     /// ext4, btrfs, xfs, "pending" (Linux installs it at the next start) or "none".
     pub fs: &'static str,
+    /// Its GPT partition GUID, if it has one.
+    uuid: Option<String>,
 }
 
 /// What reinstall() leaves on the root for the installer in stage-1: no file system.
@@ -87,7 +89,22 @@ pub fn find_root() -> Result<Root, String> {
     };
     let f = File::open(&dev).map_err(|e| format!("{}: {e}", dev.display()))?;
     let size = media_size(&f).ok_or_else(|| format!("{}: no media size", dev.display()))?;
-    Ok(Root { fs: what(&dev).unwrap_or("none"), dev, size })
+    Ok(Root { fs: what(&dev).unwrap_or("none"), uuid: part_uuid(&dev), dev, size })
+}
+
+fn part_uuid(dev: &Path) -> Option<String> {
+    Usb.partitions().into_iter().find(|p| p.dev == dev).map(|p| p.entry.uuid)
+}
+
+/// The root opened for writing, if its node still has the partition find_root() found: after a long download
+/// it may be another drive's.
+fn open_rw(root: &Root) -> Result<File, String> {
+    let dev = root.dev.display();
+    let f = OpenOptions::new().read(true).write(true).open(&root.dev).map_err(|e| format!("{dev}: {e}"))?;
+    if media_size(&f) != Some(root.size) || part_uuid(&root.dev) != root.uuid {
+        return Err(format!("{dev} is no longer the ps5root partition it was at the start; was a USB drive swapped?"));
+    }
+    Ok(f)
 }
 
 /// The folder on a USB drive the loader boots from: the first with a kernel, in its order.
@@ -135,7 +152,7 @@ pub fn reinstall(image: &str, fs: &str, backend: &str) -> Result<(), String> {
     if size > root.size {
         return Err(format!("the image's root ({} MiB) does not fit {dev} ({} MiB)", size >> 20, root.size >> 20));
     }
-    let f = OpenOptions::new().read(true).write(true).open(&root.dev).map_err(|e| format!("{dev}: {e}"))?;
+    let f = open_rw(&root)?;
     crate::toast(&format!("Installing {image} to {dev}. Keep the PS5 on."));
     log(&format!("{}: {} MiB download, root {} MiB", blob.title, blob.size >> 20, size >> 20));
     let head = write_partition(&mut img, start, size, &f, &dev)?;
@@ -168,11 +185,7 @@ fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), Str
     let conf = crate::databoot::cpio(ps5_bootc_common::conf::INSTALL, settings.as_bytes());
     crate::databoot::write_in(&dir, "bzImage", &[&files["bzImage"]])?;
     crate::databoot::write_in(&dir, "initrd.img", &[&conf, &files["install.img"]])?;
-    let f = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&root.dev)
-        .map_err(|e| format!("{}: {e}", root.dev.display()))?;
+    let f = open_rw(root)?;
     let mut head = PENDING.to_vec();
     head.resize(1 << 20, 0);
     f.write_all_at(&head, 0).and_then(|_| f.sync_all()).map_err(|e| format!("{}: {e}", root.dev.display()))?;
@@ -182,4 +195,22 @@ fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), Str
     ));
     crate::toast(&format!("Start Linux to install {image} on the USB drive as {fs} on {backend}."));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn root_swapped() {
+        let dev = std::env::temp_dir().join(format!("ps5-bootc-root-{}", std::process::id()));
+        File::create(&dev).unwrap().set_len(1 << 20).unwrap();
+        let root = Root { dev: dev.clone(), size: 1 << 20, fs: "none", uuid: None };
+        assert!(open_rw(&root).is_ok());
+        assert!(open_rw(&Root { uuid: Some("0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0".into()), ..root }).is_err());
+        File::options().write(true).open(&dev).unwrap().set_len(2 << 20).unwrap();
+        let root = Root { dev: dev.clone(), size: 1 << 20, fs: "none", uuid: None };
+        assert!(open_rw(&root).is_err(), "another size");
+        std::fs::remove_file(dev).unwrap();
+    }
 }
