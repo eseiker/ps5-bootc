@@ -27,8 +27,8 @@ entries (`/boot/psboot`, or the top of an ESP mounted as /boot).
 On a PS5 Slim the shim (`stage1/shim`) lights the TV before U-Boot and
 hands the picture on to stage-1 and the OS; `psboot.ps5.shim_display=0`
 turns it off. The OS takes the menu's picture over without a modeset
-(`psboot.ps5.keep_display=1` in `10-ps5.toml`; `=0` in `cmdline.txt` turns
-it off). Until a picture is on, the power LED shows the boot step. In
+(stage-1's `psboot.ps5.keep_display=1` by default; `=0` in `cmdline.txt`
+turns it off). Until a picture is on, the power LED shows the boot step. In
 U-Boot: blue (preboot), white (bootcmd), orange (ESP found), blue+white
 (blkmap created), blue+orange (ESP mapped), white+orange (EFI set up), all
 three (bootefi), off (no bootefi ran). Then in psboot-stub: blue (started),
