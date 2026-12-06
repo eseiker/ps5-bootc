@@ -106,6 +106,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     # On main a newer run's build waits for the older one's push.
     concurrency:
       group: image-${{ github.event.pull_request.number || 'main' }}-${{ matrix.name }}-${{ matrix.tag }}
@@ -226,22 +227,34 @@ jobs:
             getent passwd ps5ci
             id -nG ps5ci | tr ' ' '\n' | grep -qx $group"
 
-      - name: Push
+      - uses: sigstore/cosign-installer@v4.1.4
+        if: github.event_name != 'pull_request'
+
+      - name: Push and sign
         if: github.event_name != 'pull_request'
         env:
           IMAGE: ${{ steps.build.outputs.image }}
           TAG: ${{ matrix.tag }}
           LATEST: ${{ matrix.latest }}
           KERNEL_TAG: ${{ inputs.kernel_tag }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           date="$(date -u +%Y%m%d)"
           tags=("$TAG")
           if [ -n "$KERNEL_TAG" ]; then :
           elif [ "$TAG" = latest ]; then tags+=("$date"); else tags+=("$TAG-$date"); fi
           [ "$LATEST" = true ] && tags+=(latest)
+          digests=()
           for t in "${tags[@]}"; do
             [ "$t" = latest ] || sudo podman tag "$IMAGE:latest" "$IMAGE:$t"
-            sudo podman push "$IMAGE:$t"
+            sudo podman push --digestfile "$RUNNER_TEMP/digest" "$IMAGE:$t"
+            digests+=("$(cat "$RUNNER_TEMP/digest")")
+          done
+          # Keyless: Fulcio's certificate names this workflow and ref, Rekor logs it.
+          # The .sig tag format: containers/image (podman, skopeo, bootc) checks no other.
+          cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
+          for d in $(printf '%s\n' "${digests[@]}" | sort -u); do
+            cosign sign --yes --new-bundle-format=false --use-signing-config=false "$IMAGE@$d"
           done
 
   # Disk images from what image pushed; a newer run's disk job cancels this one.

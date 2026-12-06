@@ -250,7 +250,8 @@ workflow).
 - Only tested on a PS5 Slim.
 - bootcrew's Debian and Ubuntu (no dpkg database, composefs backend, no
   `--bootloader=none`).
-- Image signing.
+- Checking image signatures: CI signs the images (cosign, keyless), but
+  the images carry no policy that checks them.
 - Booting a root with a kernel in `/boot` but no BLS entries.
 
 ## Credits
