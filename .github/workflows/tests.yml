@@ -44,8 +44,13 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: work/stage1-cache
+          key: stage1-${{ hashFiles('Cargo.lock', 'stage1/shim/**') }}
+          restore-keys: stage1-
       - name: Build the stage-1 and installer initramfs
-        run: sudo bash stage1/build.sh work/initrd.img work/installer.img none && ls -l work/*.img
+        run: sudo env STAGE1_CACHE="$PWD/work/stage1-cache" bash stage1/build.sh work/initrd.img work/installer.img none && ls -l work/*.img
       # To try stage-1 on a PS5: copy over initrd.img on the FAT.
       - uses: actions/upload-artifact@v4
         with:

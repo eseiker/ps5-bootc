@@ -6,11 +6,8 @@ name: boot
 on:
   push:
     branches: [main]
-    paths: &paths
-      - "stage1/**"
-      - "crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
+    # stage1/, crates/ and Cargo.*: after kernel, which packs them.
+    paths:
       - "disk/cmdline.txt"
       - "disk/vram.txt"
       - "tests/bootc-test.sh"
@@ -74,6 +71,13 @@ jobs:
           echo "image=ghcr.io/$owner/ps5-boot" >> "$GITHUB_OUTPUT"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/cache@v4
+        if: steps.tags.outputs.tags != ''
+        with:
+          path: work/stage1-cache
+          key: stage1-${{ hashFiles('Cargo.lock', 'stage1/shim/**') }}
+          restore-keys: stage1-
+
       - name: Build
         if: steps.tags.outputs.tags != ''
         env:
@@ -85,7 +89,7 @@ jobs:
           # Only root can read the mount point.
           sudo sh -c 'for r in "$1"/rpm/*.rpm; do bsdtar -xf "$r" -C work/root; done' - "$(sudo podman image mount "$KERNEL")"
           kver="$(ls work/root/usr/lib/modules)"
-          sudo env PS5_BOOTC_REPO="$GITHUB_REPOSITORY" bash stage1/build.sh out/initrd.img out/install.img "work/root/usr/lib/modules/$kver"
+          sudo env PS5_BOOTC_REPO="$GITHUB_REPOSITORY" STAGE1_CACHE="$PWD/work/stage1-cache" bash stage1/build.sh out/initrd.img out/install.img "work/root/usr/lib/modules/$kver"
           sudo cp "work/root/usr/lib/modules/$kver/vmlinuz" out/bzImage
           # U-Boot (out/uboot-shim) and a UKI of the kernel and stage-1: the payload boots these, for UEFI.
           sudo out/ps5-bootc-install boot-files work out/bzImage out/initrd.img
