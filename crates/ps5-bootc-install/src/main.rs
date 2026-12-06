@@ -161,7 +161,10 @@ fn main() {
             .and_then(|r| migrate::start(image.first().copied(), yes, &r)),
         ["auto", root] => auto::run(root),
         ["serve-log"] => auto::serve_log(),
-        [event @ ("deconfig" | "bound" | "renew" | "leasefail" | "nak")] => Ok(net::dhcp_event(event)),
+        [event @ ("deconfig" | "bound" | "renew" | "leasefail" | "nak")] => {
+            net::dhcp_event(event);
+            Ok(())
+        }
         [] => usage_error("no command"),
         _ => usage_error(&format!("unknown command: {}", a.words.join(" "))),
     };
