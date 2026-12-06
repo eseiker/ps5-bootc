@@ -2,7 +2,7 @@
 [Unit]
 Description=Load PS5 stage-1 for warm reboot
 DefaultDependencies=no
-WantsMountsFor=/boot/efi
+WantsMountsFor=/boot/efi /boot
 After=local-fs.target
 Before=shutdown.target
 Conflicts=shutdown.target

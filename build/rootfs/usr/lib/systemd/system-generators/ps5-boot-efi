@@ -1,6 +1,6 @@
 #!/bin/sh
-# boot-efi.mount for ps5boot.efi= (UUID=, PARTUUID=): the ESP on the root's
-# disk, else the FAT stage-1 started from. None when neither is there.
+# A mount for ps5boot.efi= (UUID=, PARTUUID=): the ESP on the root's disk,
+# else the FAT stage-1 started from. None when neither is there.
 efi=
 for a in $(cat /proc/cmdline); do
     case "$a" in ps5boot.efi=*) efi="${a#ps5boot.efi=}" ;; esac
@@ -11,13 +11,18 @@ case "$efi" in
     /dev/*) what="$efi" ;;
     *) exit 0 ;;
 esac
-cat > "$1/boot-efi.mount" <<UNIT
+# composefs images have an empty /boot (composefs-rs empties it), so no
+# /boot/efi: the ESP goes on /boot then, as systemd-gpt-auto-generator puts it.
+where=/boot/efi
+[ -d /boot/efi ] || [ -n "$(ls -A /boot 2>/dev/null)" ] || where=/boot
+unit="$(systemd-escape --path --suffix=mount "$where")"
+cat > "$1/$unit" <<UNIT
 [Unit]
 Description=EFI System Partition
 
 [Mount]
 What=$what
-Where=/boot/efi
+Where=$where
 Type=vfat
 Options=umask=0077,shortname=winnt,nofail
 UNIT
@@ -25,4 +30,4 @@ dev="$(systemd-escape --path --suffix=device "$what")"
 mkdir -p "$1/$dev.d"
 printf '[Unit]\nJobRunningTimeoutSec=30s\n' > "$1/$dev.d/10-ps5.conf"
 mkdir -p "$1/local-fs.target.wants"
-ln -sf ../boot-efi.mount "$1/local-fs.target.wants/boot-efi.mount"
+ln -sf "../$unit" "$1/local-fs.target.wants/$unit"
