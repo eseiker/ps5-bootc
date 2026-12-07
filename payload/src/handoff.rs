@@ -1,4 +1,4 @@
-//! What Linux needs and cannot read itself, as a cpio archive the loader puts in front of initrd.img.
+//! What Linux needs and cannot read itself, as a cpio archive the loader puts in front of the initrd.
 use serde_json::{Value, json};
 use std::path::Path;
 use zeroize::Zeroize;

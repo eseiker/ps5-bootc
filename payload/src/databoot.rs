@@ -31,24 +31,49 @@ pub fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
     let r = boot_ref(r);
     log(&format!("getting the boot files of {r}"));
     let files: HashMap<_, _> = registry::files(&r)?.into_iter().collect();
-    let kernel = files.get("bzImage").is_some_and(|k| k.len() > 0x210 && &k[0x202..0x206] == b"HdrS");
+    let shim = files.get("uboot-shim").is_some_and(|k| k.len() > 0x210 && &k[0x202..0x206] == b"HdrS");
     let inst = files.get("install.img").is_some_and(|i| i.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]));
-    if !kernel || !inst || !files.contains_key("initrd.img") {
-        return Err(format!("{r} lacks bzImage, initrd.img or install.img"));
+    let Some(uki) = files.get("psboot.efi").filter(|_| shim && inst) else {
+        return Err(format!("{r} lacks uboot-shim, psboot.efi or install.img: a ps5-boot from before UEFI"));
+    };
+    if pe_end(uki) != Some(uki.len()) {
+        return Err(format!("{r}: psboot.efi does not end with its last section, so the installer cannot follow it"));
     }
     Ok(files)
 }
 
-/// The kernel and initrd the loader starts without the installer: U-Boot and the psboot UKI when
-/// ps5-boot has them, so the OS boots through UEFI, else bzImage and stage-1's initrd.img; and whether it is the UKI.
-fn booting(files: &HashMap<String, Vec<u8>>) -> (&[u8], &[u8], bool) {
-    match (files.get("uboot-shim"), files.get("psboot.efi")) {
-        (Some(shim), Some(uki)) => (shim, uki, true),
-        _ => (&files["bzImage"], &files["initrd.img"], false),
+/// Where the EFI binary `b` ends, as uboot-shim finds it: its last section or its signature, the headers in its
+/// first page.
+fn pe_end(b: &[u8]) -> Option<usize> {
+    let u16 = |at: usize| Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?) as usize);
+    let u32 = |at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize);
+    let pe = u32(0x3c)?;
+    if u16(0)? != 0x5a4d || pe + 0x108 > 0x1000 || u32(pe)? != 0x4550 || u16(pe + 0x18)? != 0x20b {
+        return None;
     }
+    let (n, opt) = (u16(pe + 6)?, u16(pe + 0x14)?);
+    let sections = pe + 0x18 + opt;
+    if sections + n * 40 > 0x1000 {
+        return None;
+    }
+    let signature = if opt >= 0x98 { u32(pe + 0x18 + 0x90)? + u32(pe + 0x18 + 0x94)? } else { 0 };
+    (0..n).try_fold(signature, |end, i| {
+        let s = sections + i * 40;
+        Some(end.max(u32(s + 20)? + u32(s + 16)?))
+    })
 }
 
-/// The installer's settings in front of initrd.img, and what follows them.
+/// What the loader starts for the installer, where it looks for the UKI: the settings, then the UKI, then the
+/// installer's initramfs, which U-Boot gives the UKI's kernel after its own; zeros to a multiple of 4, where the
+/// kernel looks for the archives after it.
+pub fn installer(files: &HashMap<String, Vec<u8>>, settings: &[u8]) -> Vec<u8> {
+    let img = &files["install.img"];
+    let pad = [0; 3];
+    [&cpio(INSTALL, settings), &files["psboot.efi"][..], img, &pad[..img.len().next_multiple_of(4) - img.len()]]
+        .concat()
+}
+
+/// The installer's settings in front of the UKI, and what follows them.
 fn split_settings(b: &[u8]) -> Option<(&[u8], &[u8])> {
     fn hex(h: &[u8], i: usize) -> Option<usize> {
         usize::from_str_radix(std::str::from_utf8(h.get(6 + i * 8..14 + i * 8)?).ok()?, 16).ok()
@@ -72,11 +97,10 @@ fn split_settings(b: &[u8]) -> Option<(&[u8], &[u8])> {
     }
 }
 
-/// The installer's settings from /data/ps5-bootc.conf, initrd.img rewritten only when they changed.
+/// The installer's settings from /data/ps5-bootc.conf, the file they are in rewritten only when they changed.
 pub fn refresh_settings() -> Result<(), String> {
-    let path = data_dir().join("initrd.img");
-    let Ok(initrd) = std::fs::read(&path) else { return Ok(()) };
-    let Some((old, rest)) = split_settings(&initrd) else { return Ok(()) };
+    let Ok(uki) = std::fs::read(data_dir().join(UKI)) else { return Ok(()) };
+    let Some((old, rest)) = split_settings(&uki) else { return Ok(()) };
     let (conf, _) = install_conf()?;
     let text = settings::installer(&conf);
     let cmdline = std::fs::read_to_string(data_dir().join("cmdline.txt")).unwrap_or_default();
@@ -85,7 +109,7 @@ pub fn refresh_settings() -> Result<(), String> {
         return Ok(());
     }
     if old != text.as_bytes() {
-        write("initrd.img", &[&cpio(INSTALL, text.as_bytes()), rest])?;
+        write(UKI, &[&cpio(INSTALL, text.as_bytes()), rest])?;
     }
     if fit != cmdline {
         write("cmdline.txt", &[fit.as_bytes()])?;
@@ -94,26 +118,14 @@ pub fn refresh_settings() -> Result<(), String> {
     Ok(())
 }
 
-/// New boot files in `dir`, at the UKI's place when `uki_place` (a USB drive: the loader takes it beside bzImage).
-/// An installer waiting there stays one: its settings (`settings`, or as they are) in front of the new installer.
-fn update_in(
-    dir: &Path,
-    files: &HashMap<String, Vec<u8>>,
-    uki_place: bool,
-    settings: Option<String>,
-) -> Result<(), String> {
-    let old = std::fs::read(dir.join("initrd.img")).unwrap_or_default();
-    let written = match split_settings(&old) {
-        Some((as_they_are, _)) => {
-            let text = settings.map_or(as_they_are.to_vec(), String::into_bytes);
-            let initrd = [&cpio(INSTALL, &text)[..], &files["install.img"]].concat();
-            write_boot_files(dir, &files["bzImage"], "initrd.img", &initrd)
-        }
-        None => {
-            let (kernel, initrd, uki) = booting(files);
-            write_boot_files(dir, kernel, if uki && uki_place { UKI } else { "initrd.img" }, initrd)
-        }
-    };
+/// New boot files in `dir`. An installer waiting there stays one: its settings (`settings`, or as they are) in
+/// front of the new UKI and installer.
+fn update_in(dir: &Path, files: &HashMap<String, Vec<u8>>, settings: Option<String>) -> Result<(), String> {
+    let old = std::fs::read(dir.join(UKI)).unwrap_or_default();
+    let waiting = split_settings(&old)
+        .map(|(as_they_are, _)| installer(files, &settings.map_or(as_they_are.to_vec(), String::into_bytes)));
+    let uki = waiting.as_ref().unwrap_or(&files["psboot.efi"]);
+    let written = write_boot_files(dir, &files["uboot-shim"], UKI, uki);
     written.map(drop).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
@@ -121,15 +133,15 @@ pub fn update(r: &str) -> Result<(), String> {
     let files = boot_files(r)?;
     let mut places = 0;
     if let Some(dir) = disk::fat_dir() {
-        update_in(&dir, &files, true, None)?;
+        update_in(&dir, &files, None)?;
         write_in(&dir, "install.img", &[&files["install.img"]])?;
         log(&format!("updated the boot files in {}", dir.display()));
         places += 1;
     }
     if data_dir().join("bzImage").exists() {
         let installer = has_installer().then(|| install_conf().map(|c| settings::installer(&c.0))).transpose()?;
-        update_in(&data_dir(), &files, false, installer)?;
-        log(&format!("updated bzImage and initrd.img in {}", data_dir().display()));
+        update_in(&data_dir(), &files, installer)?;
+        log(&format!("updated the boot files in {}", data_dir().display()));
         places += 1;
     }
     if places == 0 {
@@ -140,7 +152,7 @@ pub fn update(r: &str) -> Result<(), String> {
 }
 
 pub fn has_installer() -> bool {
-    std::fs::read(data_dir().join("initrd.img")).is_ok_and(|b| split_settings(&b).is_some())
+    std::fs::read(data_dir().join(UKI)).is_ok_and(|b| split_settings(&b).is_some())
 }
 
 /// What the boot files in /data start on the M.2 SSD.
@@ -158,17 +170,15 @@ pub fn run(m2: M2) -> Result<(), String> {
     let (image, fit): (_, fn(&str) -> String) = match m2 {
         M2::Install => {
             let (conf, image) = install_conf()?;
-            write("initrd.img", &[&cpio(INSTALL, settings::installer(&conf).as_bytes()), &files["install.img"]])?;
-            write("bzImage", &[&files["bzImage"]])?;
+            write(UKI, &[&installer(&files, settings::installer(&conf).as_bytes())])?;
             (Some(image), with_label)
         }
         M2::Keep => {
-            let (kernel, initrd, _) = booting(&files);
-            write("initrd.img", &[initrd])?;
-            write("bzImage", &[kernel])?;
+            write(UKI, &[&files["psboot.efi"]])?;
             (None, with_root)
         }
     };
+    write("bzImage", &[&files["uboot-shim"]])?;
     let old = std::fs::read_to_string(data_dir().join("cmdline.txt")).ok().filter(|s| !s.trim().is_empty());
     let new = files.get("cmdline.txt").map(|b| String::from_utf8_lossy(b).into_owned());
     write("cmdline.txt", &[fit(&old.or(new).unwrap_or_default()).as_bytes()])?;
@@ -187,4 +197,36 @@ pub fn run(m2: M2) -> Result<(), String> {
     ));
     crate::toast("Boot files ready. Start Linux to install to the M.2 SSD.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_installer_after_the_uki() {
+        // An EFI binary whose one section ends it.
+        let mut uki = vec![9; 0x1235];
+        uki[..0x200].fill(0);
+        uki[..2].copy_from_slice(b"MZ");
+        uki[0x3c] = 0x40;
+        uki[0x40..0x44].copy_from_slice(b"PE\0\0");
+        (uki[0x46], uki[0x54]) = (1, 0xf0);
+        uki[0x58..0x5a].copy_from_slice(&[0x0b, 2]);
+        uki[0x158..0x160].copy_from_slice(&[0x35, 0x10, 0, 0, 0, 2, 0, 0]);
+        assert_eq!(pe_end(&uki), Some(uki.len()));
+        assert_eq!(pe_end(&[&uki[..], b"more"].concat()), Some(uki.len()), "what follows is not its own");
+        assert_eq!(pe_end(&uki[..0x150]), None);
+        assert_eq!(pe_end(b"MZ"), None);
+
+        let files = [("psboot.efi", uki.clone()), ("install.img", vec![7; 5])].map(|(k, v)| (k.to_string(), v));
+        let file = installer(&files.into(), b"image=x\n");
+        // As uboot-shim takes it apart: the archive, the UKI up to its last section's end, the rest for its kernel.
+        let (settings, rest) = split_settings(&file).unwrap();
+        assert_eq!(settings, b"image=x\n");
+        assert_eq!((file.len() - rest.len()) % 4, 0);
+        assert_eq!(pe_end(rest), Some(uki.len()));
+        assert_eq!(rest[uki.len()..], [7, 7, 7, 7, 7, 0, 0, 0]);
+        assert!(split_settings(&uki).is_none());
+    }
 }

@@ -116,7 +116,7 @@ pub fn dump(dir: &std::path::Path) {
         log("ps5-linux-loader has no offsets for this firmware: no firmware for Linux");
         return;
     }
-    let Ok(path) = std::ffi::CString::new(dir.join("initrd.img").into_os_string().into_encoded_bytes()) else { return };
+    let Ok(path) = std::ffi::CString::new(dir.join("bzImage").into_os_string().into_encoded_bytes()) else { return };
     if unsafe { dump_device_firmwares(path.as_ptr()) } < 0 {
         log("could not dump the device firmware for Linux");
     }
