@@ -228,13 +228,13 @@
   // What cmdline.txt boots, its previous deployment, or an entry stage-1 listed at the last start.
   var entriesKey = null;
   function fillEntries() {
-    var key = JSON.stringify([s.entries, s.previous]);
+    var key = JSON.stringify(s.entries);
     if (key == entriesKey) return;
     entriesKey = key;
     var sel = $('entry'), was = sel.value, groups = {};
     sel.innerHTML = '';
     sel.add(new Option('Default: what cmdline.txt boots', ''));
-    sel.add(new Option('Its previous deployment (rollback): ' + (s.previous || 'picked in the boot menu'), 'rollback'));
+    sel.add(new Option('Its previous deployment (rollback)', 'rollback'));
     s.entries.forEach(function (e, n) {
       if (!groups[e.root]) {
         groups[e.root] = document.createElement('optgroup');

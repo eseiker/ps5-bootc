@@ -1,6 +1,6 @@
 //! The ways the payload installs or starts Linux: each a request of the page, run as a job.
 use crate::{Job, compat, databoot, disk, images, loader};
-use ps5_bootc_common::{cmdline, entries};
+use ps5_bootc_common::cmdline;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -83,7 +83,7 @@ impl InstallMethod for BootFiles {
 }
 
 /// Start Linux, with the page's choice for this start: a root and an entry, or with `rollback` the deployment
-/// before the default one.
+/// stage-1 finds before the default one.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Linux {
@@ -94,17 +94,17 @@ pub struct Linux {
 
 /// psboot.menu= for a menu that waits for a pick.
 const MENU_WAITS: u64 = u64::MAX;
+/// Stage-1 boots the previous deployment of the root it finds.
+const ROLLBACK: &str = "psboot.ps5.rollback=1";
 
 impl Linux {
-    /// psboot.root= and psboot.entry= for this start. psboot.entry= takes an id, never a place in the list: without
-    /// a list that tells which entry `rollback` means, the boot menu.
+    /// psboot.root= and psboot.entry= for this start; or [`ROLLBACK`], with the menu a stage-1 from before that
+    /// option shows instead of booting the default one.
     fn args(&self) -> Result<String, String> {
-        let listed = disk::boot_entries();
-        let (root, entry) = match entries::previous(&listed) {
-            _ if !self.rollback => (self.root.as_str(), self.entry.as_str()),
-            Some(e) => (e.root.as_str(), e.id.as_str()),
-            None => return Ok(compat::stage1_args("psboot.menu", &MENU_WAITS.to_string()).join(" ")),
-        };
+        if self.rollback {
+            return Ok(format!("{} {ROLLBACK}", compat::stage1_args("psboot.menu", &MENU_WAITS.to_string()).join(" ")));
+        }
+        let (root, entry) = (self.root.as_str(), self.entry.as_str());
         let ok = |v: &str| v.len() <= 200 && v.bytes().all(|c| c.is_ascii_alphanumeric() || b"=-_.:/+~@".contains(&c));
         let mut out = vec![];
         for (k, arg, v) in [("root", cmdline::ROOT, root), ("entry", "psboot.entry", entry)] {
@@ -126,12 +126,6 @@ impl InstallMethod for Linux {
     }
 
     fn run(self) -> Result<(), String> {
-        let args = self.args()?;
-        if self.rollback && !args.contains("psboot.entry=") {
-            crate::log(
-                "no list of one root's boot entries to find the previous deployment in: pick it in the boot menu",
-            );
-        }
-        loader::start(&args)
+        loader::start(&self.args()?)
     }
 }

@@ -232,7 +232,6 @@ fn status(from_ps5: bool) -> Value {
         "data": data,
         "data_dir": settings::data_dir_str(),
         "entries": entries,
-        "previous": entries::previous(&listed).map(|e| &e.title),
         "installer": databoot::has_installer(),
         "install": {
             "image": conf::get(&conf, "image"),
