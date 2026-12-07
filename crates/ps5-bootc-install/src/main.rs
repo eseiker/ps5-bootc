@@ -13,7 +13,7 @@ use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::filesystem::BTRFS;
 use ps5_bootc_common::mounts::mount_points;
 use ps5_bootc_common::root::{INSTALLER, M2_ROOT};
-use ps5_bootc_common::{UKI, cmdline, dev_name, initrd_in, replace, write_boot_files};
+use ps5_bootc_common::{UKI, cmdline, dev_name, replace, write_boot_files};
 use ps5_bootc_registry::{disk, find_layer, ghcr};
 use root::Root;
 use std::fs::{self, File, OpenOptions};
@@ -279,40 +279,39 @@ fn me() -> std::path::PathBuf {
     std::env::current_exe().unwrap_or_else(|_| Path::new("/").join(INSTALLER))
 }
 
-/// The loader's bzImage and its initrd, by name: the kernel and stage-1 as initrd.img, or, when uboot-shim and
-/// psboot-stub.efi are beside stage-1, U-Boot and a UKI of the two as EFI/BOOT/BOOTX64.EFI, so that the OS starts
-/// on UEFI.
-fn built(kernel: &Path, stage1: &Path) -> Res<[(&'static str, Vec<u8>); 2]> {
+/// The loader's bzImage and the UKI it starts, so that the OS boots on UEFI: U-Boot (uboot-shim), and the kernel
+/// and stage-1 on psboot-stub.efi. Both are beside stage-1.
+fn built(kernel: &Path, stage1: &Path) -> Res<[Vec<u8>; 2]> {
     let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
     let (shim, stub) = (stage1.with_file_name("uboot-shim"), stage1.with_file_name("psboot-stub.efi"));
     if !(shim.is_file() && stub.is_file()) {
-        return Ok([("bzImage", read(kernel)?), ("initrd.img", read(stage1)?)]);
+        return Err(format!("{}: no uboot-shim and psboot-stub.efi beside it", stage1.display()));
     }
     let (initrd, linux) = (read(stage1)?, read(kernel)?);
     let uki = psboot_core::uki::build(&read(&stub)?, &[(".initrd", &initrd), (".linux", &linux)])
         .map_err(|e| format!("{}: {e}", stub.display()))?;
-    Ok([("bzImage", read(&shim)?), (UKI, uki)])
+    Ok([read(&shim)?, uki])
 }
 
 /// Writes [`built`] into dir ([`write_boot_files`]). With was, only when dir holds what that kernel and stage-1
 /// make, or already part of the new files: files put there by hand (a test build) stay.
 fn boot_files(dir: &Path, kernel: &Path, stage1: &Path, was: Option<(&Path, &Path)>) -> Res {
-    let [(_, bz), (name, rd)] = built(kernel, stage1)?;
-    let (at, held) = (initrd_in(dir), |p: &Path| fs::read(p).ok());
-    let (have_bz, have_rd) = (held(&dir.join("bzImage")), held(&at));
-    if have_bz.as_ref() == Some(&bz) && have_rd.as_ref() == Some(&rd) && at == dir.join(name) {
+    let new = built(kernel, stage1)?;
+    let have = ["bzImage", UKI].map(|f| fs::read(dir.join(f)).ok());
+    if have.iter().zip(&new).all(|(h, n)| h.as_ref() == Some(n)) {
         return Ok(());
     }
     if let Some((k, s)) = was {
-        let [(_, was_bz), (_, was_rd)] = built(k, s)?;
+        // A deployment without U-Boot made neither.
+        let was = built(k, s).ok();
         let ours =
-            |have: &Option<Vec<u8>>, was: &[u8], new: &[u8]| have.as_deref().is_some_and(|h| h == was || h == new);
-        if !(ours(&have_bz, &was_bz, &bz) && ours(&have_rd, &was_rd, &rd)) {
+            |i: usize| have[i].as_ref().is_some_and(|h| *h == new[i] || was.as_ref().is_some_and(|w| *h == w[i]));
+        if !(ours(0) && ours(1)) {
             log(&format!("{}: boot files not made from {}; left alone", dir.display(), s.display()));
             return Ok(());
         }
     }
-    if write_boot_files(dir, &bz, name, &rd).map_err(|e| format!("{}: {e}", dir.display()))? {
+    if write_boot_files(dir, &new[0], &new[1]).map_err(|e| format!("{}: {e}", dir.display()))? {
         File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("{}: {e}", dir.display()))?;
         log(&format!("{}: boot files from {}", dir.display(), stage1.display()));
     }

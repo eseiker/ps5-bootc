@@ -435,12 +435,14 @@ fn install_at_the_next_start() {
     btrfs[0x10040..0x10048].copy_from_slice(b"_BHRfS_M");
     btrfs[0x1012b..0x10132].copy_from_slice(b"ps5root");
     ps5.put_root(&btrfs);
+    fs::write(p(USB).join("initrd.img"), "from an earlier layout").unwrap();
     assert_eq!(payload.json("status")["usb"]["fs"], "btrfs");
     assert!(payload.job("reinstall", &erase(r#"{"image":"ghcr.io/someone/ps5-bazzite:latest","filesystem":"btrfs"}"#)));
     let now = read(&ps5.root_dev());
     assert!(now.starts_with(b"ps5-bootc: ") && now[64..MIB].iter().all(|&b| b == 0) && now[MIB..] == btrfs[MIB..]);
     assert_eq!(payload.json("status")["usb"]["fs"], "pending");
     assert!(read(&p("fs/mnt/usb0/bzImage")) == read(&p("in/uboot-shim")), "U-Boot starts the installer too");
+    assert_eq!(read(&p(USB).join("initrd.img")), b"from an earlier layout", "nothing removes it");
     let conf = ps5.installer_conf(USB);
     assert!(
         conf.contains("image=ghcr.io/someone/ps5-bazzite:latest\nfilesystem=btrfs\nbackend=ostree\ntarget=usb\n"),
@@ -751,11 +753,14 @@ fn updating_the_boot_files() {
     for (f, to) in [("uboot-shim", "bzImage"), ("psboot.efi", UKI), ("cmdline.txt", "cmdline.txt")] {
         fs::copy(p(&format!("in/{f}")), p(USB).join(to)).unwrap();
     }
+    // An installer from before the UKI's place was the only one: the loader does not start it, so it is not read.
+    fs::copy(p(DATA).join(UKI), p(USB).join("initrd.img")).unwrap();
     assert!(payload.job("boot-files", r#"{"ref":"pr-7"}"#));
     assert!(ps5.manifest("pr-7"));
     for (f, to) in [("uboot-shim", "bzImage"), ("psboot.efi", UKI), ("install.img", "install.img")] {
         assert!(read(&p(&format!("boot/{f}"))) == read(&p(USB).join(to)), "{f}");
     }
+    assert!(read(&p(USB).join("initrd.img")).starts_with(b"070701"), "left as it was");
     assert!(read(&p("in/cmdline.txt")) == read(&p("fs/mnt/usb0/cmdline.txt")));
     assert!(read(&p("boot/uboot-shim")) == read(&p("fs/data/ps5-linux/bzImage")));
     assert!(has(&ps5.installer_conf(DATA), "dryrun=1"), "/data's installer waits on, on the new UKI");

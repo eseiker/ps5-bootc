@@ -138,6 +138,8 @@ fn m2() {
     fs::create_dir_all(p("tree/usr/lib/ps5-boot")).unwrap();
     fs::write(p("tree/usr/lib/modules/7.0/vmlinuz"), "new-kernel\n").unwrap();
     fs::write(p("tree/usr/lib/ps5-boot/stage1.img"), "new-stage1\n").unwrap();
+    fs::write(p("tree/usr/lib/ps5-boot/uboot-shim"), "new-shim\n").unwrap();
+    fs::write(p("tree/usr/lib/ps5-boot/psboot-stub.efi"), stub()).unwrap();
     cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "-L", "ps5root", "-d", "tree", "root.ext4", "64M"]);
     write_at(&p("disk.img"), 4 << 20, &fs::read(p("root.ext4")).unwrap());
     let reg = Registry::start(pipe(&w.0, "zstd", &["-q", "-T0", "-c"], &fs::read(p("disk.img")).unwrap()), None);
@@ -145,6 +147,7 @@ fn m2() {
     sized(&p("part.img"), 200 << 20);
     fs::create_dir_all(p("efi")).unwrap();
     fs::create_dir_all(p("modules")).unwrap();
+    // A FAT from before UEFI: the kernel and stage-1.
     fs::write(p("efi/bzImage"), "old-kernel\n").unwrap();
     fs::write(p("efi/initrd.img"), "old-stage1\n").unwrap();
     // As it was spelled before psboot.root=.
@@ -182,8 +185,9 @@ fn m2() {
         "{entry}"
     );
     assert!(pipe(&w.0, "debugfs", &["-R", "cat /data", "part.img"], b"") == data);
-    assert_eq!(fs::read_to_string(p("efi/bzImage")).unwrap(), "new-kernel\n");
-    assert_eq!(fs::read_to_string(p("efi/initrd.img")).unwrap(), "new-stage1\n");
+    assert_eq!(fs::read_to_string(p("efi/bzImage")).unwrap(), "new-shim\n");
+    assert_eq!(uki_parts(&w, &p("efi").join(UKI)), ("new-kernel\n".into(), "new-stage1\n".into()));
+    assert_eq!(fs::read_to_string(p("efi/initrd.img")).unwrap(), "old-stage1\n", "left as it was");
     assert_eq!(
         fs::read_to_string(p("efi/cmdline.txt")).unwrap(),
         "root=LABEL=ps5root rw console=tty0 psboot.root=LABEL=ps5root-m2\n"
@@ -191,7 +195,7 @@ fn m2() {
 
     eprintln!("=== install for stage-1's installer: no FAT partition ===");
     sized(&p("part.img"), 200 << 20);
-    let efi = |w: &Work| ["bzImage", "initrd.img", "cmdline.txt"].map(|f| fs::read(w.p(&format!("efi/{f}"))).unwrap());
+    let efi = |w: &Work| ["bzImage", UKI, "cmdline.txt"].map(|f| fs::read(w.p(&format!("efi/{f}"))).unwrap());
     let before = efi(&w);
     reg.with(|s| s.cut = true);
     assert!(run(&w, &env("part.img", "none", "/nonexistent"), &["install", image, "--yes", "--label", "ps5games"]));
@@ -252,6 +256,8 @@ fn usb() {
     fs::create_dir_all(p(&format!("{dep}/ps5-boot"))).unwrap();
     fs::write(p(&format!("{dep}/modules/7.0/vmlinuz")), "image-kernel\n").unwrap();
     fs::write(p(&format!("{dep}/ps5-boot/stage1.img")), "image-stage1\n").unwrap();
+    fs::write(p(&format!("{dep}/ps5-boot/uboot-shim")), "image-shim\n").unwrap();
+    fs::write(p(&format!("{dep}/ps5-boot/psboot-stub.efi")), stub()).unwrap();
     fs::create_dir_all(p("tree/boot/loader/entries")).unwrap();
     fs::write(p("tree/boot/loader/entries/ostree-1.conf"), "title Test\noptions root=LABEL=ps5root rw\n").unwrap();
     cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "-L", "ps5root", "-d", "tree", "root.ext4", "64M"]);
@@ -285,8 +291,9 @@ fn usb() {
         fs::read_to_string(format!("/sys/class/block/{}/size", &root[5..])).unwrap().trim().parse().unwrap();
     assert!(size * 512 > 290 << 20, "p1 is {size} sectors");
     let fat_file = |f: &str| cmd(&w.0, "mtype", &["-i", &fat, &format!("::{f}")]);
-    assert_eq!(fat_file("bzImage"), "image-kernel\n");
-    assert_eq!(fat_file("initrd.img"), "image-stage1\n");
+    assert_eq!(fat_file("bzImage"), "image-shim\n");
+    cmd(&w.0, "mcopy", &["-i", &fat, &format!("::{UKI}"), "uki.efi"]);
+    assert_eq!(uki_parts(&w, &p("uki.efi")), ("image-kernel\n".into(), "image-stage1\n".into()));
     // Stage-1 looks for LABEL=ps5root unless cmdline.txt says otherwise.
     assert_eq!(fat_file("cmdline.txt"), "psboot.root=LABEL=ps5usb\n");
 
@@ -305,18 +312,21 @@ fn boot_files() {
     fs::write(p("vmlinuz"), &kernel).unwrap();
     fs::write(p("lib/stage1.img"), &stage1).unwrap();
     let args = ["boot-files", "fat", "vmlinuz", "lib/stage1.img"];
-    assert!(run(&w, &[], &args));
-    assert_eq!(fs::read(p("fat/bzImage")).unwrap(), kernel);
-    assert_eq!(fs::read(p("fat/initrd.img")).unwrap(), stage1);
+    eprintln!("=== an image from before UEFI, without U-Boot: nothing the loader could start ===");
+    assert!(!run(&w, &[], &args));
+    assert!(fs::read_dir(p("fat")).unwrap().next().is_none());
 
-    eprintln!("=== with U-Boot: a UKI of the kernel and stage-1 on psboot-stub ===");
+    eprintln!("=== U-Boot, and a UKI of the kernel and stage-1 on psboot-stub ===");
     fs::write(p("lib/uboot-shim"), "shim").unwrap();
     fs::write(p("lib/psboot-stub.efi"), stub()).unwrap();
+    // From an earlier layout: the loader starts the UKI, whatever this is.
+    fs::write(p("fat/initrd.img"), "stale").unwrap();
     assert!(run(&w, &[], &args));
     assert_eq!(fs::read(p("fat/bzImage")).unwrap(), b"shim");
     let (k, r) = psboot_core::uki::split(&p("fat/EFI/BOOT/BOOTX64.EFI"), &p("split")).unwrap();
     assert_eq!((fs::read(k).unwrap(), fs::read(r).unwrap()), (kernel, stage1));
-    assert!(!p("fat/initrd.img").exists() && !p("fat/EFI/BOOT/BOOTX64.EFI.new").exists());
+    assert!(!p("fat/EFI/BOOT/BOOTX64.EFI.new").exists());
+    assert_eq!(fs::read(p("fat/initrd.img")).unwrap(), b"stale");
 
     eprintln!("=== the same files again: nothing written ===");
     let mtime = |f: &str| fs::metadata(p(f)).unwrap().modified().unwrap();
@@ -324,11 +334,6 @@ fn boot_files() {
     std::thread::sleep(std::time::Duration::from_millis(20));
     assert!(run(&w, &[], &args));
     assert_eq!((mtime("fat/bzImage"), mtime("fat/EFI/BOOT/BOOTX64.EFI")), before);
-
-    eprintln!("=== the UKI as initrd.img (older installs) moves to EFI/BOOT ===");
-    fs::rename(p("fat/EFI/BOOT/BOOTX64.EFI"), p("fat/initrd.img")).unwrap();
-    assert!(run(&w, &[], &["boot-files", "fat", "vmlinuz", "lib/stage1.img", "vmlinuz", "lib/stage1.img"]));
-    assert!(!p("fat/initrd.img").exists() && p("fat/EFI/BOOT/BOOTX64.EFI").is_file());
 
     eprintln!("=== an update, only over the files the old kernel and stage-1 made ===");
     fs::create_dir_all(p("new")).unwrap();
@@ -354,6 +359,22 @@ fn boot_files() {
     eprintln!("=== already the new files: the old kernel and stage-1 are not needed ===");
     fs::remove_file(p("lib/stage1.img")).unwrap();
     assert!(run(&w, &[], &update));
+
+    eprintln!("=== the old deployment from before UEFI: it made none of these, so they stay ===");
+    fs::write(p("lib/stage1.img"), "old").unwrap();
+    fs::remove_file(p("lib/uboot-shim")).unwrap();
+    fs::write(p("fat/bzImage"), "by hand").unwrap();
+    assert!(run(&w, &[], &update), "left alone is no failure");
+    assert_eq!(fs::read(p("fat/bzImage")).unwrap(), b"by hand");
+    assert_eq!(fs::read(p("fat/initrd.img")).unwrap(), b"stale");
+}
+
+const UKI: &str = "EFI/BOOT/BOOTX64.EFI";
+
+/// The kernel and stage-1 a UKI holds.
+fn uki_parts(w: &Work, uki: &Path) -> (String, String) {
+    let (k, r) = psboot_core::uki::split(uki, &w.p("split")).unwrap();
+    (fs::read_to_string(k).unwrap(), fs::read_to_string(r).unwrap())
 }
 
 /// A PE32+ EFI application with no sections and room for more.
