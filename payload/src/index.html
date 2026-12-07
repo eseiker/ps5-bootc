@@ -225,7 +225,7 @@
     if (i.dryrun) return { from: 'data', text: 'Dry run: tries the network and ghcr.io for ' + short(i.image) + ', writes nothing, then boots the Linux on the M.2 SSD if there is one.' };
     return { from: 'data', text: 'Boots the Linux on the M.2 SSD. If it has none yet, ERASES the SSD and installs ' + short(i.image) + ' first.' };
   }
-  // What cmdline.txt boots, its previous deployment, or an entry stage-1 listed at the last start.
+  // What cmdline.txt boots, its previous deployment, the menu on the TV, or an entry stage-1 listed at the last start.
   var entriesKey = null;
   function fillEntries() {
     var key = JSON.stringify(s.entries);
@@ -235,6 +235,7 @@
     sel.innerHTML = '';
     sel.add(new Option('Default: what cmdline.txt boots', ''));
     sel.add(new Option('Its previous deployment (rollback)', 'rollback'));
+    sel.add(new Option('The boot menu on the TV', 'menu'));
     s.entries.forEach(function (e, n) {
       if (!groups[e.root]) {
         groups[e.root] = document.createElement('optgroup');
@@ -249,6 +250,7 @@
   function entryArgs() {
     var c = v('entry');
     if (c == 'rollback') return { rollback: true };
+    if (c == 'menu') return { menu: true };
     var e = c === '' ? null : s.entries[+c];
     return e ? { root: e.root, entry: e.id } : {};
   }

@@ -82,14 +82,15 @@ impl InstallMethod for BootFiles {
     }
 }
 
-/// Start Linux, with the page's choice for this start: a root and an entry, or with `rollback` the deployment
-/// stage-1 finds before the default one.
+/// Start Linux, with the page's choice for this start: a root and an entry, with `rollback` the deployment
+/// stage-1 finds before the default one, or with `menu` stage-1's menu, which has none by itself.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Linux {
     root: String,
     entry: String,
     rollback: bool,
+    menu: bool,
 }
 
 /// psboot.menu= for a menu that waits for a pick.
@@ -101,8 +102,12 @@ impl Linux {
     /// psboot.root= and psboot.entry= for this start; or [`ROLLBACK`], with the menu a stage-1 from before that
     /// option shows instead of booting the default one.
     fn args(&self) -> Result<String, String> {
+        let waits = compat::stage1_args("psboot.menu", &MENU_WAITS.to_string()).join(" ");
         if self.rollback {
-            return Ok(format!("{} {ROLLBACK}", compat::stage1_args("psboot.menu", &MENU_WAITS.to_string()).join(" ")));
+            return Ok(format!("{waits} {ROLLBACK}"));
+        }
+        if self.menu {
+            return Ok(waits);
         }
         let (root, entry) = (self.root.as_str(), self.entry.as_str());
         let ok = |v: &str| v.len() <= 200 && v.bytes().all(|c| c.is_ascii_alphanumeric() || b"=-_.:/+~@".contains(&c));
