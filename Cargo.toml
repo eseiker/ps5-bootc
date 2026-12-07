@@ -14,7 +14,7 @@ publish = false
 [workspace.dependencies]
 psboot-core = { git = "https://github.com/psboot-dev/psboot" }
 psboot-net = { git = "https://github.com/psboot-dev/psboot" }
-ps5-platform = { git = "https://github.com/psboot-dev/psboot-ps5", branch = "claude/project-thread-d5ufdr" }
+ps5-platform = { git = "https://github.com/psboot-dev/psboot-ps5" }
 ps5-bootc-common = { path = "crates/ps5-bootc-common" }
 ps5-bootc-registry = { path = "crates/ps5-bootc-registry" }
 standin = { path = "crates/standin" }
