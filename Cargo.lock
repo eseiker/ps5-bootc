@@ -289,7 +289,7 @@ dependencies = [
 [[package]]
 name = "ps5-platform"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot-ps5#d21bac41d836b5f240516ab156951d9b6fb14ae6"
+source = "git+https://github.com/psboot-dev/psboot-ps5#0d902372965ee2b6ce5e025367d6683bd79bc47e"
 dependencies = [
  "psboot-blk",
 ]
