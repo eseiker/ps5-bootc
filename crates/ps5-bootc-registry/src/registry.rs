@@ -324,9 +324,17 @@ pub fn ghcr(name: &str) -> String {
     format!("ghcr.io/{}/ps5-{name}", repo().0)
 }
 
-/// What ps5-bootc-install runs bootc install in (stage1/installer/runtime).
+/// What ps5-bootc-install runs bootc install in (stage1/installer/runtime): the one whose manifest has
+/// PS5_BOOTC_RUNTIME_DIGEST at build time (CI names the one it built the boot files with), else the newest.
 pub fn runtime() -> String {
-    ghcr("install-runtime:latest")
+    ghcr(&runtime_name(option_env!("PS5_BOOTC_RUNTIME_DIGEST")))
+}
+
+fn runtime_name(digest: Option<&str>) -> String {
+    match digest.filter(|d| !d.is_empty()) {
+        Some(d) => format!("install-runtime@{d}"),
+        None => "install-runtime:latest".into(),
+    }
 }
 
 /// The first layer of image, as it is named: [`disk`] names a disk image.
@@ -423,5 +431,15 @@ mod tests {
         let d = format!("sha256:{}", "a".repeat(64));
         assert_eq!(disk(&format!("ghcr.io/o/x-disk@{d}")).unwrap(), format!("ghcr.io/o/x-disk@{d}"));
         assert!(disk(&format!("ghcr.io/o/x@{d}")).is_err());
+    }
+
+    #[test]
+    fn runtime_by_the_digest_it_was_built_with() {
+        let d = format!("sha256:{}", "a".repeat(64));
+        let pinned = Reference::parse(&ghcr(&runtime_name(Some(&d)))).unwrap();
+        assert_eq!((pinned.digest.as_deref(), pinned.tag.as_deref()), (Some(d.as_str()), None));
+        assert_eq!(runtime_name(None), "install-runtime:latest");
+        assert_eq!(runtime_name(Some("")), "install-runtime:latest", "a build that was given no digest");
+        assert!(Reference::parse(&ghcr(&runtime_name(Some("sha256:abc")))).is_err(), "not a digest: no runtime");
     }
 }
