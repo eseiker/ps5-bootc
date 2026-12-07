@@ -17,7 +17,9 @@ which is [psboot](https://github.com/eseiker/psboot) with the PS5's part on
 top (`crates/ps5boot`). It finds the root, shows a boot menu and kexecs the
 BLS entry picked; psboot's README has what it boots and how. The OS gets
 `/sys/firmware/efi`, `efibootmgr` and EFI variables, kept in
-`psboot/ubootefi.var` next to the entries.
+`psboot/ubootefi.var` next to the entries. The loader takes that file
+before any `initrd.img`, and nothing writes one: `/data/ps5-linux/` has the
+same two files, and an installer that waits follows the UKI in its file.
 
 ```
 p2 FAT  "boot"     bzImage (U-Boot), EFI/BOOT/BOOTX64.EFI (UKI: kernel + stage-1), cmdline.txt, vram.txt
@@ -194,7 +196,7 @@ packages and hand-added kernel arguments don't). The old install waits in
 
 1. Format the SSD in PS5 OS.
 2. In the `ps5-bootc` payload, under Install Linux → M.2 SSD, pick an
-   image and get the installer: the kernel and the installer from
+   image and get the installer: U-Boot, the UKI and the installer from
    `ghcr.io/<owner>/ps5-boot`. The file system (ext4, btrfs or xfs) is
    picked there too. A Wi-Fi and a root label under Advanced are optional;
    otherwise PS5 OS's Wi-Fi and `ps5root-m2` are used.
