@@ -4,6 +4,7 @@
 # layout, whose entries go to init's ESP; the image needs systemd-boot.
 # migrate: an M.2 SSD's ext4 on ostree without the ESP to btrfs on composefs,
 # back, again, and finished.
+# With PS5BOOT_TESTS=<ps5boot's test binary>, ostree also counts a boot on the installed disk.
 # Usage: sudo env PS5_BOOTC_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-bootc-install> ostree|composefs|migrate <image>
 set -euo pipefail
 BIN="$(realpath "$1")"
@@ -43,6 +44,26 @@ if [ "$BACKEND" = ostree ]; then
     deploy="$(echo "$W"/m/ostree/deploy/*/deploy/*.0)"
     ls "$deploy"/usr/lib/modules/*/vmlinuz
     getfattr -n security.selinux "$deploy/usr/bin/bash" | grep -q system_u
+    if [ -n "${PS5BOOT_TESTS:-}" ]; then
+        # Boot counting on it, mounted as ostree mounts /sysroot and, from 2026.1, /boot: read-only, on a
+        # file system that is not. `ps5boot load` gives the entry its tries; the image's own ostree still
+        # reads the deployment; psboot counts a boot, and `ps5boot bless` takes the counter off.
+        mount -o remount,bind,ro "$W/m"
+        # bless mounts the file system by its UUID's link.
+        [ -e "/dev/disk/by-uuid/$(blkid -o value -s UUID "${LOOP}p1")" ] || udevadm trigger --settle "${LOOP}p1"
+        export PS5BOOT_INSTALLED="$W/m" PS5BOOT_INSTALLED_DEV="${LOOP}p1"
+        "$PS5BOOT_TESTS" --exact count::tests::installed_load
+        ls "$W"/m/boot/loader/entries/*+3.conf
+        mount --bind "$W/m" "$deploy/sysroot"
+        # ostree reads the boot id.
+        mount -t proc proc "$deploy/proc"
+        status="$(chroot "$deploy" ostree admin --sysroot=/sysroot status)" || status=
+        umount "$deploy/proc" "$deploy/sysroot"
+        echo "$status"
+        grep -q " ${deploy##*/}\$" <<<"$status"
+        "$PS5BOOT_TESTS" --exact count::tests::installed_bless
+        if ls "$W"/m/boot/loader/entries/*+*.conf 2>/dev/null; then exit 1; fi
+    fi
     umount "$W/m"
     [ ! -e /run/ps5-install-runtime ]
     echo "=== bootc install to btrfs ok ==="

@@ -246,7 +246,14 @@ jobs:
             echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
             sudo podman push "$image"
           fi
-          sudo env PS5_BOOTC_INSTALL_RUNTIME="$RUNTIME" bash tests/bootc-test.sh target/release/ps5-bootc-install "$BACKEND" "$image"
+          # ps5boot's tests, for boot counting on the installed disk.
+          tests=
+          if [ "$BACKEND" = ostree ]; then
+            tests="$(cargo test --quiet --locked -p ps5boot --no-run --message-format=json |
+              jq -r 'select(.profile.test and .executable != null and .target.name == "ps5boot") | .executable')"
+          fi
+          sudo env PS5_BOOTC_INSTALL_RUNTIME="$RUNTIME" PS5BOOT_TESTS="$tests" \
+            bash tests/bootc-test.sh target/release/ps5-bootc-install "$BACKEND" "$image"
 
   # !cancelled(): a superseded run ends cancelled, not failed.
   boot-ok:
