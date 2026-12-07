@@ -68,6 +68,9 @@ loader falls back to its built-in command line. In it:
   its disk that has them (the composefs backend). A named root that is
   missing after 30 s stops the boot; without one, stage-1 then boots the
   first GPT partition that has BLS entries, USB drives before the SSD.
+  A root without BLS entries boots the Linux entries of its grub.cfg,
+  else the kernels in `/boot` beside their initrds
+  (`auto-linux-<kernel file>`).
 - `psboot.entry=` boots the BLS entry with that id (its file name, or the
   deployment's, which stays the same across updates; both are in
   `ps5boot-entries.txt` on the FAT) without a menu. An id that is gone
@@ -254,7 +257,6 @@ workflow).
 - Checking image signatures: CI signs the images (cosign, keyless), but
   containers-policy.json names a keyless signer by e-mail only and a GitHub
   workflow's certificate has none, so the images carry no policy.
-- Booting a root with a kernel in `/boot` but no BLS entries.
 
 ## Credits
 
