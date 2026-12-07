@@ -320,7 +320,7 @@ dependencies = [
 [[package]]
 name = "ps5-platform"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot-ps5#d21bac41d836b5f240516ab156951d9b6fb14ae6"
+source = "git+https://github.com/psboot-dev/psboot-ps5#efc573d30d83b8495f0a1594e02c873737fa6d4b"
 dependencies = [
  "psboot-blk",
 ]
@@ -339,7 +339,7 @@ dependencies = [
 [[package]]
 name = "psboot-blk"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#391e589b04863fce94ff80ccf0cb554fe7fc4837"
+source = "git+https://github.com/psboot-dev/psboot#9f6a7f5593f987b40d6f6cb5087545875908d1d5"
 
 [[package]]
 name = "quote"
