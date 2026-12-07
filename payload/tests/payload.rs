@@ -669,17 +669,14 @@ fn start_linux() {
     let once = format!("ps5boot.{root} psboot.{root} ps5boot.entry=c0ffee.0 psboot.entry=c0ffee.0");
     assert!(holds(&got, format!("PS5BOOTC_CMDLINE={once}\0").as_bytes()));
 
-    eprintln!("=== the previous deployment: its id from the list, never a place in it; the boot menu without one ===");
-    assert!(payload.json("status")["previous"].is_null());
-    let menu = format!("PS5BOOTC_CMDLINE=ps5boot.menu={0} psboot.menu={0}\0", u64::MAX);
-    assert!(holds(&sent(r#"{"rollback":true}"#), menu.as_bytes()), "one entry: nothing to go back to");
-    assert!(payload.log().contains("pick it in the boot menu"));
+    eprintln!("=== the previous deployment: stage-1 finds it; never an id or a place in the list ===");
+    let once = format!("PS5BOOTC_CMDLINE=ps5boot.menu={0} psboot.menu={0} psboot.ps5.rollback=1\0", u64::MAX);
+    assert!(holds(&sent(r#"{"rollback":true}"#), once.as_bytes()));
     let m2 = format!("PARTUUID={uuid}\tps5root-m2");
     let list = format!("LABEL=other\tother\tonly\tOther\n{m2}\tc0ffee.0\tNew\n{m2}\tc0ffee.1\tOld\n");
     fs::write(p("fs/mnt/usb0/ps5boot-entries.txt"), list).unwrap();
-    assert_eq!(payload.json("status")["previous"], "Old");
-    let once = format!("ps5boot.{root} psboot.{root} ps5boot.entry=c0ffee.1 psboot.entry=c0ffee.1");
-    assert!(holds(&sent(r#"{"rollback":true}"#), format!("PS5BOOTC_CMDLINE={once}\0").as_bytes()));
+    let got = sent(r#"{"rollback":true,"root":"LABEL=other","entry":"only"}"#);
+    assert!(holds(&got, once.as_bytes()) && !holds(&got, b"psboot.entry=") && !holds(&got, b"psboot.root="));
 
     eprintln!("=== a loader that is not the one built for, and one without a marker ===");
     ps5.reg.with(|s| s.loader = old_loader.clone());

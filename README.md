@@ -71,6 +71,9 @@ loader falls back to its built-in command line. In it:
   `ps5boot-entries.txt` on the FAT) without a menu. An id that is gone
   boots the default entry.
 - `psboot.menu=` sets the menu's countdown in seconds; `0`: no menu.
+- `psboot.ps5.rollback=1` boots the root's previous deployment (the first
+  entry that is not the default one and has not failed) without a menu;
+  the payload's "previous deployment" sends it, for one start.
 - `psboot.ui=text`: the menu as text on the console.
 - `psboot.shell` opens a shell in stage-1 (serial console only).
 - Any other argument is added to the deployment's, for one start. Lasting
