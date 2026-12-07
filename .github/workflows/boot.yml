@@ -40,7 +40,7 @@ jobs:
       paths: stage1/*|crates/*|Cargo.toml|Cargo.lock|disk/cmdline.txt|disk/vram.txt|tests/bootc-test.sh|.github/workflows/boot.yml
 
   boot:
-    needs: changes
+    needs: [changes, runtime]
     if: >-
       needs.changes.outputs.run == 'true' &&
       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
@@ -56,11 +56,13 @@ jobs:
         env:
           KERNEL_TAG: ${{ inputs.kernel_tag }}
           PR: ${{ github.event.number }}
+          RUNTIME: ${{ needs.runtime.outputs.digest }}
         run: |
+          [[ "$RUNTIME" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest of the installer runtime: '$RUNTIME'" >&2; exit 1; }
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           kernel="ghcr.io/$owner/ps5-kernel@$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/$owner/ps5-kernel:${KERNEL_TAG:-latest}")"
           # shellcheck disable=SC2046 # one path per word
-          key="$( (echo "$kernel"; cat $(find stage1 crates Cargo.toml Cargo.lock disk/cmdline.txt disk/vram.txt -type f | sort)) | sha256sum | cut -c1-12)"
+          key="$( (echo "$kernel $RUNTIME"; cat $(find stage1 crates Cargo.toml Cargo.lock disk/cmdline.txt disk/vram.txt -type f | sort)) | sha256sum | cut -c1-12)"
           files() { skopeo inspect --raw "docker://ghcr.io/$owner/ps5-boot:$1" 2>/dev/null | jq -c '[.layers[].digest]'; }
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             tags="pr-$PR"
@@ -87,6 +89,7 @@ jobs:
         if: steps.tags.outputs.tags != ''
         env:
           KERNEL: ${{ steps.tags.outputs.kernel }}
+          RUNTIME: ${{ needs.runtime.outputs.digest }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq libarchive-tools >/dev/null
           sudo podman pull -q "$KERNEL"
@@ -94,7 +97,9 @@ jobs:
           # Only root can read the mount point.
           sudo sh -c 'for r in "$1"/rpm/*.rpm; do bsdtar -xf "$r" -C work/root; done' - "$(sudo podman image mount "$KERNEL")"
           kver="$(ls work/root/usr/lib/modules)"
-          sudo env PS5_BOOTC_REPO="$GITHUB_REPOSITORY" STAGE1_CACHE="$PWD/work/stage1-cache" bash stage1/build.sh out/initrd.img out/install.img "work/root/usr/lib/modules/$kver"
+          # The installer in them takes the runtime with this digest only.
+          sudo env PS5_BOOTC_REPO="$GITHUB_REPOSITORY" PS5_BOOTC_RUNTIME_DIGEST="$RUNTIME" STAGE1_CACHE="$PWD/work/stage1-cache" \
+            bash stage1/build.sh out/initrd.img out/install.img "work/root/usr/lib/modules/$kver"
           sudo cp "work/root/usr/lib/modules/$kver/vmlinuz" out/bzImage
           # U-Boot (out/uboot-shim) and a UKI of the kernel and stage-1: the payload boots these, for UEFI.
           sudo out/ps5-bootc-install boot-files work out/bzImage out/initrd.img
@@ -125,7 +130,8 @@ jobs:
           min-versions-to-keep: 0
 
   # Tagged by its sources and base image. A pull request that changes neither
-  # tests with main's, built when main last changed them.
+  # tests with main's, built when main last changed them. The boot files name it by
+  # its manifest's digest, so a key's manifest is pushed once and stays.
   runtime:
     needs: changes
     if: >-
@@ -137,6 +143,7 @@ jobs:
       packages: write
     outputs:
       ref: ${{ steps.r.outputs.ref }}
+      digest: ${{ steps.r.outputs.digest }}
       built: ${{ steps.r.outputs.built }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -155,13 +162,24 @@ jobs:
           # Each tag's manifest has its own time: the same build by its file.
           files() { skopeo inspect --raw "docker://$image:$1" 2>/dev/null | jq -c '[.layers[].digest]'; }
           have="$(files "$key")"
+          # The manifest as the registry has it, by its digest.
+          pinned() {
+            skopeo inspect --raw "docker://$1" > manifest.json
+            digest="sha256:$(sha256sum < manifest.json | cut -d' ' -f1)"
+            echo "ref=$image@$digest" >> "$GITHUB_OUTPUT"
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          }
           tags=
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             [ -n "$have" ] || tags="pr-$PR"
-          elif [ -z "$have" ] || [ "$have" != "$(files latest)" ]; then
+          elif [ -z "$have" ]; then
             tags="$key latest"
+          elif [ "$have" != "$(files latest)" ]; then
+            # After a revert latest is the build reverted from: the key's manifest again.
+            echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            skopeo copy --preserve-digests "docker://$image:$key" "docker://$image:latest"
           fi
-          if [ -z "$tags" ]; then echo "ref=$image:$key" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ -z "$tags" ]; then pinned "$image:$key"; exit 0; fi
 
           sudo podman build -q -t localhost/ps5-install-runtime "$dir"
           cid="$(sudo podman create localhost/ps5-install-runtime)"
@@ -173,7 +191,7 @@ jobs:
             sudo podman artifact add "$image:$t" runtime.tar.zst
             sudo podman artifact push "$image:$t"
           done
-          echo "ref=$image:${tags%% *}" >> "$GITHUB_OUTPUT"
+          pinned "$image:${tags%% *}"
           echo "built=true" >> "$GITHUB_OUTPUT"
 
       - name: Prune untagged runtimes

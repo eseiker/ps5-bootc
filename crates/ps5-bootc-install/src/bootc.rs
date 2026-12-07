@@ -61,6 +61,9 @@ fn unpack(r: impl Read, dir: &Path) -> io::Result<()> {
 /// The runtime into dir, by way of a file beside it: unpacked as root only once its digest is checked.
 fn fetch(runtime: &str, dir: &Path) -> Res {
     log(&format!("getting the installer runtime {runtime}"));
+    if !runtime.contains("@sha256:") {
+        log("it is named by a tag, not a digest: whatever the registry has under it now");
+    }
     let blob = find_layer(runtime)?;
     let packed = dir.with_extension("tar.zst");
     let r = checked(&blob, &packed).and_then(|tar| unpack(tar, dir).map_err(|e| e.to_string()));
