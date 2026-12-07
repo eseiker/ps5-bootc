@@ -13,8 +13,8 @@ any bootc system.
 The PS5 loader starts `bzImage` with `cmdline.txt` from a FAT partition and
 knows nothing about bootc or UEFI. So the FAT's `bzImage` is U-Boot and
 `EFI/BOOT/BOOTX64.EFI` a UKI of the PS5 kernel and stage-1: `ps5boot`,
-which is [psboot](https://github.com/eseiker/psboot) with the PS5's part on
-top (`crates/ps5boot`). It finds the root, shows a boot menu and kexecs the
+which is [psboot](https://github.com/psboot-dev/psboot) with the PS5's part on
+top ([psboot-ps5](https://github.com/psboot-dev/psboot-ps5)). It finds the root, shows a boot menu and kexecs the
 BLS entry picked; psboot's README has what it boots and how. The OS gets
 `/sys/firmware/efi`, `efibootmgr` and EFI variables, kept in
 `psboot/ubootefi.var` next to the entries. The loader takes that file
@@ -37,7 +37,7 @@ last item reboots into the PS5 OS. A mouse or touchpad points and clicks. A
 DualSense works by cable, or by Bluetooth when it is paired in the PS5 OS
 or in Linux.
 
-On a PS5 Slim the shim (`stage1/shim`) lights the TV before U-Boot, in the
+On a PS5 Slim the shim (psboot-ps5's `shim/`) lights the TV before U-Boot, in the
 TV's preferred mode, and the picture is handed on to stage-1 and the OS
 without a modeset. `psboot.ps5.shim_display=0` in `cmdline.txt` turns that
 off, `psboot.ps5.shim_mode=1080p60` (or `1080p120`, `1440p60`, `2160p60`)
@@ -247,8 +247,8 @@ sudo bash kernel/build.sh                 # OGC_TAG=<tag> for Bazzite's
 sudo podman build --build-arg BASE_IMAGE=ghcr.io/ublue-os/bazzite:stable \
     --build-arg KERNEL_IMAGE=localhost/ps5-kernel:latest -t ps5-bazzite .
 sudo bash disk/make-disk.sh localhost/ps5-bazzite ps5-bazzite.img
-sudo bash stage1/build.sh work/initrd.img
-sudo bash tests/stage1-test.sh work/initrd.img   # and the other tests/*.sh
+sudo bash stage1/build.sh work/initrd.img   # psboot-ps5's, at the commit Cargo.lock pins
+sudo bash tests/disk-test.sh                # and the other tests/*.sh
 ```
 
 On arm64 with rosetta, image builds work with `--build-arg LINT=0`; disks
@@ -271,7 +271,7 @@ ps5-bootc only packages other people's work:
 - [ps5-linux](https://github.com/ps5-linux) (theflow, c0w, resulknad and
   [contributors](https://github.com/ps5-linux/ps5-linux-loader#credits)):
   the kernel patches, image builder and helpers, IW620 driver, loader and
-  logo (the penguin in the boot logo, `stage1/shim/logo.svg`, with bootc's
+  logo (the penguin in the boot logo, psboot-ps5's `shim/logo.svg`, with bootc's
   container from [containers/common](https://github.com/containers/common/tree/main/logos)).
 - [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) by
   john-tornblom, [ps5-rust](https://github.com/neokuze/ps5-rust) by

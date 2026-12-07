@@ -82,7 +82,7 @@ jobs:
         if: steps.tags.outputs.tags != ''
         with:
           path: work/stage1-cache
-          key: stage1-${{ hashFiles('Cargo.lock', 'stage1/shim/**') }}
+          key: stage1-${{ hashFiles('Cargo.lock') }}
           restore-keys: stage1-
 
       - name: Build
@@ -248,10 +248,13 @@ jobs:
             echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
             sudo podman push "$image"
           fi
-          # ps5boot's tests, for boot counting on the installed disk.
+          # ps5boot's tests (psboot-ps5's, at the commit Cargo.lock pins), for boot counting on the installed disk.
           tests=
           if [ "$BACKEND" = ostree ]; then
-            tests="$(cargo test --quiet --locked -p ps5boot --no-run --message-format=json |
+            read -r url rev < <(sed -n 's/^source = "git+\(https:[^#?]*\/psboot-ps5\)\(?[^#]*\)\{0,1\}#\([0-9a-f]*\)"$/\1 \3/p' Cargo.lock | head -1)
+            git init -q work/psboot-ps5 && git -C work/psboot-ps5 fetch -q --depth 1 "$url" "$rev" &&
+              git -C work/psboot-ps5 checkout -q FETCH_HEAD
+            tests="$(cargo test --quiet --locked --manifest-path work/psboot-ps5/Cargo.toml -p ps5boot --no-run --message-format=json |
               jq -r 'select(.profile.test and .executable != null and .target.name == "ps5boot") | .executable')"
           fi
           sudo env PS5_BOOTC_INSTALL_RUNTIME="$RUNTIME" PS5BOOT_TESTS="$tests" \

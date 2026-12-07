@@ -12,11 +12,9 @@ repository = "https://github.com/eseiker/ps5-bootc"
 publish = false
 
 [workspace.dependencies]
-# Not handoff: that is for psboot in a browser.
-psboot = { git = "https://github.com/eseiker/psboot", default-features = false, features = ["bootc", "bt", "commands", "luks", "lvm", "net", "plugins", "svg", "uefi", "wifi"] }
-psboot-blk = { git = "https://github.com/eseiker/psboot" }
-psboot-core = { git = "https://github.com/eseiker/psboot" }
-psboot-net = { git = "https://github.com/eseiker/psboot" }
+psboot-core = { git = "https://github.com/psboot-dev/psboot" }
+psboot-net = { git = "https://github.com/psboot-dev/psboot" }
+ps5-platform = { git = "https://github.com/psboot-dev/psboot-ps5" }
 ps5-bootc-common = { path = "crates/ps5-bootc-common" }
 ps5-bootc-registry = { path = "crates/ps5-bootc-registry" }
 standin = { path = "crates/standin" }

@@ -144,7 +144,7 @@ jobs:
         if: steps.exists.outputs.skip != 'true'
         with:
           path: work/stage1-cache
-          key: stage1-${{ hashFiles('Cargo.lock', 'stage1/shim/**') }}
+          key: stage1-${{ hashFiles('Cargo.lock') }}
           restore-keys: stage1-
 
       - name: Build
