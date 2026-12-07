@@ -111,17 +111,13 @@ impl Ps5 {
     fn new(name: &str) -> Ps5 {
         let w = Work::new(name);
         fs::create_dir(w.p("in")).unwrap();
-        let mut bz = b"xx".repeat(256);
-        bz.resize(0x202, 0);
-        bz.extend(b"HdrS");
-        bz.extend(random(9 * MIB));
-        fs::write(w.p("in/bzImage"), &bz).unwrap();
-        fs::write(w.p("in/initrd.img"), random(3 * MIB)).unwrap();
+        fs::write(w.p("in/uboot-shim"), shim(MIB)).unwrap();
+        fs::write(w.p("in/psboot.efi"), pe(9 * MIB)).unwrap();
         fs::write(w.p("in/install.img"), pipe(&w.0, "zstd", &["-q", "-c"], &random(7 * MIB))).unwrap();
         fs::write(w.p("in/cmdline.txt"), "root=LABEL=ps5root rw console=tty0\n").unwrap();
         fs::write(w.p("in/vram.txt"), "0x20\n").unwrap();
         fs::create_dir(w.p("boot")).unwrap();
-        for f in ["bzImage", "initrd.img", "install.img", "cmdline.txt", "vram.txt"] {
+        for f in ["uboot-shim", "psboot.efi", "install.img", "cmdline.txt", "vram.txt"] {
             fs::copy(w.p(&format!("in/{f}")), w.p(&format!("boot/{f}"))).unwrap();
         }
         fs::create_dir_all(w.p("fs/dev")).unwrap();
@@ -185,7 +181,7 @@ impl Ps5 {
         let orig = read(&self.p("root.orig"));
         self.put_root(&orig);
         fs::create_dir_all(self.p("fs/mnt/usb0")).unwrap();
-        fs::copy(self.p("in/bzImage"), self.p("fs/mnt/usb0/bzImage")).unwrap();
+        fs::copy(self.p("in/uboot-shim"), self.p("fs/mnt/usb0/bzImage")).unwrap();
         orig
     }
 
@@ -202,11 +198,14 @@ impl Ps5 {
         self.reg.with(|s| s.manifests.iter().any(|m| m.ends_with(&format!("/ps5-boot/manifests/{tag}"))))
     }
 
-    /// The installer's settings in /data's initrd.img, in front of `installer`.
-    fn installer_conf(&self, installer: &str) -> String {
-        let (initrd, inst) = (read(&self.p("fs/data/ps5-linux/initrd.img")), read(&self.p(installer)));
-        let (front, back) = initrd.split_at(initrd.len() - inst.len());
-        assert!(back == inst, "the installer is not at the end of initrd.img");
+    /// The settings of the installer that waits in `dir`, made of boot/'s files.
+    fn installer_conf(&self, dir: &str) -> String {
+        let [file, uki, inst] =
+            [&format!("{dir}/{UKI}"), "boot/psboot.efi", "boot/install.img"].map(|f| read(&self.p(f)));
+        let rest = [&uki[..], &inst, &[0; 3][..inst.len().next_multiple_of(4) - inst.len()]].concat();
+        assert!(file.ends_with(&rest), "not the UKI, then the installer and zeros to a multiple of 4");
+        let front = &file[..file.len() - rest.len()];
+        assert!(front.starts_with(b"070701") && front.len() % 4 == 0, "no archive in front of the UKI");
         cpio_file(&self.w, front, "ps5-bootc-install.conf")
     }
 
@@ -229,6 +228,35 @@ fn holds(b: &[u8], s: &[u8]) -> bool {
 
 fn has(conf: &str, line: &str) -> bool {
     conf.lines().any(|l| l == line)
+}
+
+const UKI: &str = "EFI/BOOT/BOOTX64.EFI";
+const DATA: &str = "fs/data/ps5-linux";
+const USB: &str = "fs/mnt/usb0";
+
+/// A bzImage header with `n` bytes after it, as uboot-shim has one.
+fn shim(n: usize) -> Vec<u8> {
+    let mut b = b"xx".repeat(256);
+    b.resize(0x202, 0);
+    b.extend(b"HdrS");
+    b.extend(random(n));
+    b
+}
+
+/// An EFI binary of `n` bytes that ends with its one section, as psboot.efi does with its last.
+fn pe(n: usize) -> Vec<u8> {
+    let mut b = random(n);
+    b[..0x200].fill(0);
+    b[..2].copy_from_slice(b"MZ");
+    b[0x3c] = 0x40;
+    b[0x40..0x44].copy_from_slice(b"PE\0\0");
+    b[0x46] = 1;
+    b[0x54] = 0xf0;
+    b[0x58..0x5a].copy_from_slice(&[0x0b, 2]);
+    let section = 0x58 + 0xf0;
+    b[section + 16..section + 20].copy_from_slice(&(n as u32 - 0x200).to_le_bytes());
+    b[section + 20..section + 24].copy_from_slice(&0x200u32.to_le_bytes());
+    b
 }
 
 fn cpio_file(w: &Work, archive: &[u8], name: &str) -> String {
@@ -321,7 +349,7 @@ fn reinstall_from_ghcr() {
     sized(&p("disk.img"), 201 << 20);
     pipe(&ps5.w.0, "sfdisk", &["--quiet", "disk.img"], b"label: gpt\nstart=204800, size=204800, type=linux, name=ps5root\nstart=2048, size=202752, type=uefi, name=ps5boot\n");
     cmd(&ps5.w.0, "mkfs.vfat", &["-F", "32", "-n", "boot", "-C", "fat.img", "101376"]);
-    let files = ["notes-with-a-long-name.bin", "bzImage", "initrd.img", "install.img", "cmdline.txt", "vram.txt"]
+    let files = ["notes-with-a-long-name.bin", "uboot-shim", "psboot.efi", "install.img", "cmdline.txt", "vram.txt"]
         .map(|f| format!("in/{f}"));
     let mut a = vec!["-i", "fat.img"];
     a.extend(files.iter().map(String::as_str));
@@ -412,17 +440,15 @@ fn install_at_the_next_start() {
     let now = read(&ps5.root_dev());
     assert!(now.starts_with(b"ps5-bootc: ") && now[64..MIB].iter().all(|&b| b == 0) && now[MIB..] == btrfs[MIB..]);
     assert_eq!(payload.json("status")["usb"]["fs"], "pending");
-    assert!(read(&p("fs/mnt/usb0/bzImage")) == read(&p("in/bzImage")));
-    let initrd = read(&p("fs/mnt/usb0/initrd.img"));
-    let conf = String::from_utf8_lossy(&initrd[..512]);
+    assert!(read(&p("fs/mnt/usb0/bzImage")) == read(&p("in/uboot-shim")), "U-Boot starts the installer too");
+    let conf = ps5.installer_conf(USB);
     assert!(
         conf.contains("image=ghcr.io/someone/ps5-bazzite:latest\nfilesystem=btrfs\nbackend=ostree\ntarget=usb\n"),
         "{conf}"
     );
-    assert!(initrd.ends_with(&read(&p("in/install.img"))));
     assert!(!payload.job("reinstall", &erase(r#"{"filesystem":"zfs"}"#)));
     assert!(!payload.job("reinstall", &erase(r#"{"backend":"zfs"}"#)));
-    fs::remove_file(p("fs/mnt/usb0/initrd.img")).unwrap();
+    fs::remove_file(p(USB).join(UKI)).unwrap();
 
     eprintln!("=== composefs: ext4 too goes through the installer ===");
     ps5.put_root(&btrfs);
@@ -430,8 +456,7 @@ fn install_at_the_next_start() {
         payload.job("reinstall", &erase(r#"{"image":"ghcr.io/someone/ps5-bazzite:latest","backend":"composefs"}"#))
     );
     assert_eq!(payload.json("status")["usb"]["fs"], "pending");
-    let initrd = read(&p("fs/mnt/usb0/initrd.img"));
-    let conf = String::from_utf8_lossy(&initrd[..512]);
+    let conf = ps5.installer_conf(USB);
     assert!(conf.contains("filesystem=ext4\nbackend=composefs\ntarget=usb\n"), "{conf}");
 
     eprintln!("=== no label: the disk image's partition named ps5root ===");
@@ -492,13 +517,13 @@ fn data_boot() {
     assert_eq!(st["install"]["wifi_psk"], true);
     assert!(payload.job("data-boot", INSTALL));
     assert_eq!(payload.json("status")["installer"], true);
-    assert!(read(&p("in/bzImage")) == read(&p("fs/data/ps5-linux/bzImage")));
+    assert!(read(&p("in/uboot-shim")) == read(&p("fs/data/ps5-linux/bzImage")));
     assert!(read(&p("in/vram.txt")) == read(&p("fs/data/ps5-linux/vram.txt")));
-    // initrd.img = stage-1 and the settings, then the installer.
-    let conf = ps5.installer_conf("in/install.img");
+    assert!(!p(DATA).join("initrd.img").exists(), "the loader starts what is where the UKI is");
+    let conf = ps5.installer_conf(DATA);
     assert!(has(&conf, "image=ghcr.io/x/y:t") && has(&conf, "mine=1"));
     // The Wi-Fi goes to Linux in memory, never into a boot file.
-    assert!(!conf.contains("wifi_") && !holds(&read(&p("fs/data/ps5-linux/initrd.img")), b"secret"));
+    assert!(!conf.contains("wifi_") && !holds(&read(&p(DATA).join(UKI)), b"secret"));
     assert!(!conf.contains("x/old"));
     assert!(!conf.contains("time="), "the time goes to Linux in memory");
     assert_eq!(ps5.data_cmdline().trim_end(), "root=LABEL=ps5root rw console=tty0 psboot.root=LABEL=ps5root-m2");
@@ -517,19 +542,19 @@ fn data_boot() {
     assert!(!payload.job("linux", "{}"));
     assert!(payload.log().contains("installer settings from /data/ps5-bootc.conf"));
     assert!(payload.log().contains("nor its sha256"), "no loader to check a download against");
-    let conf = ps5.installer_conf("in/install.img");
+    let conf = ps5.installer_conf(DATA);
     assert!(has(&conf, "dryrun=1") && !conf.contains("wifi_"));
-    let ino = || std::os::unix::fs::MetadataExt::ino(&fs::metadata(p("fs/data/ps5-linux/initrd.img")).unwrap());
+    let ino = || std::os::unix::fs::MetadataExt::ino(&fs::metadata(p(DATA).join(UKI)).unwrap());
     let before = ino();
     assert!(!payload.job("linux", "{}"));
-    assert_eq!(ino(), before, "the same settings: initrd.img stays as it is");
+    assert_eq!(ino(), before, "the same settings: the file stays as it is");
     assert_eq!(payload.send("settings", br#"{"wifi_ssid":"a\nb"}"#), 400);
 
     eprintln!("=== a file system and a label of its own ===");
     payload.post("settings", r#"{"filesystem":"btrfs","label":"ps5games"}"#);
     assert_eq!(payload.json("status")["install"]["label"], "ps5games");
     assert!(!payload.job("linux", "{}"));
-    let conf = ps5.installer_conf("in/install.img");
+    let conf = ps5.installer_conf(DATA);
     assert!(has(&conf, "filesystem=btrfs") && has(&conf, "label=ps5games"), "{conf}");
     assert_eq!(ps5.data_cmdline().trim_end(), "mine psboot.root=LABEL=ps5games");
     payload.post("settings", r#"{"backend":"composefs"}"#);
@@ -549,15 +574,36 @@ fn data_boot() {
     }
     payload.post("settings", r#"{"filesystem":"","label":""}"#);
 
-    eprintln!("=== keeping the Linux on the M.2 SSD: stage-1 alone from ps5-boot ===");
-    // U-Boot and the kernel with stage-1 replace the kernel and stage-1 outside the installer.
-    fs::write(p("boot/uboot-shim"), random(MIB)).unwrap();
-    fs::write(p("boot/psboot.efi"), random(3 * MIB)).unwrap();
+    eprintln!("=== keeping the Linux on the M.2 SSD: the UKI alone from ps5-boot ===");
+    fs::write(p("boot/uboot-shim"), shim(2 * MIB)).unwrap();
+    fs::write(p("boot/psboot.efi"), pe(3 * MIB)).unwrap();
     payload.post("settings", r#"{"boot":""}"#);
     assert!(payload.job("data-boot", "{}"));
-    assert!(read(&p("boot/psboot.efi")) == read(&p("fs/data/ps5-linux/initrd.img")));
+    assert!(read(&p("boot/psboot.efi")) == read(&p(DATA).join(UKI)));
     assert!(read(&p("boot/uboot-shim")) == read(&p("fs/data/ps5-linux/bzImage")));
     assert_eq!(payload.json("status")["installer"], false);
+}
+
+#[test]
+fn boot_files_the_installer_cannot_start_from() {
+    let ps5 = Ps5::new("ps5-bootc-refused");
+    let p = |rel: &str| ps5.p(rel);
+    fs::create_dir_all(p("fs/data")).unwrap();
+    fs::write(p("fs/data/ps5-bootc.conf"), "image=ghcr.io/x/y:t\n").unwrap();
+    let payload = ps5.serve(&[]);
+
+    eprintln!("=== bytes after psboot.efi's last section: U-Boot would take them for the installer ===");
+    fs::write(p("boot/psboot.efi"), [&read(&p("in/psboot.efi"))[..], b"more"].concat()).unwrap();
+    assert!(!payload.job("data-boot", INSTALL));
+    assert!(payload.log().contains("psboot.efi does not end with its last section"));
+
+    eprintln!("=== a ps5-boot from before UEFI: a kernel and stage-1 ===");
+    fs::remove_file(p("boot/psboot.efi")).unwrap();
+    fs::rename(p("boot/uboot-shim"), p("boot/bzImage")).unwrap();
+    fs::write(p("boot/initrd.img"), random(MIB)).unwrap();
+    assert!(!payload.job("data-boot", "{}"));
+    assert!(payload.log().contains("lacks uboot-shim, psboot.efi or install.img"));
+    assert!(!p(DATA).exists(), "nothing written");
 }
 
 /// A loader with every marker, and one built before the marker for kernel arguments.
@@ -594,7 +640,7 @@ fn start_linux() {
     payload.post("settings", r#"{"data_dir":"/data/linux2"}"#);
     assert_eq!(payload.json("status")["data_dir"], "/data/linux2/");
     assert!(payload.job("data-boot", "{}"));
-    assert!(read(&p("boot/bzImage")) == read(&p("fs/data/linux2/bzImage")));
+    assert!(read(&p("boot/uboot-shim")) == read(&p("fs/data/linux2/bzImage")));
     let sent = |body: &str| {
         assert!(payload.job("linux", body), "{body}");
         let (mut c, _) = loader.accept().unwrap();
@@ -698,45 +744,37 @@ fn updating_the_boot_files() {
     assert!(payload.job("data-boot", INSTALL));
 
     eprintln!("=== the USB drive and /data ===");
-    let mut bz2 = read(&p("in/bzImage"));
-    bz2.extend(random(MIB));
-    fs::write(p("boot/bzImage"), bz2).unwrap();
+    fs::write(p("boot/uboot-shim"), shim(2 * MIB)).unwrap();
+    fs::write(p("boot/psboot.efi"), pe(3 * MIB)).unwrap();
     fs::write(p("boot/install.img"), pipe(&ps5.w.0, "zstd", &["-q", "-c"], &random(5 * MIB))).unwrap();
-    fs::write(p("boot/initrd.img"), random(2 * MIB)).unwrap();
-    // U-Boot and the kernel with stage-1 replace the kernel and stage-1 outside the installer.
-    fs::write(p("boot/uboot-shim"), random(MIB)).unwrap();
-    fs::write(p("boot/psboot.efi"), random(3 * MIB)).unwrap();
-    fs::create_dir_all(p("fs/mnt/usb0")).unwrap();
-    for f in ["bzImage", "initrd.img", "cmdline.txt"] {
-        fs::copy(p(&format!("in/{f}")), p(&format!("fs/mnt/usb0/{f}"))).unwrap();
+    fs::create_dir_all(p(USB).join("EFI/BOOT")).unwrap();
+    for (f, to) in [("uboot-shim", "bzImage"), ("psboot.efi", UKI), ("cmdline.txt", "cmdline.txt")] {
+        fs::copy(p(&format!("in/{f}")), p(USB).join(to)).unwrap();
     }
     assert!(payload.job("boot-files", r#"{"ref":"pr-7"}"#));
     assert!(ps5.manifest("pr-7"));
-    for (f, to) in [("uboot-shim", "bzImage"), ("psboot.efi", "EFI/BOOT/BOOTX64.EFI"), ("install.img", "install.img")] {
-        assert!(read(&p(&format!("boot/{f}"))) == read(&p(&format!("fs/mnt/usb0/{to}"))), "{f}");
+    for (f, to) in [("uboot-shim", "bzImage"), ("psboot.efi", UKI), ("install.img", "install.img")] {
+        assert!(read(&p(&format!("boot/{f}"))) == read(&p(USB).join(to)), "{f}");
     }
-    assert!(!p("fs/mnt/usb0/initrd.img").exists(), "initrd.img would win over the UKI");
     assert!(read(&p("in/cmdline.txt")) == read(&p("fs/mnt/usb0/cmdline.txt")));
-    assert!(read(&p("boot/bzImage")) == read(&p("fs/data/ps5-linux/bzImage")));
-    assert!(has(&ps5.installer_conf("boot/install.img"), "dryrun=1"));
+    assert!(read(&p("boot/uboot-shim")) == read(&p("fs/data/ps5-linux/bzImage")));
+    assert!(has(&ps5.installer_conf(DATA), "dryrun=1"), "/data's installer waits on, on the new UKI");
 
     eprintln!("=== an installer waiting on the USB drive stays, with its settings ===");
-    let waiting = [&b"070701"[..], &random(100)].concat();
-    let settings_len = read(&p("fs/data/ps5-linux/initrd.img")).len() - read(&p("boot/install.img")).len();
-    let settings = read(&p("fs/data/ps5-linux/initrd.img"))[..settings_len].to_vec();
-    fs::write(p("fs/mnt/usb0/initrd.img"), [&settings[..], &waiting].concat()).unwrap();
+    fs::copy(p(DATA).join(UKI), p(USB).join(UKI)).unwrap();
+    fs::write(p("fs/data/ps5-bootc.conf"), "image=ghcr.io/x/y:t\n").unwrap();
+    fs::write(p("boot/psboot.efi"), pe(2 * MIB)).unwrap();
     fs::write(p("boot/install.img"), pipe(&ps5.w.0, "zstd", &["-q", "-c"], &random(4 * MIB))).unwrap();
     assert!(payload.job("boot-files", "{}"));
-    let initrd = read(&p("fs/mnt/usb0/initrd.img"));
-    assert!(initrd.starts_with(&settings) && initrd[settings.len()..] == read(&p("boot/install.img")));
-    assert!(read(&p("boot/bzImage")) == read(&p("fs/mnt/usb0/bzImage")), "the installer's kernel, not U-Boot");
-    fs::remove_file(p("fs/mnt/usb0/initrd.img")).unwrap();
+    assert!(has(&ps5.installer_conf(USB), "dryrun=1"), "as they were");
+    assert!(!has(&ps5.installer_conf(DATA), "dryrun=1"), "/data's: as /data/ps5-bootc.conf has them now");
+    assert!(read(&p("boot/uboot-shim")) == read(&p("fs/mnt/usb0/bzImage")));
 
-    eprintln!("=== /data copied from the USB drive: stage-1 alone ===");
-    fs::copy(p("in/initrd.img"), p("fs/data/ps5-linux/initrd.img")).unwrap();
+    eprintln!("=== /data without an installer: the UKI alone ===");
+    fs::copy(p("in/psboot.efi"), p(DATA).join(UKI)).unwrap();
     assert!(payload.job("boot-files", r#"{"ref":"ghcr.io/someone/ps5-boot:pr-8"}"#));
     assert!(ps5.manifest("pr-8"));
-    assert!(read(&p("boot/psboot.efi")) == read(&p("fs/data/ps5-linux/initrd.img")));
+    assert!(read(&p("boot/psboot.efi")) == read(&p(DATA).join(UKI)));
     assert!(read(&p("boot/uboot-shim")) == read(&p("fs/data/ps5-linux/bzImage")));
     fs::remove_dir_all(p("fs/mnt/usb0")).unwrap();
     fs::remove_dir_all(p("fs/data/ps5-linux")).unwrap();

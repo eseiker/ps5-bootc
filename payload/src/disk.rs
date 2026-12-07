@@ -195,9 +195,8 @@ fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), Str
     let backend = if backend.is_empty() { "ostree" } else { backend };
     let settings =
         crate::settings::installer(&format!("image={image}\nfilesystem={fs}\nbackend={backend}\ntarget=usb\n"));
-    let conf = crate::databoot::cpio(ps5_bootc_common::conf::INSTALL, settings.as_bytes());
-    let installer = [&conf[..], &files["install.img"]].concat();
-    ps5_bootc_common::write_boot_files(&dir, &files["bzImage"], "initrd.img", &installer)
+    let installer = crate::databoot::installer(&files, settings.as_bytes());
+    ps5_bootc_common::write_boot_files(&dir, &files["uboot-shim"], ps5_bootc_common::UKI, &installer)
         .map_err(|e| format!("{}: {e}", dir.display()))?;
     let f = open_rw(root)?;
     let mut head = PENDING.to_vec();
