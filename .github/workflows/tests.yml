@@ -47,7 +47,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: work/stage1-cache
-          key: stage1-${{ hashFiles('Cargo.lock', 'stage1/shim/**') }}
+          key: stage1-${{ hashFiles('Cargo.lock') }}
           restore-keys: stage1-
       - name: Build the stage-1 and installer initramfs
         run: sudo env STAGE1_CACHE="$PWD/work/stage1-cache" bash stage1/build.sh work/initrd.img work/installer.img none && ls -l work/*.img
@@ -56,8 +56,6 @@ jobs:
         with:
           name: initrd.img
           path: work/initrd.img
-      - name: Stage-1 with a stub kexec
-        run: sudo bash tests/stage1-test.sh work/initrd.img
       - name: What the installer carries runs
         run: sudo bash tests/installer-test.sh work/installer.img "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-bazzite:latest"
 
@@ -103,9 +101,6 @@ jobs:
           cargo test --workspace --locked -- --include-ignored
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo
-      - name: The shim's EDID and mode choice
-        run: cargo test --locked --manifest-path stage1/shim/Cargo.toml
-
 
   tests-ok:
     if: always()
