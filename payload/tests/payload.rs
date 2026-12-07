@@ -193,6 +193,12 @@ impl Ps5 {
         fs::write(self.root_dev(), img).unwrap();
     }
 
+    /// Whether the installer runtime's manifest `reference` was asked for.
+    fn asked_runtime(&self, reference: &str) -> bool {
+        let path = format!("/ps5-install-runtime/manifests/{reference}");
+        self.reg.with(|s| s.manifests.iter().any(|m| m.ends_with(&path)))
+    }
+
     /// Whether ps5-boot's manifest for `tag` was asked for.
     fn manifest(&self, tag: &str) -> bool {
         self.reg.with(|s| s.manifests.iter().any(|m| m.ends_with(&format!("/ps5-boot/manifests/{tag}"))))
@@ -450,6 +456,23 @@ fn install_at_the_next_start() {
     );
     assert!(!payload.job("reinstall", &erase(r#"{"filesystem":"zfs"}"#)));
     assert!(!payload.job("reinstall", &erase(r#"{"backend":"zfs"}"#)));
+    fs::remove_file(p(USB).join(UKI)).unwrap();
+
+    eprintln!("=== the runtime the boot files' installer was built with, not the newest ===");
+    assert!(ps5.asked_runtime("latest"), "boot files that name none");
+    let install = erase(r#"{"image":"ghcr.io/someone/ps5-bazzite:latest","filesystem":"btrfs"}"#);
+    let digest = ps5.reg.with(|s| sha256(&s.manifest()));
+    fs::write(p("boot/runtime.txt"), format!("{digest}\n")).unwrap();
+    ps5.reg.with(|s| s.manifests.clear());
+    ps5.put_root(&btrfs);
+    assert!(payload.job("reinstall", &install));
+    assert!(ps5.asked_runtime(&digest) && !ps5.asked_runtime("latest"));
+    fs::write(p("boot/runtime.txt"), format!("sha256:{}\n", "0".repeat(64))).unwrap();
+    ps5.put_root(&btrfs);
+    assert!(!payload.job("reinstall", &install));
+    assert!(payload.log().contains("the manifest's digest is"));
+    assert_eq!(payload.json("status")["usb"]["fs"], "btrfs", "nothing written");
+    fs::remove_file(p("boot/runtime.txt")).unwrap();
     fs::remove_file(p(USB).join(UKI)).unwrap();
 
     eprintln!("=== composefs: ext4 too goes through the installer ===");

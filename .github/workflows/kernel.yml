@@ -94,9 +94,21 @@ jobs:
             echo "tag_ref=$ref" >> "$GITHUB_OUTPUT"
             files="$(grep -v '^kernel/ogc/' <<<"$files")"
           fi
+          # The image's installer takes the runtime boot.yml built from these sources, by its manifest's digest.
+          # boot.yml runs after this: until it has built them the installer takes the newest, and the run
+          # that finds them built is another build (the inputs differ by "pinned").
+          # shellcheck disable=SC2046 # one path per word
+          runtime="ghcr.io/$owner/ps5-install-runtime:src-$(cat $(find stage1/installer/runtime -type f | sort) | sha256sum | cut -c1-12)"
+          pinned=
+          if skopeo inspect --raw "docker://$runtime" > runtime.json 2>/dev/null; then
+            pinned=pinned
+            echo "runtime=sha256:$(sha256sum < runtime.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::no $runtime yet: the image's installer takes ps5-install-runtime:latest"
+          fi
           hash() { cat "$@" | sha256sum | cut -c1-8; }
           # shellcheck disable=SC2086 # one path per word
-          { echo "inputs=$(hash $files)"; echo "sources=$(hash $sources)"; } >> "$GITHUB_OUTPUT"
+          { echo "inputs=$(printf %s "$pinned" | hash $files -)"; echo "sources=$(hash $sources)"; } >> "$GITHUB_OUTPUT"
 
       - name: Check for an existing build
         id: exists
@@ -144,6 +156,7 @@ jobs:
           IMAGE_SOURCE: ${{ github.server_url }}/${{ github.repository }}
           RPM_RELEASE: ${{ github.run_number }}.g${{ steps.ref.outputs.inputs }}
           BUILD: ${{ steps.exists.outputs.compiled == 'true' && steps.exists.outputs.build || '' }}
+          RUNTIME: ${{ steps.ref.outputs.runtime }}
         run: |
           staging=
           if [ -n "$BUILD" ]; then
@@ -155,6 +168,7 @@ jobs:
           # Rootful, for the push step. sudo-rs drops -E: pass by name.
           sudo env "PATH=$PATH" PATCHES_REF="$PATCHES_REF" OGC_TAG="$OGC_TAG" KERNEL_IMAGE="$KERNEL_IMAGE" \
             IMAGE_SOURCE="$IMAGE_SOURCE" RPM_RELEASE="$RPM_RELEASE" PS5_BOOTC_REPO="$GITHUB_REPOSITORY" \
+            PS5_BOOTC_RUNTIME_DIGEST="$RUNTIME" \
             STAGING="$staging" STAGE1_CACHE="$PWD/work/stage1-cache" bash kernel/build.sh work/kernel
           sudo chown -R "$(id -u):$(id -g)" work
 

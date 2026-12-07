@@ -69,6 +69,16 @@ impl Registry {
     }
 }
 
+impl State {
+    /// The manifest every name but ps5-boot has: the blob as its one layer.
+    pub fn manifest(&self) -> Vec<u8> {
+        let title = json!({"org.opencontainers.image.title": "test.img.zst"});
+        json!({ "layers": [{"digest": self.digest, "size": self.blob.len(), "annotations": title}] })
+            .to_string()
+            .into_bytes()
+    }
+}
+
 fn boot_layers(dir: &Path) -> Vec<(String, String, Vec<u8>)> {
     let mut names: Vec<String> =
         fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
@@ -142,8 +152,8 @@ fn serve(mut c: TcpStream, state: &Mutex<State>, url: &str) -> std::io::Result<(
         let want = path.rsplit('/').next().unwrap();
         boot_layers(s.boot.as_ref().unwrap()).into_iter().find(|l| l.0 == want).unwrap().2
     } else if path.contains("/manifests/") {
-        let layer = json!({"digest": s.digest, "size": s.blob.len(), "annotations": {"org.opencontainers.image.title": "test.img.zst"}});
-        json!({ "layers": [layer] }).to_string().into_bytes()
+        s.manifests.push(path.clone());
+        s.manifest()
     } else if path.contains("/blobs/") {
         return head(&mut c, "307 Temporary Redirect", 0, "Location: /storage/blob\r\n").map(drop);
     } else if path == "/storage/blob" {
