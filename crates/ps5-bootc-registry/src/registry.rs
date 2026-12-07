@@ -327,11 +327,16 @@ pub fn ghcr(name: &str) -> String {
 /// What ps5-bootc-install runs bootc install in (stage1/installer/runtime): the one whose manifest has
 /// PS5_BOOTC_RUNTIME_DIGEST at build time (CI names the one it built the boot files with), else the newest.
 pub fn runtime() -> String {
-    ghcr(&runtime_name(option_env!("PS5_BOOTC_RUNTIME_DIGEST")))
+    runtime_with(option_env!("PS5_BOOTC_RUNTIME_DIGEST"))
+}
+
+/// [`runtime`] as an installer built with `digest` asks for it.
+pub fn runtime_with(digest: Option<&str>) -> String {
+    ghcr(&runtime_name(digest))
 }
 
 fn runtime_name(digest: Option<&str>) -> String {
-    match digest.filter(|d| !d.is_empty()) {
+    match digest.map(str::trim).filter(|d| !d.is_empty()) {
         Some(d) => format!("install-runtime@{d}"),
         None => "install-runtime:latest".into(),
     }
@@ -440,6 +445,7 @@ mod tests {
         assert_eq!((pinned.digest.as_deref(), pinned.tag.as_deref()), (Some(d.as_str()), None));
         assert_eq!(runtime_name(None), "install-runtime:latest");
         assert_eq!(runtime_name(Some("")), "install-runtime:latest", "a build that was given no digest");
+        assert_eq!(runtime_name(Some(&format!("{d}\n"))), format!("install-runtime@{d}"), "as a file has it");
         assert!(Reference::parse(&ghcr(&runtime_name(Some("sha256:abc")))).is_err(), "not a digest: no runtime");
     }
 }

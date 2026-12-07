@@ -183,8 +183,8 @@ fn write_image(root: &Root, image: &str, blob: &Blob) -> Result<(), String> {
 /// PS5 OS cannot make these: the installer in stage-1 does, at the next start.
 fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), String> {
     let dir = fat_dir().ok_or("the USB drive's FAT partition is not mounted")?;
-    crate::registry::find_layer(&crate::registry::runtime())?;
     let files = crate::databoot::boot_files("")?;
+    crate::registry::find_layer(&crate::databoot::runtime(&files))?;
     let cmdline = std::fs::read_to_string(dir.join("cmdline.txt")).unwrap_or_default();
     if let Some(r) = cmdline::get(&cmdline, cmdline::ROOT).filter(|r| *r != format!("LABEL={USB_ROOT}")) {
         log(&format!(

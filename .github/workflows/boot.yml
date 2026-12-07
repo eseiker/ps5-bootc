@@ -105,6 +105,8 @@ jobs:
           sudo out/ps5-bootc-install boot-files work out/bzImage out/initrd.img
           sudo mv work/EFI/BOOT/BOOTX64.EFI out/psboot.efi
           sudo cp disk/cmdline.txt disk/vram.txt out/
+          # For the payload, which looks for the runtime before it sets the installer up.
+          echo "$RUNTIME" > out/runtime.txt
           ls -l out
 
       - name: Push
@@ -116,7 +118,7 @@ jobs:
         run: |
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for t in $TAGS; do
-            sudo podman artifact add "$IMAGE:$t" out/bzImage out/initrd.img out/install.img out/uboot-shim out/psboot.efi out/cmdline.txt out/vram.txt
+            sudo podman artifact add "$IMAGE:$t" out/bzImage out/initrd.img out/install.img out/uboot-shim out/psboot.efi out/cmdline.txt out/vram.txt out/runtime.txt
             sudo podman artifact push "$IMAGE:$t"
           done
 
@@ -132,6 +134,7 @@ jobs:
   # Tagged by its sources and base image. A pull request that changes neither
   # tests with main's, built when main last changed them. The boot files name it by
   # its manifest's digest, so a key's manifest is pushed once and stays.
+  # src-<its sources>: the newest build of them, which kernel.yml gives the images' installer.
   runtime:
     needs: changes
     if: >-
@@ -159,6 +162,8 @@ jobs:
           base="$(sed -n 's/^FROM //p' "$dir/Containerfile")"
           # shellcheck disable=SC2046 # one path per word
           key="$( (skopeo inspect --format '{{.Digest}}' "docker://$base"; cat $(find "$dir" -type f | sort)) | sha256sum | cut -c1-12)"
+          # shellcheck disable=SC2046 # one path per word
+          src="src-$(cat $(find "$dir" -type f | sort) | sha256sum | cut -c1-12)"
           # Each tag's manifest has its own time: the same build by its file.
           files() { skopeo inspect --raw "docker://$image:$1" 2>/dev/null | jq -c '[.layers[].digest]'; }
           have="$(files "$key")"
@@ -179,20 +184,27 @@ jobs:
             echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
             skopeo copy --preserve-digests "docker://$image:$key" "docker://$image:latest"
           fi
-          if [ -z "$tags" ]; then pinned "$image:$key"; exit 0; fi
-
-          sudo podman build -q -t localhost/ps5-install-runtime "$dir"
-          cid="$(sudo podman create localhost/ps5-install-runtime)"
-          sudo podman export "$cid" | zstd -q -T0 -19 -o runtime.tar.zst
-          sudo podman rm -f "$cid" >/dev/null
-          ls -l runtime.tar.zst
-          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          for t in $tags; do
-            sudo podman artifact add "$image:$t" runtime.tar.zst
-            sudo podman artifact push "$image:$t"
-          done
-          pinned "$image:${tags%% *}"
-          echo "built=true" >> "$GITHUB_OUTPUT"
+          if [ -z "$tags" ]; then
+            pinned "$image:$key"
+          else
+            sudo podman build -q -t localhost/ps5-install-runtime "$dir"
+            cid="$(sudo podman create localhost/ps5-install-runtime)"
+            sudo podman export "$cid" | zstd -q -T0 -19 -o runtime.tar.zst
+            sudo podman rm -f "$cid" >/dev/null
+            ls -l runtime.tar.zst
+            echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            for t in $tags; do
+              sudo podman artifact add "$image:$t" runtime.tar.zst
+              sudo podman artifact push "$image:$t"
+            done
+            pinned "$image:${tags%% *}"
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] &&
+             [ "$(skopeo inspect --raw "docker://$image:$src" 2>/dev/null | sha256sum)" != "$(sha256sum < manifest.json)" ]; then
+            echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            skopeo copy --preserve-digests "docker://$image:$key" "docker://$image:$src"
+          fi
 
       - name: Prune untagged runtimes
         if: steps.r.outputs.built == 'true'

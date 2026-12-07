@@ -42,6 +42,12 @@ pub fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
     Ok(files)
 }
 
+/// What the installer in `files` runs bootc install in: runtime.txt has the digest it was built with. Boot files
+/// from before that ask for the newest.
+pub fn runtime(files: &HashMap<String, Vec<u8>>) -> String {
+    registry::runtime_with(files.get("runtime.txt").map(|d| String::from_utf8_lossy(d)).as_deref())
+}
+
 /// Where the EFI binary `b` ends, as uboot-shim finds it: its last section or its signature, the headers in its
 /// first page.
 fn pe_end(b: &[u8]) -> Option<usize> {
