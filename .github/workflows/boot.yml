@@ -192,10 +192,12 @@ jobs:
             sudo podman export "$cid" | zstd -q -T0 -19 -o runtime.tar.zst
             sudo podman rm -f "$cid" >/dev/null
             ls -l runtime.tar.zst
-            echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            # Root's login in a file of its own: skopeo, as the runner, cannot read one root wrote in the runner's place.
+            auth="REGISTRY_AUTH_FILE=$RUNNER_TEMP/root-auth.json"
+            echo "$GITHUB_TOKEN" | sudo env "$auth" podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
             for t in $tags; do
               sudo podman artifact add "$image:$t" runtime.tar.zst
-              sudo podman artifact push "$image:$t"
+              sudo env "$auth" podman artifact push "$image:$t"
             done
             pinned "$image:${tags%% *}"
             echo "built=true" >> "$GITHUB_OUTPUT"
