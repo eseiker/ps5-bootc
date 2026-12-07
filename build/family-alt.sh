@@ -36,13 +36,13 @@ install_ps5_kernel() {
 }
 
 alt_install() {
-    # ftp.altlinux.org, which serves the dated repository, times out at times.
+    # ftp.altlinux.org, which serves the dated repository, is slow at times (a good install takes over 4 minutes), and apm can wait for good.
     local try
     for try in 1 2 3; do
         if command -v apt-get >/dev/null; then
-            apt-get install -y "$@" && return
+            timeout 900 apt-get install -y "$@" && return
         else
-            apm system install -f json "$@" && return
+            timeout 900 apm system install -f json "$@" && return
         fi
         [ "$try" = 3 ] || { echo "::warning::installing $* failed, retrying"; sleep $((try * 60)); }
     done
