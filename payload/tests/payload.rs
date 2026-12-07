@@ -749,6 +749,10 @@ fn start_linux() {
     let got = sent(r#"{"rollback":true,"root":"LABEL=other","entry":"only"}"#);
     assert!(holds(&got, once.as_bytes()) && !holds(&got, b"psboot.entry=") && !holds(&got, b"psboot.root="));
 
+    eprintln!("=== the menu: stage-1 shows none by itself ===");
+    let once = format!("PS5BOOTC_CMDLINE=ps5boot.menu={0} psboot.menu={0}\0", u64::MAX);
+    assert!(holds(&sent(r#"{"menu":true}"#), once.as_bytes()));
+
     eprintln!("=== a loader that is not the one built for, and one without a marker ===");
     ps5.reg.with(|s| s.loader = old_loader.clone());
     assert!(!payload.job("linux", r#"{"entry":"2"}"#));
