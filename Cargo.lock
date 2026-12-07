@@ -736,7 +736,7 @@ dependencies = [
 [[package]]
 name = "psboot"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#66b3db90263e8132cd969da57af429709d761478"
+source = "git+https://github.com/eseiker/psboot#08b3072ddc9eaf2c7db08ca5c1b0112015ec17ec"
 dependencies = [
  "libc",
  "psboot-blk",
@@ -757,17 +757,17 @@ dependencies = [
 [[package]]
 name = "psboot-blk"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#66b3db90263e8132cd969da57af429709d761478"
+source = "git+https://github.com/eseiker/psboot#08b3072ddc9eaf2c7db08ca5c1b0112015ec17ec"
 
 [[package]]
 name = "psboot-bootcfg"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#66b3db90263e8132cd969da57af429709d761478"
+source = "git+https://github.com/eseiker/psboot#08b3072ddc9eaf2c7db08ca5c1b0112015ec17ec"
 
 [[package]]
 name = "psboot-bt"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#66b3db90263e8132cd969da57af429709d761478"
+source = "git+https://github.com/eseiker/psboot#08b3072ddc9eaf2c7db08ca5c1b0112015ec17ec"
 dependencies = [
  "libc",
 ]
@@ -775,12 +775,12 @@ dependencies = [
 [[package]]
 name = "psboot-chain"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#66b3db90263e8132cd969da57af429709d761478"
+source = "git+https://github.com/eseiker/psboot#08b3072ddc9eaf2c7db08ca5c1b0112015ec17ec"
 
 [[package]]
 name = "psboot-core"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#66b3db90263e8132cd969da57af429709d761478"
+source = "git+https://github.com/eseiker/psboot#08b3072ddc9eaf2c7db08ca5c1b0112015ec17ec"
 dependencies = [
  "flate2",
  "libc",
@@ -794,7 +794,7 @@ dependencies = [
 [[package]]
 name = "psboot-dm"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#66b3db90263e8132cd969da57af429709d761478"
+source = "git+https://github.com/eseiker/psboot#08b3072ddc9eaf2c7db08ca5c1b0112015ec17ec"
 dependencies = [
  "aes",
  "argon2",
@@ -811,7 +811,7 @@ dependencies = [
 [[package]]
 name = "psboot-efi"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#66b3db90263e8132cd969da57af429709d761478"
+source = "git+https://github.com/eseiker/psboot#08b3072ddc9eaf2c7db08ca5c1b0112015ec17ec"
 dependencies = [
  "fatfs",
  "libc",
@@ -822,20 +822,21 @@ dependencies = [
 [[package]]
 name = "psboot-json"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#66b3db90263e8132cd969da57af429709d761478"
+source = "git+https://github.com/eseiker/psboot#08b3072ddc9eaf2c7db08ca5c1b0112015ec17ec"
 
 [[package]]
 name = "psboot-net"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#66b3db90263e8132cd969da57af429709d761478"
+source = "git+https://github.com/eseiker/psboot#08b3072ddc9eaf2c7db08ca5c1b0112015ec17ec"
 dependencies = [
  "libc",
+ "psboot-url",
 ]
 
 [[package]]
 name = "psboot-plugin"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#66b3db90263e8132cd969da57af429709d761478"
+source = "git+https://github.com/eseiker/psboot#08b3072ddc9eaf2c7db08ca5c1b0112015ec17ec"
 dependencies = [
  "psboot-json",
 ]
@@ -843,7 +844,7 @@ dependencies = [
 [[package]]
 name = "psboot-psb"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#66b3db90263e8132cd969da57af429709d761478"
+source = "git+https://github.com/eseiker/psboot#08b3072ddc9eaf2c7db08ca5c1b0112015ec17ec"
 dependencies = [
  "libc",
  "psboot-core",
@@ -853,7 +854,7 @@ dependencies = [
 [[package]]
 name = "psboot-sig"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#66b3db90263e8132cd969da57af429709d761478"
+source = "git+https://github.com/eseiker/psboot#08b3072ddc9eaf2c7db08ca5c1b0112015ec17ec"
 dependencies = [
  "libc",
  "psboot-core",
@@ -863,7 +864,7 @@ dependencies = [
 [[package]]
 name = "psboot-ui"
 version = "0.1.0"
-source = "git+https://github.com/eseiker/psboot#66b3db90263e8132cd969da57af429709d761478"
+source = "git+https://github.com/eseiker/psboot#08b3072ddc9eaf2c7db08ca5c1b0112015ec17ec"
 dependencies = [
  "drm",
  "fontdue",
@@ -872,6 +873,11 @@ dependencies = [
  "psboot-core",
  "resvg",
 ]
+
+[[package]]
+name = "psboot-url"
+version = "0.1.0"
+source = "git+https://github.com/eseiker/psboot#08b3072ddc9eaf2c7db08ca5c1b0112015ec17ec"
 
 [[package]]
 name = "quote"
