@@ -10,6 +10,7 @@ LOOP=
 cleanup() {
     set +e
     mountpoint -q "$WORK/sysroot" && umount "$WORK/sysroot"
+    mountpoint -q "$WORK/fat" && umount "$WORK/fat"
     [ -n "$LOOP" ] && losetup -d "$LOOP"
     rm -rf "$WORK"
 }
@@ -18,6 +19,17 @@ trap cleanup EXIT
 mkdir -p "$WORK/image/usr/lib/modules/6.0.0-ps5/" "$WORK/image/usr/lib/ps5-boot"
 echo kernel > "$WORK/image/usr/lib/modules/6.0.0-ps5/vmlinuz"
 echo stage1 > "$WORK/image/usr/lib/ps5-boot/stage1.img"
+# The image's installer makes the boot files; here it only puts its two arguments where they go.
+mkdir -p "$WORK/image/usr/bin"
+cat > "$WORK/image/usr/bin/ps5-bootc-install" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+[ "$1" = boot-files ] && [ $# -eq 4 ]
+mkdir -p "$2/EFI/BOOT"
+cp "$3" "$2/bzImage"
+cp "$4" "$2/EFI/BOOT/BOOTX64.EFI"
+EOF
+chmod +x "$WORK/image/usr/bin/ps5-bootc-install"
 cat > "$WORK/podman" <<EOF
 #!/bin/bash
 set -euo pipefail
@@ -71,6 +83,11 @@ echo "root: $before MiB -> $after MiB"
 [ "$after" -gt 2300 ]
 sfdisk --verify "$LOOP"
 [ "$(blkid -o value -s LABEL "${LOOP}p2")" = boot ]
+mkdir -p "$WORK/fat"
+mount -o ro "${LOOP}p2" "$WORK/fat"
+[ "$(cat "$WORK/fat/bzImage")" = kernel ] && [ "$(cat "$WORK/fat/EFI/BOOT/BOOTX64.EFI")" = stage1 ]
+[ ! -e "$WORK/fat/initrd.img" ] && [ -e "$WORK/fat/cmdline.txt" ]
+umount "$WORK/fat"
 
 echo "=== second boot: nothing to do ==="
 rm "$WORK/stamp"
