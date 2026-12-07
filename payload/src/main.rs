@@ -12,6 +12,7 @@ mod handoff;
 mod images;
 mod installed;
 mod loader;
+mod m2probe;
 mod method;
 #[cfg_attr(not(target_vendor = "sie"), path = "host.rs")]
 mod ps5os;

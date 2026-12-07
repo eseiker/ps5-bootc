@@ -136,18 +136,29 @@ const STATFS_ON: usize = 384;
 const MNAMELEN: usize = 88;
 const MNT_NOWAIT: i32 = 2;
 
-/// The mount table: (from, on) of each mount.
-fn mounts() -> Vec<(String, std::ffi::CString)> {
+/// f_bsize, f_blocks, f_bfree and f_fstypename in it.
+const STATFS_BSIZE: usize = 16;
+const STATFS_BLOCKS: usize = 32;
+const STATFS_BFREE: usize = 40;
+const STATFS_TYPE: usize = 280;
+
+/// Each mount's `struct statfs`.
+fn fsstat() -> Vec<Vec<u8>> {
     let n = unsafe { getfsstat(std::ptr::null_mut(), 0, MNT_NOWAIT) };
     // Room for mounts made between the two calls.
     let mut buf = vec![0u8; (n.max(0) as usize + 16) * STATFS_SIZE];
     let n = unsafe { getfsstat(buf.as_mut_ptr(), buf.len() as i64, MNT_NOWAIT) };
-    let name =
-        |m: &[u8], o: usize| std::ffi::CStr::from_bytes_until_nul(&m[o..o + MNAMELEN]).ok().map(|c| c.to_owned());
-    buf.chunks(STATFS_SIZE)
-        .take(n.max(0) as usize)
-        .filter_map(|m| Some((name(m, STATFS_FROM)?.to_string_lossy().into_owned(), name(m, STATFS_ON)?)))
-        .collect()
+    buf.chunks(STATFS_SIZE).take(n.max(0) as usize).map(<[u8]>::to_vec).collect()
+}
+
+fn mname(m: &[u8], o: usize, len: usize) -> Option<std::ffi::CString> {
+    std::ffi::CStr::from_bytes_until_nul(&m[o..o + len]).ok().map(|c| c.to_owned())
+}
+
+/// The mount table: (from, on) of each mount.
+fn mounts() -> Vec<(String, std::ffi::CString)> {
+    let from = |m: &[u8]| Some(mname(m, STATFS_FROM, MNAMELEN)?.to_string_lossy().into_owned());
+    fsstat().iter().filter_map(|m| Some((from(m)?, mname(m, STATFS_ON, MNAMELEN)?))).collect()
 }
 
 /// PS5 OS's volumes on the M.2 SSD: ssd1..9 (ssd0 is the internal one).
@@ -243,16 +254,74 @@ fn holders(on: &str) -> Vec<String> {
     out
 }
 
-/// At start: whether PS5 OS has the M.2 SSD mounted and what keeps it busy. Reads only.
+/// At start: whether PS5 OS has the M.2 SSD mounted, how big it says it is and what keeps it busy; then what its
+/// device nodes show ([`m2_probe`]). Reads only.
 pub fn m2_report() {
-    for (from, on) in m2_mounts() {
+    let m2: Vec<_> = m2_mounts().into_iter().map(|(_, on)| on).collect();
+    for m in fsstat().iter().filter(|m| mname(m, STATFS_ON, MNAMELEN).is_some_and(|on| m2.contains(&on))) {
+        let (from, on) = (mname(m, STATFS_FROM, MNAMELEN).unwrap(), mname(m, STATFS_ON, MNAMELEN).unwrap());
         let on = on.to_string_lossy();
+        let n = |at: usize| u64::from_ne_bytes(m[at..at + 8].try_into().unwrap());
+        let kind = mname(m, STATFS_TYPE, 16).map(|t| t.to_string_lossy().into_owned()).unwrap_or_default();
         let h = holders(&on);
         log(&format!(
-            "M.2 SSD: PS5 OS has {from} on {on}; in use by: {}",
+            "M.2 SSD: PS5 OS has {} on {on}: {kind}, {} MiB, {} MiB free; in use by: {}",
+            from.to_string_lossy(),
+            n(STATFS_BSIZE) * n(STATFS_BLOCKS) >> 20,
+            n(STATFS_BSIZE) * n(STATFS_BFREE) >> 20,
             if h.is_empty() { "nothing".into() } else { h.join("; ") }
         ));
     }
+    m2_probe();
+}
+
+/// Whether PS5 OS shows the M.2 SSD's Linux side as Linux wrote it, for booting from its ESP: every /dev
+/// name, then what each node of the M.2 SSD (ssd1..9*, nvme*, nvd*) reads as. Opened read-only.
+fn m2_probe() {
+    let mut names: Vec<String> = std::fs::read_dir("/dev")
+        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
+    names.sort();
+    log(&format!("M.2 probe: /dev has {}", names.join(" ")));
+    let m2 = |n: &str| {
+        n.starts_with("nvme")
+            || n.starts_with("nvd")
+            || n.starts_with("ssd") && matches!(n.as_bytes().get(3), Some(b'1'..=b'9'))
+    };
+    let mut readable = vec![];
+    for name in names.iter().filter(|n| m2(n)) {
+        let path = format!("/dev/{name}");
+        let f = match std::fs::File::open(&path) {
+            Ok(f) => f,
+            Err(e) => {
+                log(&format!("M.2 probe: {path}: {e}"));
+                continue;
+            }
+        };
+        let (size, sector) = disk_size(&f);
+        log(&format!("M.2 probe: {path}: {size:?} bytes, sectors of {sector:?}"));
+        let (ok, lines) = crate::m2probe::describe(&f);
+        lines.iter().for_each(|l| log(&format!("M.2 probe: {path}: {l}")));
+        if ok {
+            readable.push(path);
+        }
+    }
+    log(&match &readable[..] {
+        [] => "M.2 probe: no node shows Linux's partitions as written".into(),
+        r => format!("M.2 probe: Linux's partitions read as written on {}", r.join(" ")),
+    });
+}
+
+/// FreeBSD <sys/disk.h>: DIOCGMEDIASIZE and DIOCGSECTORSIZE of a disk device.
+fn disk_size(f: &std::fs::File) -> (Option<u64>, Option<u32>) {
+    use std::os::fd::AsRawFd;
+    unsafe extern "C" {
+        fn ioctl(fd: i32, req: u64, ...) -> i32;
+    }
+    let (mut size, mut sector) = (0i64, 0u32);
+    let size = (unsafe { ioctl(f.as_raw_fd(), 0x4008_6481, &mut size as *mut i64) } == 0).then_some(size as u64);
+    let sector = (unsafe { ioctl(f.as_raw_fd(), 0x4004_6480, &mut sector as *mut u32) } == 0).then_some(sector);
+    (size, sector)
 }
 
 /// Unmounts PS5 OS's volumes on the M.2 SSD, mounts of them first (shcheglovnd/ps5-m2unmount
