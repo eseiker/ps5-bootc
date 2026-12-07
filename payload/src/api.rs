@@ -2,7 +2,7 @@
 use crate::config::{MAX_BODY, STACK, WRONG_TOKEN_WAIT};
 use crate::method::{self, InstallMethod};
 use crate::{Job, SSID, STATE, VERSION, databoot, disk, ghcr, images, local_ip, log, port, settings, toast, uptime};
-use ps5_bootc_common::{cmdline, conf, entries};
+use ps5_bootc_common::{cmdline, conf};
 use ps5_bootc_registry::CANCEL;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
