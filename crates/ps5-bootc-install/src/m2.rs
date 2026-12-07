@@ -5,11 +5,11 @@ use crate::root::{Root, image_boot};
 use crate::target::{Target, fs_on, unfinished};
 use crate::{BLKRRPART, Dev, Res, boot_files, confirm, log, mounted, open, set_root_arg, sysfs, wait_for};
 use ps5_bootc_common::filesystem::EXT4;
-use ps5_bootc_common::gpt::{self, crc32, put};
+use ps5_bootc_common::gpt::{self, Entry, Layout};
 use ps5_bootc_common::root::{M2_ESP, M2_ROOT, USB_ROOT};
 use ps5_bootc_common::{cmdline, dev_name, is_ps5, part_path};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{self, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, FileTypeExt};
 use std::path::{Path, PathBuf};
@@ -19,8 +19,8 @@ use std::time::Duration;
 /// ps5-linux-tools' m2_init layout: PS5 OS keeps the first 32 MiB and the last 34224 sectors.
 const MBR_LBA: u64 = 65536;
 const TAIL: u64 = 34224;
-const ENTRIES: u64 = 32;
-const ENTRY_SECTORS: u64 = ENTRIES * 128 / 512;
+const ENTRIES: u32 = 32;
+const ENTRY_SECTORS: u64 = ENTRIES as u64 * 128 / 512;
 /// The ESP after the root, for the composefs backend's kernels and entries.
 const ESP_SECTORS: u64 = 2048 * 1024;
 const PS5_DISK: &str = "/dev/nvme0n1";
@@ -68,12 +68,12 @@ fn zeros(f: &File, off: u64, len: u64) -> Res<bool> {
     Ok(true)
 }
 
-pub fn guid() -> Res<[u8; 16]> {
+pub fn guid() -> Res<String> {
     let mut g = [0; 16];
     File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut g)).map_err(|e| format!("/dev/urandom: {e}"))?;
     g[7] = g[7] & 0x0f | 0x40;
     g[8] = g[8] & 0x3f | 0x80;
-    Ok(g)
+    Ok(gpt::guid(&g))
 }
 
 /// Where init puts the root and the ESP after it: first, last LBA of the root, last of the ESP.
@@ -85,62 +85,34 @@ pub fn layout(last_lba: u64) -> (u64, u64, u64) {
     (start, esp_end - ESP_SECTORS, esp_end)
 }
 
-pub struct Part {
-    pub kind: [u8; 16],
-    pub guid: [u8; 16],
-    pub first: u64,
-    pub last: u64,
-    pub name: &'static str,
+/// The GPT the PS5 kernel reads, as m2_init lays it out: the protective MBR at LBA 65536, the header after it,
+/// 32 entries, the backup at last_lba.
+fn table(last_lba: u64, disk_guid: &str) -> Layout {
+    Layout {
+        first_usable: MBR_LBA + 2 + ENTRY_SECTORS,
+        last_usable: last_lba - ENTRY_SECTORS - 1,
+        ..Layout::new(512, MBR_LBA, last_lba, ENTRIES, disk_guid)
+    }
 }
 
-/// The GPT the PS5 kernel reads, at LBA 65537 and its backup at the end, as m2_init writes it.
-pub fn write_table(d: &Dev, last_lba: u64, parts: &[Part], disk_guid: [u8; 16]) -> Res {
-    let path = disk_path()?;
-    let (first, last) = (MBR_LBA + 1 + ENTRY_SECTORS + 1, last_lba - ENTRY_SECTORS - 1);
-    let mut entries = vec![0; (ENTRIES * 128) as usize];
-    for (i, p) in parts.iter().enumerate() {
-        let e = i * 128;
-        entries[e..e + 16].copy_from_slice(&p.kind);
-        entries[e + 16..e + 32].copy_from_slice(&p.guid);
-        put(&mut entries, e + 32, p.first, 8);
-        put(&mut entries, e + 40, p.last, 8);
-        for (i, c) in p.name.encode_utf16().enumerate() {
-            put(&mut entries, e + 56 + 2 * i, c as u64, 2);
-        }
-    }
-    let header = |my: u64, alt: u64, at: u64| {
-        let mut h = vec![0; 512];
-        h[..8].copy_from_slice(gpt::SIGNATURE);
-        put(&mut h, 8, 0x10000, 4);
-        put(&mut h, 12, 92, 4);
-        put(&mut h, 24, my, 8);
-        put(&mut h, 32, alt, 8);
-        put(&mut h, 40, first, 8);
-        put(&mut h, 48, last, 8);
-        h[56..72].copy_from_slice(&disk_guid);
-        put(&mut h, 72, at, 8);
-        put(&mut h, 80, ENTRIES, 4);
-        put(&mut h, 84, 128, 4);
-        put(&mut h, 88, crc32(&entries) as u64, 4);
-        let crc = crc32(&h[..92]);
-        put(&mut h, 16, crc as u64, 4);
-        h
-    };
-    // Protective MBR as m2_init writes it.
-    let mut mbr = vec![0; 512];
-    mbr[gpt::MBR_TYPE] = gpt::MBR_PROTECTIVE;
-    put(&mut mbr, gpt::MBR_FIRST_LBA, MBR_LBA + 1, 4);
-    put(&mut mbr, gpt::MBR_SECTORS, (last_lba - MBR_LBA).min(u32::MAX as u64), 4);
-    mbr[510..].copy_from_slice(&gpt::MBR_SIGNATURE);
+pub fn write_table(f: &File, last_lba: u64, parts: &[Entry], disk_guid: &str) -> io::Result<()> {
+    gpt::write(f, &table(last_lba, disk_guid), parts)
+}
 
-    let w = |buf: &[u8], lba: u64| d.f.write_all_at(buf, lba * 512).map_err(|e| format!("{path}: write: {e}"));
-    // Backup first, so the primary header only points at a finished table.
-    w(&entries, last_lba - ENTRY_SECTORS)?;
-    w(&header(last_lba, MBR_LBA + 1, last_lba - ENTRY_SECTORS), last_lba)?;
-    w(&entries, MBR_LBA + 2)?;
-    w(&header(MBR_LBA + 1, last_lba, MBR_LBA + 2), MBR_LBA + 1)?;
-    w(&mbr, MBR_LBA)?;
-    d.f.sync_all().map_err(|e| format!("{path}: fsync: {e}"))
+fn entry(n: u32, kind: &str, uuid: String, first_lba: u64, last_lba: u64, name: &str) -> Entry {
+    Entry { n, kind: kind.into(), uuid, name: name.into(), first_lba, last_lba, attrs: 0 }
+}
+
+/// The table's root made to end where init ends it and the ESP put after it; what else the table says of the root
+/// and of the disk stays.
+pub fn add_esp(f: &File, last_lba: u64, esp_guid: String) -> Res {
+    let (was, mut parts) =
+        gpt::read_layout(f, gpt::PS5_HEADER_LBA, 512).ok_or("the PS5 GPT does not pass its checks; not changing it")?;
+    let (_, end, esp_end) = layout(last_lba);
+    parts.retain(|p| p.n == 1);
+    parts.first_mut().ok_or("the PS5 GPT has no partition 1")?.last_lba = end;
+    parts.push(entry(2, gpt::ESP, esp_guid, end + 1, esp_end, M2_ESP));
+    write_table(f, last_lba, &parts, &was.disk_guid).map_err(|e| e.to_string())
 }
 
 pub fn init(yes: bool) -> Res {
@@ -157,14 +129,14 @@ pub fn init(yes: bool) -> Res {
     log(&format!("partition 2: LBA {}..{esp_end} (1 GiB), the ESP, named {M2_ESP}", end + 1));
     confirm(yes, &format!("This erases what PS5 OS stored on {path} (games, apps) and Linux on it, if any."))?;
     let mut parts = vec![
-        Part { kind: gpt::guid_bytes(gpt::ROOT_X86_64), guid: guid()?, first: start, last: end, name: M2_ROOT },
-        Part { kind: gpt::guid_bytes(gpt::ESP), guid: guid()?, first: end + 1, last: esp_end, name: M2_ESP },
+        entry(1, gpt::ROOT_X86_64, guid()?, start, end, M2_ROOT),
+        entry(2, gpt::ESP, guid()?, end + 1, esp_end, M2_ESP),
     ];
     if !config().init_esp {
         parts.truncate(1);
-        parts[0].last = esp_end;
+        parts[0].last_lba = esp_end;
     }
-    write_table(&d, last_lba, &parts, guid()?)?;
+    write_table(&d.f, last_lba, &parts, &guid()?).map_err(|e| format!("{path}: {e}"))?;
     if d.block {
         drop(d);
         let rr = File::open(&path).map(|f| unsafe { libc::ioctl(f.as_raw_fd(), BLKRRPART) });
@@ -315,5 +287,67 @@ impl Target for M2 {
         let arg = format!("{}=LABEL={}", cmdline::ROOT, root.label);
         log(&format!("to start from the USB drive again, remove {arg} from cmdline.txt on the FAT partition"));
         log("to start without it, start from the SSD once, then run the payload's \"Keep the Linux on the M.2 SSD\"");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ps5_bootc_common::gpt::crc32;
+
+    /// The headers and entries are, byte for byte, what the writer before psboot's made of the same partitions
+    /// and GUIDs (their CRC32s, taken from it); its protective MBR had zeros for the partition's CHS.
+    #[test]
+    fn the_table_as_it_was_written_before() {
+        let img = std::env::temp_dir().join(format!("ps5-m2-table-{}.img", std::process::id()));
+        let f = File::options().read(true).write(true).create(true).truncate(true).open(&img).unwrap();
+        f.set_len(8 << 30).unwrap();
+        let last = (8 << 30) / 512 - 1 - TAIL;
+        let (start, end, esp_end) = layout(last);
+        assert_eq!((last, start, end, esp_end), (16742991, 67584, 14645247, 16742399));
+        let g = |n: u8| format!("01234567-89ab-4def-8123-4567890000{n:02x}");
+        let read = |lba: u64, n: u64| {
+            let mut b = vec![0; (n * 512) as usize];
+            f.read_exact_at(&mut b, lba * 512).unwrap();
+            b
+        };
+        // The primary header, its entries, the backup's entries, its header.
+        let crcs = || [(MBR_LBA + 1, 1), (MBR_LBA + 2, 8), (last - 8, 8), (last, 1)].map(|(at, n)| crc32(&read(at, n)));
+        let both = [0x84fc987b, 0xad15532d, 0xad15532d, 0x161e787f];
+
+        // init without the ESP, as older versions made it, then migrate's edit: as init makes it now.
+        let alone = entry(1, gpt::ROOT_X86_64, g(1), start, esp_end, M2_ROOT);
+        write_table(&f, last, &[alone.clone()], &g(0)).unwrap();
+        assert_eq!(crcs(), [0xd6a2bdde, 0xde913abe, 0xde913abe, 0x44405dda]);
+        add_esp(&f, last, g(2)).unwrap();
+        assert_eq!(crcs(), both);
+        let root = Entry { last_lba: end, ..alone.clone() };
+        let parts = [root.clone(), entry(2, gpt::ESP, g(2), end + 1, esp_end, M2_ESP)];
+        write_table(&f, last, &parts, &g(0)).unwrap();
+        assert_eq!(crcs(), both);
+        // What the PS5 plugin and the kernel take: both copies, checked.
+        assert_eq!(gpt::read_at(&f, gpt::PS5_HEADER_LBA, 512).as_deref(), Some(&parts[..]));
+        assert_eq!(gpt::read_at(&f, last, 512).as_deref(), Some(&parts[..]));
+
+        let mbr = read(MBR_LBA, 1);
+        assert!(mbr[..446].iter().chain(&mbr[462..510]).all(|&b| b == 0) && mbr[510..] == [0x55, 0xaa]);
+        // Type 0xee from LBA 65537, 16677455 sectors; before: 0, 0, 0, 0, 0xee, 0, 0, 0 and the same LBAs.
+        assert_eq!(mbr[446..462], [0, 0, 2, 0, 0xee, 0xff, 0xff, 0xff, 1, 0, 1, 0, 0x4f, 0x7a, 0xfe, 0]);
+        // PS5 OS's first 32 MiB and its end are not written.
+        assert!(zeros(&f, 0, MBR_LBA * 512).unwrap() && zeros(&f, (last + 1) * 512, TAIL * 512).unwrap());
+
+        // The root's attributes and GUID stay when the ESP is added.
+        let marked = Entry { attrs: 1 << 63 | 1 << 2, ..alone };
+        write_table(&f, last, &[marked.clone()], &g(0)).unwrap();
+        add_esp(&f, last, g(2)).unwrap();
+        let now = gpt::read_at(&f, gpt::PS5_HEADER_LBA, 512).unwrap();
+        assert_eq!(now, [Entry { last_lba: end, ..marked }, parts[1].clone()]);
+
+        // A table that fails its checks is not written again.
+        f.write_all_at(b"X", (MBR_LBA + 2) * 512 + 56).unwrap();
+        let broken = (crcs(), read(MBR_LBA, 1));
+        assert!(add_esp(&f, last, g(3)).unwrap_err().contains("checks"));
+        assert!((crcs(), read(MBR_LBA, 1)) == broken);
+        let _ = fs::remove_file(&img);
     }
 }
