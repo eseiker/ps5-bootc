@@ -52,24 +52,27 @@ fn table(f: &File, lba: u64) -> Result<(u64, Vec<Part>), String> {
     Ok((at, parts.map(|(i, e)| (i as u64 + 1, name(e), le(e, 32, 8), le(e, 40, 8))).collect()))
 }
 
-/// What `f` shows; true when Linux's partition table and file systems come through as written. The GPT is also
-/// looked for at LBA 1, for a node that starts where Linux's part of the SSD does.
-pub fn describe(f: &File) -> (bool, Vec<String>) {
-    let mut out = vec![];
+/// What `f` shows, a line at a time to `out`, as each read returns; true when Linux's partition table and file
+/// systems come through as written. The GPT is also looked for at LBA 1, for a node that starts where Linux's part
+/// of the SSD does.
+pub fn describe(f: &File, out: &mut dyn FnMut(String)) -> bool {
     match read(f, 0, 16) {
-        Ok(b) => out.push(format!("LBA 0: {}", hex(&b))),
-        Err(e) => return (false, vec![format!("LBA 0: {e}")]),
+        Ok(b) => out(format!("LBA 0: {}", hex(&b))),
+        Err(e) => {
+            out(format!("LBA 0: {e}"));
+            return false;
+        }
     }
     let mut readable = false;
     for lba in [PS5_HEADER_LBA, 1] {
         let (at, parts) = match table(f, lba) {
             Ok(t) => t,
             Err(e) => {
-                out.push(format!("LBA {lba}: {e}"));
+                out(format!("LBA {lba}: {e}"));
                 continue;
             }
         };
-        out.push(format!("LBA {lba}: the PS5 GPT (disk LBA {at}), {} partitions", parts.len()));
+        out(format!("LBA {lba}: the PS5 GPT (disk LBA {at}), {} partitions", parts.len()));
         for (n, name, first, last) in parts {
             let fs = read(f, (first + lba - at) * 512, PROBE).map_err(|e| e.to_string());
             let fs = fs.and_then(|b| fs_in(&b).ok_or_else(|| format!("nothing known: {}", hex(&b[..16]))));
@@ -80,16 +83,22 @@ pub fn describe(f: &File) -> (bool, Vec<String>) {
                 }
                 Err(e) => e,
             };
-            out.push(format!("p{n} \"{name}\" LBA {first}..{last}: {what}"));
+            out(format!("p{n} \"{name}\" LBA {first}..{last}: {what}"));
         }
     }
-    (readable, out)
+    readable
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ps5_bootc_common::gpt::{ESP, Entry, LINUX_DATA, Layout, write};
+
+    fn lines(f: &File) -> (bool, Vec<String>) {
+        let mut v = vec![];
+        let ok = describe(f, &mut |l| v.push(l));
+        (ok, v)
+    }
 
     const MBR: u64 = 65536;
 
@@ -131,7 +140,7 @@ mod tests {
     fn linux_as_written() {
         let dir = standin::Work::new("m2probe");
         let f = disk(&dir.0);
-        let (ok, lines) = describe(&f);
+        let (ok, lines) = lines(&f);
         assert!(ok, "{lines:?}");
         assert!(lines.iter().any(|l| l == "LBA 65537: the PS5 GPT (disk LBA 65537), 2 partitions"), "{lines:?}");
         assert!(lines.iter().any(|l| l.starts_with("p2 \"ps5esp-m2\"") && l.ends_with("vfat \"PS5ESP-M2\" 1234-5678")));
@@ -146,7 +155,7 @@ mod tests {
         let mut b = vec![0; whole.metadata().unwrap().len() as usize - (MBR * 512) as usize];
         whole.read_exact_at(&mut b, MBR * 512).unwrap();
         std::fs::write(dir.p("part"), b).unwrap();
-        let (ok, lines) = describe(&File::open(dir.p("part")).unwrap());
+        let (ok, lines) = lines(&File::open(dir.p("part")).unwrap());
         assert!(ok && lines.iter().any(|l| l == "LBA 1: the PS5 GPT (disk LBA 65537), 2 partitions"), "{lines:?}");
     }
 
@@ -155,7 +164,7 @@ mod tests {
         let dir = standin::Work::new("m2probe-scrambled");
         let f = disk(&dir.0);
         f.write_all_at(&[0xa5; 4096], MBR * 512).unwrap();
-        let (ok, lines) = describe(&f);
+        let (ok, lines) = lines(&f);
         assert!(!ok && lines.iter().any(|l| l.starts_with("LBA 65537: a5a5")), "{lines:?}");
     }
 }
