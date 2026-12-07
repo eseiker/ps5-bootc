@@ -196,7 +196,7 @@ fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), Str
     let settings =
         crate::settings::installer(&format!("image={image}\nfilesystem={fs}\nbackend={backend}\ntarget=usb\n"));
     let installer = crate::databoot::installer(&files, settings.as_bytes());
-    ps5_bootc_common::write_boot_files(&dir, &files["uboot-shim"], ps5_bootc_common::UKI, &installer)
+    ps5_bootc_common::write_boot_files(&dir, &files["uboot-shim"], &installer)
         .map_err(|e| format!("{}: {e}", dir.display()))?;
     let f = open_rw(root)?;
     let mut head = PENDING.to_vec();

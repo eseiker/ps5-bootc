@@ -125,7 +125,7 @@ fn update_in(dir: &Path, files: &HashMap<String, Vec<u8>>, settings: Option<Stri
     let waiting = split_settings(&old)
         .map(|(as_they_are, _)| installer(files, &settings.map_or(as_they_are.to_vec(), String::into_bytes)));
     let uki = waiting.as_ref().unwrap_or(&files["psboot.efi"]);
-    let written = write_boot_files(dir, &files["uboot-shim"], UKI, uki);
+    let written = write_boot_files(dir, &files["uboot-shim"], uki);
     written.map(drop).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
