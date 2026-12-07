@@ -8,10 +8,12 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(dirname "$HERE")"
 pinned() { # <repo name>: its URL and commit in Cargo.lock
-    sed -n "s/^source = \"git+\(https:[^#]*\/$1\)#\([0-9a-f]*\)\"$/\1 \2/p" "$ROOT/Cargo.lock" | head -1
+    sed -n "s/^source = \"git+\(https:[^#?]*\/$1\)\(?[^#]*\)\{0,1\}#\([0-9a-f]*\)\"$/\1 \3/p" "$ROOT/Cargo.lock" | head -1 | grep . ||
+        { echo "no $1 in Cargo.lock" >&2; exit 1; }
 }
 read -r url rev < <(pinned psboot-ps5)
 read -r _ psboot < <(pinned psboot)
+[ -n "${rev:-}" ] && [ -n "${psboot:-}" ] || exit 1
 P="$(mktemp -d)"
 trap 'rm -rf "$P"' EXIT
 git init -q "$P" && git -C "$P" fetch -q --depth 1 "$url" "$rev" && git -C "$P" checkout -q FETCH_HEAD
