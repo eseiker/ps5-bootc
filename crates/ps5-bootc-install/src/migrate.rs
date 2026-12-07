@@ -3,7 +3,7 @@
 //! install, whose /var and changes to /etc come along. The old install stays
 //! in /ps5-ostree, ext4's copy in ext2_saved, until `--finish`.
 use crate::bootc::{self, inside, inside_code};
-use crate::m2::{self, Part, disk_path, layout, open_disk, part, write_table};
+use crate::m2::{self, disk_path, layout, open_disk, part};
 use crate::root::Root;
 use crate::{Res, ask, log, out, run, wait_for, with_mounted, with_mounted_as};
 use ps5_bootc_common::backend::Backend;
@@ -15,7 +15,7 @@ use ps5_bootc_common::{dev_name, gpt, part_path};
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -261,21 +261,15 @@ fn kernel_parts(parts: &[(u32, u64, u64)]) -> Res {
     Ok(())
 }
 
-/// The disk GUID of the PS5 GPT header.
-fn disk_guid() -> Res<[u8; 16]> {
-    let disk = disk_path()?;
-    let mut h = [0; 512];
-    File::open(&disk)
-        .and_then(|f| f.read_exact_at(&mut h, gpt::PS5_HEADER_LBA * 512))
-        .map_err(|e| format!("{disk}: {e}"))?;
-    Ok(h[56..72].try_into().unwrap())
-}
-
 pub fn start(image: Option<&str>, yes: bool, r: &Root) -> Res {
     let disk = disk_path()?;
     let (d, last_lba) = open_disk(false)?;
     drop(d);
-    let table = gpt::ps5_table(Path::new(&disk), 512).ok_or_else(|| format!("{disk} has no PS5 M.2 GPT"))?;
+    // Checked as the kernel checks it, before anything is changed: add_esp writes only such a table again. Not
+    // on a disk with an ordinary GPT, which is the one the kernel reads there.
+    let table = gpt::ps5_table(Path::new(&disk), 512)
+        .and_then(|_| gpt::read_layout(&File::open(&disk).ok()?, gpt::PS5_HEADER_LBA, 512));
+    let (_, table) = table.ok_or_else(|| format!("{disk} has no PS5 M.2 GPT that passes its checks"))?;
     let p1 = table.iter().find(|e| e.n == 1 && e.name == M2_ROOT).ok_or_else(|| format!("{disk} has no {M2_ROOT}"))?;
     let has_esp = table.iter().any(|e| e.n == 2 && e.kind == gpt::ESP && e.name == M2_ESP);
     let (start, end, esp_end) = layout(last_lba);
@@ -320,19 +314,8 @@ pub fn start(image: Option<&str>, yes: bool, r: &Root) -> Res {
                 log(&format!("shrinking {root}'s ext4 to {} MiB", sectors >> 11));
                 inside(rt, "resize2fs", &[&root, &format!("{}K", sectors / 2)])?;
                 let (d, _) = open_disk(true)?;
-                let kind: [u8; 16] = gpt::guid_bytes(&p1.kind);
-                let parts = [
-                    Part { kind, guid: gpt::guid_bytes(&p1.uuid), first: start, last: end, name: M2_ROOT },
-                    Part {
-                        kind: gpt::guid_bytes(gpt::ESP),
-                        guid: m2::guid()?,
-                        first: end + 1,
-                        last: esp_end,
-                        name: M2_ESP,
-                    },
-                ];
                 log(&format!("adding {esp}, the ESP"));
-                write_table(&d, last_lba, &parts, disk_guid()?)?;
+                m2::add_esp(&d.f, last_lba, m2::guid()?).map_err(|e| format!("{disk}: {e}"))?;
                 drop(d);
             }
             kernel_parts(&[(1, start, end), (2, end + 1, esp_end)])?;
