@@ -26,7 +26,11 @@ p2 FAT  "boot"     bzImage (U-Boot), EFI/BOOT/BOOTX64.EFI (UKI: kernel + stage-1
 p1 ext4 "ps5root"  bootc root (btrfs or xfs when the installer made it)
 ```
 
-The menu shows every root's entries and boots the default one after 8 s.
+Stage-1 boots the default entry at once, without a menu, as systemd-boot does.
+The menu comes for `psboot.menu=10` in cmdline.txt (10 s at every start),
+for the payload's "The boot menu on the TV" or `sudo systemctl reboot
+menu=10` (one start), and when an entry did not start.
+It shows every root's entries.
 Arrows or d-pad choose; Enter, cross or options boot; `e` or triangle edits
 the entry for one start; `c` or square opens psboot's command line; the
 last item reboots into the PS5 OS. A mouse or touchpad points and clicks. A
@@ -75,7 +79,9 @@ loader falls back to its built-in command line. In it:
   deployment's, which stays the same across updates; both are in
   `ps5boot-entries.txt` on the FAT) without a menu. An id that is gone
   boots the default entry.
-- `psboot.menu=` sets the menu's countdown in seconds; `0`: no menu.
+- `psboot.menu=` is how many seconds the menu waits before the default
+  entry boots. Without it there is no menu unless something fails; with
+  `0`, never.
 - `psboot.ps5.rollback=1` boots the root's previous deployment (the first
   entry that is not the default one and has not failed) without a menu;
   the payload's "previous deployment" sends it, for one start.
