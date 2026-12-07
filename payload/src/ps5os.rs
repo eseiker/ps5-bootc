@@ -276,34 +276,36 @@ pub fn m2_report() {
 }
 
 /// Whether PS5 OS shows the M.2 SSD's Linux side as Linux wrote it, for booting from its ESP: every /dev
-/// name, then what each node of the M.2 SSD (ssd1..9*, nvme*, nvd*) reads as. Opened read-only.
+/// name, then what each node of the M.2 SSD (ssd1..9*, then nvme*, nvd*) reads as. Opened read-only, each in a
+/// thread of its own: a read that never returns (as /dev/nvme1ns1's did) holds up only that node.
 fn m2_probe() {
     let mut names: Vec<String> = std::fs::read_dir("/dev")
         .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
     names.sort();
     log(&format!("M.2 probe: /dev has {}", names.join(" ")));
-    let m2 = |n: &str| {
-        n.starts_with("nvme")
-            || n.starts_with("nvd")
-            || n.starts_with("ssd") && matches!(n.as_bytes().get(3), Some(b'1'..=b'9'))
-    };
+    let ssd = |n: &str| n.starts_with("ssd") && matches!(n.as_bytes().get(3), Some(b'1'..=b'9'));
+    let raw = |n: &str| n.starts_with("nvme") || n.starts_with("nvd");
+    let nodes = names.iter().filter(|n| ssd(n)).chain(names.iter().filter(|n| raw(n)));
     let mut readable = vec![];
-    for name in names.iter().filter(|n| m2(n)) {
+    for name in nodes {
         let path = format!("/dev/{name}");
-        let f = match std::fs::File::open(&path) {
-            Ok(f) => f,
-            Err(e) => {
-                log(&format!("M.2 probe: {path}: {e}"));
-                continue;
-            }
-        };
-        let (size, sector) = disk_size(&f);
-        log(&format!("M.2 probe: {path}: {size:?} bytes, sectors of {sector:?}"));
-        let (ok, lines) = crate::m2probe::describe(&f);
-        lines.iter().for_each(|l| log(&format!("M.2 probe: {path}: {l}")));
-        if ok {
-            readable.push(path);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let p = path.clone();
+        std::thread::spawn(move || {
+            let say = |l: String| log(&format!("M.2 probe: {p}: {l}"));
+            let f = match std::fs::File::open(&p) {
+                Ok(f) => f,
+                Err(e) => return say(e.to_string()),
+            };
+            let (size, sector) = disk_size(&f);
+            say(format!("{size:?} bytes, sectors of {sector:?}"));
+            let _ = tx.send(crate::m2probe::describe(&f, &mut |l| say(l)));
+        });
+        match rx.recv_timeout(PROBE_WAIT) {
+            Ok(true) => readable.push(path),
+            Ok(false) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {}
+            Err(_) => log(&format!("M.2 probe: {path}: no answer after {} s", PROBE_WAIT.as_secs())),
         }
     }
     log(&match &readable[..] {
@@ -311,6 +313,9 @@ fn m2_probe() {
         r => format!("M.2 probe: Linux's partitions read as written on {}", r.join(" ")),
     });
 }
+
+/// How long one node's probe gets.
+const PROBE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// FreeBSD <sys/disk.h>: DIOCGMEDIASIZE and DIOCGSECTORSIZE of a disk device.
 fn disk_size(f: &std::fs::File) -> (Option<u64>, Option<u32>) {
