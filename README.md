@@ -191,7 +191,10 @@ Then in the `ps5-bootc` payload, Install Linux → M.2 SSD → "Keep the Linux
 on the M.2 SSD" puts the boot files from `ghcr.io/<owner>/ps5-boot` into
 `/data/ps5-linux/` (Advanced → "Folder without a USB drive" picks another
 under `/data`), where the loader looks when no USB drive has them, and the
-USB drive can come out.
+USB drive can come out. Linux cannot update those files: stage-1 started
+from them boots the newer one on the SSD's ESP instead (a few seconds more,
+until the payload puts new boot files in `/data`). `psboot.ps5.chain=0` in
+`cmdline.txt` keeps the one in `/data`, such as a test build.
 
 An SSD install of ext4 on ostree becomes btrfs on composefs in place with
 `sudo ps5-bootc-install migrate`, run from the USB drive: it shrinks the root
