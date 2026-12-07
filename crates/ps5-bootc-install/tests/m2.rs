@@ -2,6 +2,7 @@
 //! blank drive refused; install from the stand-in registry, with and without
 //! a FAT. Mounts, so: sudo, `cargo test -- --include-ignored`.
 
+use ps5_bootc_common::gpt::{self, crc32, le};
 use standin::*;
 use std::fs::{self, File};
 use std::os::unix::fs::FileExt;
@@ -15,21 +16,6 @@ fn run(w: &Work, env: &[(&str, &str)], args: &[&str]) -> bool {
     let out = Command::new(BIN).args(args).envs(env.iter().copied()).current_dir(&w.0).output().unwrap();
     eprint!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     out.status.success()
-}
-
-fn crc32(b: &[u8]) -> u32 {
-    let mut c = !0u32;
-    for &x in b {
-        c ^= x as u32;
-        for _ in 0..8 {
-            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
-        }
-    }
-    !c
-}
-
-fn le(b: &[u8], at: usize, n: usize) -> u64 {
-    b[at..at + n].iter().rev().fold(0, |a, &x| a << 8 | x as u64)
 }
 
 /// block/partitions/efi.c's checks with the PS5 patch, for nvme; partition 1's first and last LBA.
@@ -80,6 +66,8 @@ fn check_gpt(img: &Path) -> (u64, u64) {
     );
     assert!(s2 == e + 1 && e2 - s2 + 1 == 2048 * 1024 && (e2 + 1) % 2048 == 0 && e2 <= lastu && lastu - e2 < 2048);
     assert!(entries[256..].iter().all(|&b| b == 0));
+    // What stage-1's PS5 plugin reads.
+    assert_eq!(gpt::read_at(&f, gpt::PS5_HEADER_LBA, 512).map(|t| t.len()), Some(2));
     (s, e)
 }
 
