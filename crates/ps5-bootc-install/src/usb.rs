@@ -4,11 +4,10 @@ use crate::config::config;
 use crate::root::{Root, image_boot};
 use crate::target::{Target, fs_on, pending, unfinished};
 use crate::{BLKRRPART, Dev, Res, log, open, set_root_arg, sysfs, wait_for, with_mounted};
-use ps5_bootc_common::gpt::{self, crc32, le, put};
+use ps5_bootc_common::gpt;
 use ps5_bootc_common::root::{USB_FAT, USB_ROOT};
 use std::fs;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 struct Drive {
@@ -58,71 +57,23 @@ fn find() -> Res<Drive> {
 fn grow(s: &Drive) -> Res {
     let d = open(&s.disk, "", true)?;
     let ss = sysfs(&s.disk, "queue/logical_block_size").and_then(|v| v.parse().ok()).unwrap_or(512u64);
-    let read = |at: u64, n: u64| {
-        let mut b = vec![0; n as usize];
-        d.f.read_exact_at(&mut b, at).map(|_| b).map_err(|e| format!("{}: {e}", s.disk))
-    };
-    let mut h = read(ss, ss)?;
-    if &h[..8] != gpt::SIGNATURE {
-        return Err(format!("{} has no GPT", s.disk));
-    }
-    let (hsize, elba, num, esize) = (le(&h, 12, 4) as usize, le(&h, 72, 8), le(&h, 80, 4), le(&h, 84, 4));
-    if !(92..=ss as usize).contains(&hsize) || esize < 128 || num * esize > 1 << 20 {
-        return Err(format!("{}: unexpected GPT", s.disk));
-    }
-    let signed = |h: &[u8]| {
-        let mut h = h[..hsize].to_vec();
-        h[16..20].fill(0);
-        crc32(&h)
-    };
-    let mut e = read(elba * ss, num * esize)?;
-    // A table that is broken stays so: signing it again would make it pass for good.
-    if signed(&h) as u64 != le(&h, 16, 4) || crc32(&e) as u64 != le(&h, 88, 4) {
-        return Err(format!("{}: the GPT's checksums are wrong; not changing it", s.disk));
-    }
-    let name: Vec<u8> = USB_ROOT.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let entry = |i: u64| (i * esize) as usize;
-    let i = (0..num).find(|&i| {
-        e[entry(i) + 56..entry(i) + 128].starts_with(&name) && e[entry(i) + 56 + name.len()..][..2] == [0, 0]
-    });
-    let i = i.ok_or_else(|| format!("{}: no {USB_ROOT} entry", s.disk))?;
-    let (first, last) = (le(&e, entry(i) + 32, 8), le(&e, entry(i) + 40, 8));
+    // A table that is broken stays so: writing it again would make it pass for good.
+    let (mut l, mut parts) = gpt::read_layout(&d.f, 1, ss)
+        .ok_or_else(|| format!("{}: no GPT whose checksums are right; not changing it", s.disk))?;
+    let root =
+        parts.iter().position(|p| p.name == USB_ROOT).ok_or_else(|| format!("{}: no {USB_ROOT} entry", s.disk))?;
+    let (first, last) = (parts[root].first_lba, parts[root].last_lba);
     let alt = d.size / ss - 1;
-    let esec = (num * esize).div_ceil(ss);
-    let last_usable = alt - esec - 1;
+    let last_usable = alt - (l.entries as u64 * 128).div_ceil(ss) - 1;
     let align = (1 << 20) / ss;
     let end = (last_usable + 1) / align * align - 1;
-    let behind = (0..num)
-        .any(|j| j != i && e[entry(j)..entry(j) + 16].iter().any(|&b| b != 0) && le(&e, entry(j) + 32, 8) > first);
-    if behind || end <= last {
+    if parts.iter().any(|p| p.first_lba > first) || end <= last {
         return Ok(());
     }
     log(&format!("{}: {USB_ROOT} grows to the end of the drive ({} MiB)", s.disk, ((end - first + 1) * ss) >> 20));
-    put(&mut e, entry(i) + 40, end, 8);
-    let sign = |h: &mut Vec<u8>| {
-        let crc = signed(h);
-        put(h, 16, crc as u64, 4);
-    };
-    put(&mut h, 32, alt, 8);
-    put(&mut h, 48, last_usable, 8);
-    put(&mut h, 88, crc32(&e) as u64, 4);
-    sign(&mut h);
-    let mut b = h.clone();
-    put(&mut b, 24, alt, 8);
-    put(&mut b, 32, 1, 8);
-    put(&mut b, 72, alt - esec, 8);
-    sign(&mut b);
-    let mut mbr = read(0, 512)?;
-    put(&mut mbr, gpt::MBR_SECTORS, alt.min(u32::MAX as u64), 4);
-    let w = |buf: &[u8], at: u64| d.f.write_all_at(buf, at).map_err(|e| format!("{}: write: {e}", s.disk));
-    w(&e, (alt - esec) * ss)?;
-    w(&b, alt * ss)?;
-    w(&e, elba * ss)?;
-    w(&h, ss)?;
-    if mbr[gpt::MBR_TYPE] == gpt::MBR_PROTECTIVE {
-        w(&mbr, 0)?;
-    }
-    d.f.sync_all().map_err(|e| format!("{}: fsync: {e}", s.disk))?;
+    parts[root].last_lba = end;
+    (l.backup, l.last_usable) = (alt, last_usable);
+    gpt::write(&d.f, &l, &parts).map_err(|e| format!("{}: {e}", s.disk))?;
     if !d.block {
         return Ok(());
     }
@@ -200,6 +151,7 @@ impl Target for Usb {
 mod tests {
     use super::*;
     use std::io::Write;
+    use std::os::unix::fs::FileExt;
     use std::process::{Command, Stdio};
 
     fn sfdisk(img: &Path, args: &[&str], input: &str) -> String {
@@ -238,5 +190,48 @@ mod tests {
         // 300 MiB less 1 MiB for the backup GPT, from 4 MiB.
         assert!(dump.contains("start=        8192, size=      604160,"), "{dump}");
         assert!(dump.contains("last-lba: 614366"), "{dump}");
+    }
+
+    /// The drive's table grown is, byte for byte, what the writer before psboot's made of it (the CRC32s are that
+    /// one's), but for the old backup's header, which that one left where the drive used to end.
+    #[test]
+    fn grown_as_it_was_before() {
+        use ps5_bootc_common::gpt::{Entry, Layout, crc32};
+        let img = std::env::temp_dir().join(format!("ps5-grow-table-{}.img", std::process::id()));
+        let f = fs::File::options().read(true).write(true).create(true).truncate(true).open(&img).unwrap();
+        f.set_len(69 << 20).unwrap();
+        let part = |n: u32, kind: &str, first_lba, last_lba, name: &str, attrs| Entry {
+            n,
+            kind: kind.into(),
+            uuid: format!("01234567-89ab-4def-8123-4567890000{n:02x}"),
+            name: name.into(),
+            first_lba,
+            last_lba,
+            attrs,
+        };
+        let was = (69 << 20) / 512 - 1;
+        let l = Layout::new(512, 0, was, 128, "01234567-89ab-4def-8123-456789000000");
+        let root = part(1, gpt::LINUX_DATA, 8192, 139263, USB_ROOT, 1 << 60);
+        let fat = part(2, gpt::ESP, 2048, 8191, USB_FAT, 0);
+        gpt::write(&f, &l, &[root.clone(), fat.clone()]).unwrap();
+        f.set_len(300 << 20).unwrap();
+        let s = Drive { disk: img.to_string_lossy().into(), part: String::new(), fat: String::new() };
+        let read = |lba: u64, n: u64| {
+            let mut b = vec![0; (n * 512) as usize];
+            f.read_exact_at(&mut b, lba * 512).unwrap();
+            b
+        };
+        let alt = (300 << 20) / 512 - 1;
+        // The protective MBR, the primary header, its entries, the backup's entries, its header.
+        let crcs = || [(0, 1), (1, 1), (2, 32), (alt - 32, 32), (alt, 1)].map(|(at, n)| crc32(&read(at, n)));
+        for _ in 0..2 {
+            grow(&s).unwrap();
+            assert_eq!(crcs(), [0x20a8bab8, 0x36d77d28, 0x0a0acec8, 0x0a0acec8, 0xc76f5080]);
+        }
+        assert!(read(was, 1).iter().all(|&b| b == 0));
+        let grown = Layout { backup: alt, last_usable: 614366, ..l };
+        let parts = vec![Entry { last_lba: 612351, ..root }, fat];
+        assert_eq!(gpt::read_layout(&f, 1, 512), Some((grown, parts)));
+        let _ = fs::remove_file(&img);
     }
 }
