@@ -2,33 +2,29 @@ diff --git a/source/loader.c b/source/loader.c
 index 19de9b2..9be33d2 100644
 --- a/source/loader.c
 +++ b/source/loader.c
-@@ -175,6 +175,25 @@ void trim_newline(char *s) {
+@@ -175,6 +175,21 @@ void trim_newline(char *s) {
    }
  }
  
-+// ps5-bootc: the initrd beside bzImage, else the UKI where UEFI looks for one;
-+// the dumps go beside bzImage, not into EFI/BOOT.
++// ps5-bootc: the UKI where UEFI looks for one, beside bzImage, before any
++// initrd.img; the dumps go beside bzImage, not into EFI/BOOT.
 +static ssize_t beside_bzimage(const char *bzimage, char *found) {
-+  static const char *names[] = {"initrd.img", "EFI/BOOT/BOOTX64.EFI"};
 +  const char *slash = strrchr(bzimage, '/');
 +  struct stat st;
 +  if (!slash || strcmp(get_overridden_filename("initrd.img"), "initrd.img"))
 +    return -1;
-+  for (int i = 0; i < 2; i++) {
-+    snprintf(found, 256, "%.*s%s", (int)(slash + 1 - bzimage), bzimage,
-+             names[i]);
-+    if (stat(found, &st) == 0) {
-+      notify("File '%s' found beside bzImage\n", names[i]);
-+      return st.st_size;
-+    }
-+  }
-+  return -1;
++  snprintf(found, 256, "%.*sEFI/BOOT/BOOTX64.EFI", (int)(slash + 1 - bzimage),
++           bzimage);
++  if (stat(found, &st) < 0)
++    return -1;
++  notify("File 'EFI/BOOT/BOOTX64.EFI' found beside bzImage\n");
++  return st.st_size;
 +}
 +
  int fetch_linux(struct linux_info *info) {
    char bzimage_path[256];
    char initrd_path[256];
-@@ -208,7 +227,9 @@ int fetch_linux(struct linux_info *info) {
+@@ -208,7 +223,9 @@ int fetch_linux(struct linux_info *info) {
             bzimage_got);
    bzimage_size = bzimage_got;
  
@@ -39,7 +35,7 @@ index 19de9b2..9be33d2 100644
    if (initrd_size < 0) {
      notify("File initrd.img not found at default paths - Aborting\n");
      return -1;
-@@ -249,13 +270,13 @@ int fetch_linux(struct linux_info *info) {
+@@ -249,13 +266,13 @@ int fetch_linux(struct linux_info *info) {
      memset(ps5bootc_cpio, 0, sizeof(ps5bootc_cpio)); // Wi-Fi passphrases
    }
  
