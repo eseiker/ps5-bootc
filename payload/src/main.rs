@@ -18,7 +18,7 @@ mod ps5os;
 mod settings;
 
 use config::{LOG_BYTES, PORT, RETRY_WAIT, ROUTE_PROBE, TRIES, WORKERS};
-use ps5_bootc_registry as registry;
+use ps5_registry as registry;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -33,7 +33,27 @@ const VERSION: &str = match option_env!("PS5_BOOTC_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
-pub use registry::{ghcr, repo};
+/// owner/name on GitHub: PS5_BOOTC_REPO at build time (CI sets it, so a fork uses its own), else Cargo.toml's
+/// repository.
+pub fn repo() -> (String, String) {
+    let r =
+        option_env!("PS5_BOOTC_REPO").unwrap_or(env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://github.com/"));
+    let (owner, name) = r.split_once('/').unwrap_or((r, ""));
+    (owner.to_lowercase(), name.to_string())
+}
+
+/// ghcr.io/<owner>/ps5-<name>
+pub fn ghcr(name: &str) -> String {
+    format!("ghcr.io/{}/ps5-{name}", repo().0)
+}
+
+/// The installer's runtime, as boot files built with `digest` (their runtime.txt) take it; without one, the newest.
+pub fn runtime_with(digest: Option<&str>) -> String {
+    match digest.map(str::trim).filter(|d| !d.is_empty()) {
+        Some(d) => format!("{}@{d}", ghcr("install-runtime")),
+        None => format!("{}:latest", ghcr("install-runtime")),
+    }
+}
 
 /// A file on the GitHub Pages site, or under PS5_BOOTC_SITE.
 pub fn site(file: &str) -> String {

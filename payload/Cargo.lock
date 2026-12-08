@@ -286,8 +286,8 @@ name = "ps5-bootc"
 version = "0.2.43"
 dependencies = [
  "ps5",
- "ps5-bootc-common",
- "ps5-bootc-registry",
+ "ps5-platform",
+ "ps5-registry",
  "ps5-std-rt",
  "ruzstd",
  "serde",
@@ -300,29 +300,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "ps5-bootc-common"
+name = "ps5-platform"
 version = "0.1.0"
+source = "git+https://github.com/psboot-dev/psboot-ps5#d0be5fa66a6778edbdfda844a06fc041481493eb"
 dependencies = [
- "ps5-platform",
+ "psboot-blk",
 ]
 
 [[package]]
-name = "ps5-bootc-registry"
+name = "ps5-registry"
 version = "0.1.0"
+source = "git+https://github.com/psboot-dev/psboot-ps5#d0be5fa66a6778edbdfda844a06fc041481493eb"
 dependencies = [
- "ps5-bootc-common",
+ "ps5-platform",
  "ruzstd",
  "serde_json",
  "sha2",
  "ureq",
-]
-
-[[package]]
-name = "ps5-platform"
-version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot-ps5#ae0d52c08d5436bf66bb5efb0be1198aff4a2ef2"
-dependencies = [
- "psboot-blk",
 ]
 
 [[package]]
@@ -512,6 +506,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 [[package]]
 name = "standin"
 version = "0.1.0"
+source = "git+https://github.com/psboot-dev/psboot-ps5#d0be5fa66a6778edbdfda844a06fc041481493eb"
 dependencies = [
  "serde_json",
  "sha2",

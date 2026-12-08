@@ -1,17 +1,17 @@
 //! An M.2 SSD install of ext4 on ostree to btrfs on composefs, in place:
 //! btrfs-convert, an ESP after the root, the image installed beside the old
 //! install, whose /var and changes to /etc come along. The old install stays
-//! in /ps5-ostree, ext4's copy in ext2_saved, until `--finish`.
-use crate::bootc::{self, inside, inside_code};
-use crate::m2::{self, disk_path, layout, open_disk, part};
-use crate::root::Root;
-use crate::{Res, ask, log, out, run, wait_for, with_mounted, with_mounted_as};
-use ps5_bootc_common::backend::Backend;
-use ps5_bootc_common::filesystem::{BTRFS, EXT4};
-use ps5_bootc_common::origin::image_ref;
-use ps5_bootc_common::probe::probe;
-use ps5_bootc_common::root::{M2_ESP, M2_ROOT};
-use ps5_bootc_common::{dev_name, gpt, part_path};
+//! in /ps5-ostree, ext4's copy in ext2_saved, until `--finish`. Runs in the runtime, which has the tools.
+use crate::bootc::{self, Install, live};
+use ps5_install::m2::{self, disk_path, layout, open_disk, part};
+use ps5_install::runtime::TARGET;
+use ps5_install::{Res, ask, log, ok, out, run, wait_for, with_mounted, with_mounted_as};
+use ps5_platform::backend::Backend;
+use ps5_platform::filesystem::{BTRFS, EXT4};
+use ps5_platform::origin::image_ref;
+use ps5_platform::probe::probe;
+use ps5_platform::root::{M2_ESP, M2_ROOT};
+use ps5_platform::{dev_name, gpt, part_path};
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -217,7 +217,7 @@ struct BlkpgArg {
 /// (a test's loop disk) cannot read it, so BLKPG tells them.
 fn kernel_parts(parts: &[(u32, u64, u64)]) -> Res {
     let disk = disk_path()?;
-    crate::ok("udevadm", &["settle", "--timeout=10"]);
+    ok("udevadm", &["settle", "--timeout=10"]);
     let name = dev_name(&disk).ok_or_else(|| format!("{disk}: no such device"))?;
     let now = |n: u32| -> Option<(u64, u64)> {
         let p = part_path(&format!("/sys/class/block/{name}"), n);
@@ -261,7 +261,7 @@ fn kernel_parts(parts: &[(u32, u64, u64)]) -> Res {
     Ok(())
 }
 
-pub fn start(image: Option<&str>, yes: bool, r: &Root) -> Res {
+pub fn start(image: Option<&str>, yes: bool) -> Res {
     let disk = disk_path()?;
     let (d, last_lba) = open_disk(false)?;
     drop(d);
@@ -274,12 +274,11 @@ pub fn start(image: Option<&str>, yes: bool, r: &Root) -> Res {
     let has_esp = table.iter().any(|e| e.n == 2 && e.kind == gpt::ESP && e.name == M2_ESP);
     let (start, end, esp_end) = layout(last_lba);
     if p1.first_lba != start || (!has_esp && p1.last_lba < end) || table.iter().any(|e| e.n > 2) {
-        return Err(format!("{disk}'s partitions are not as ps5-bootc-install init makes them"));
+        return Err(format!("{disk}'s partitions are not as ps5-install init makes them"));
     }
     let (root, esp) = (part(1)?, part(2)?);
     let btrfs = is_btrfs(&root);
-    let label = probe(Path::new(&root)).map(|f| f.label).filter(|l| !l.is_empty()).unwrap_or(r.label.clone());
-    let r = Root::new(&BTRFS, &label, Backend::Composefs, Some(r.runtime.clone()))?;
+    let label = probe(Path::new(&root)).map(|f| f.label).filter(|l| !l.is_empty()).unwrap_or(M2_ROOT.into());
 
     if !btrfs {
         if probe(Path::new(&root)).is_none_or(|f| f.kind != EXT4.name) {
@@ -306,24 +305,23 @@ pub fn start(image: Option<&str>, yes: bool, r: &Root) -> Res {
             ),
             "MIGRATE",
         )?;
-        return bootc::with_runtime(&r.runtime, |rt| {
-            if !has_esp {
-                let sectors = end - start + 1;
-                inside_code(rt, "e2fsck", &["-f", "-y", &root])?;
-                inside(rt, "e2fsck", &["-f", "-n", &root])?;
-                log(&format!("shrinking {root}'s ext4 to {} MiB", sectors >> 11));
-                inside(rt, "resize2fs", &[&root, &format!("{}K", sectors / 2)])?;
-                let (d, _) = open_disk(true)?;
-                log(&format!("adding {esp}, the ESP"));
-                m2::add_esp(&d.f, last_lba, m2::guid()?).map_err(|e| format!("{disk}: {e}"))?;
-                drop(d);
-            }
-            kernel_parts(&[(1, start, end), (2, end + 1, esp_end)])?;
-            log(&format!("converting {root} to btrfs; ext4's copy stays in {SAVED} until --finish"));
-            inside(rt, "btrfs-convert", &["-L", &root])?;
-            crate::ok("udevadm", &["settle", "--timeout=10"]);
-            migrate(rt, Some(&image), &root, &esp, &r)
-        });
+        if !has_esp {
+            let sectors = end - start + 1;
+            // Whatever it fixes: the check after it must find nothing.
+            let _ = live("e2fsck", &["-f", "-y", &root]);
+            live("e2fsck", &["-f", "-n", &root])?;
+            log(&format!("shrinking {root}'s ext4 to {} MiB", sectors >> 11));
+            live("resize2fs", &[&root, &format!("{}K", sectors / 2)])?;
+            let (d, _) = open_disk(true)?;
+            log(&format!("adding {esp}, the ESP"));
+            m2::add_esp(&d.f, last_lba, m2::guid()?).map_err(|e| format!("{disk}: {e}"))?;
+            drop(d);
+        }
+        kernel_parts(&[(1, start, end), (2, end + 1, esp_end)])?;
+        log(&format!("converting {root} to btrfs; ext4's copy stays in {SAVED} until --finish"));
+        live("btrfs-convert", &["-L", &root])?;
+        ok("udevadm", &["settle", "--timeout=10"]);
+        return migrate(Some(&image), &root, &esp, &label);
     }
 
     if !has_esp {
@@ -332,17 +330,18 @@ pub fn start(image: Option<&str>, yes: bool, r: &Root) -> Res {
     kernel_parts(&[(1, start, end), (2, end + 1, esp_end)])?;
     log(&format!("{root} is btrfs already: going on from where the last run stopped"));
     ask(yes, &format!("This installs on composefs beside the old install on {root}."), "MIGRATE")?;
-    bootc::with_runtime(&r.runtime, |rt| migrate(rt, image, &root, &esp, &r))
+    migrate(image, &root, &esp, &label)
 }
 
-/// The steps after btrfs-convert, in the runtime rt; each skipped when done.
-fn migrate(rt: &Path, image: Option<&str>, root: &str, esp: &str, r: &Root) -> Res {
-    let t = bootc::mount_target(rt, root, &BTRFS)?;
+/// The steps after btrfs-convert; each skipped when done.
+fn migrate(image: Option<&str>, root: &str, esp: &str, label: &str) -> Res {
+    bootc::mount_target(root, &BTRFS)?;
+    let t = Path::new(TARGET);
     let old_root = t.join(OLD);
     if !old_root.exists() {
-        mutable(&t)?;
+        mutable(t)?;
         fs::create_dir(&old_root).map_err(err(&old_root))?;
-        for e in new_entries(&t)?.into_iter().filter(|e| *e != old_root) {
+        for e in new_entries(t)?.into_iter().filter(|e| *e != old_root) {
             let to = old_root.join(e.file_name().unwrap());
             fs::rename(&e, &to).map_err(err(&e))?;
         }
@@ -351,24 +350,33 @@ fn migrate(rt: &Path, image: Option<&str>, root: &str, esp: &str, r: &Root) -> R
     let old = old_install(&old_root)?;
     let image = image.map(str::to_string).or(old.image.clone()).ok_or("name the image to install")?;
 
-    if deployment(&t).is_none_or(|d| !d.join("etc").is_dir()) {
+    if deployment(t).is_none_or(|d| !d.join("etc").is_dir()) {
         // A run that stopped in bootc install: start that over.
-        for e in new_entries(&t)? {
+        for e in new_entries(t)? {
             remove(&e)?;
         }
-        bootc::mkfs_esp(rt, esp)?;
+        bootc::mkfs_esp(esp)?;
         // bootc wants an empty root: directories that are mount points pass.
         let hide: Vec<PathBuf> = [OLD, SAVED].iter().map(|n| t.join(n)).filter(|p| p.is_dir()).collect();
         for h in &hide {
             run("mount", &["-t", "tmpfs", "-o", "size=1M,mode=0700", "tmpfs", &h.to_string_lossy()], 0)?;
         }
-        let d = bootc::deploy(rt, &image, root, r, |_| Ok(()));
+        let i = Install {
+            image: &image,
+            part: root,
+            esp: Some(esp),
+            fs: &BTRFS,
+            backend: Backend::Composefs,
+            label,
+            args: &[],
+        };
+        let d = bootc::deploy(&i);
         for h in &hide {
             let _ = Command::new("umount").arg(h).status();
         }
         d?;
     }
-    let dep = deployment(&t).ok_or("bootc made no deployment")?;
+    let dep = deployment(t).ok_or("bootc made no deployment")?;
 
     let od = old_root.join(&old.deploy);
     carry_etc(&od.join("etc"), &od.join("usr/etc"), &dep.join("etc"))?;
@@ -386,8 +394,8 @@ fn migrate(rt: &Path, image: Option<&str>, root: &str, esp: &str, r: &Root) -> R
     }
     unsafe { libc::sync() };
     log("done: run the payload's \"Keep the Linux on the M.2 SSD\" in PS5 OS, then start Linux without the USB drive");
-    log("when it works, run: sudo ps5-bootc-install migrate --finish");
-    log("if it does not, start from the USB drive and run: sudo ps5-bootc-install migrate --rollback");
+    log("when it works, run: sudo ps5-install method migrate --finish");
+    log("if it does not, start from the USB drive and run: sudo ps5-install method migrate --rollback");
     Ok(())
 }
 

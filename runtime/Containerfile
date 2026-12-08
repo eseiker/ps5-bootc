@@ -1,0 +1,19 @@
+# ps5-bootc's runtime for ps5-install: its method (crates/ps5-bootc-method) runs mkfs and bootc install for btrfs
+# and xfs roots and the composefs backend, and the M.2 SSD's migration. Built from the repository's root.
+FROM docker.io/library/rust:1.100.1-alpine3.24 AS method
+# clang: ring, under rustls, has C in it.
+RUN apk add --no-cache clang musl-dev
+COPY Cargo.toml Cargo.lock /src/
+COPY crates /src/crates
+RUN cargo build --quiet --release --locked --manifest-path /src/Cargo.toml -p ps5-bootc-method --target-dir /tmp/t && \
+    cp /tmp/t/release/ps5-bootc-method /method
+
+FROM quay.io/fedora/fedora-minimal:45
+# bootctl puts the image's systemd-boot on the ESP for the composefs backend; mkfs.vfat makes the M.2 SSD's.
+# e2fsprogs and btrfs-progs: the migration's resize2fs and btrfs-convert.
+RUN dnf -y install --setopt=install_weak_deps=False bootc selinux-policy-targeted \
+        btrfs-progs xfsprogs e2fsprogs dosfstools util-linux /usr/bin/bootctl && \
+    dnf clean all && rm -rf /var/cache/* /var/log/* /usr/share/doc /usr/share/man /usr/share/locale
+# bootc reads ostree's settings from where it runs: Fedora's bootc images'.
+COPY runtime/prepare-root.conf /usr/lib/ostree/prepare-root.conf
+COPY --from=method /method /usr/libexec/ps5-install/method

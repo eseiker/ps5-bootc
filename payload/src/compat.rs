@@ -1,5 +1,5 @@
 //! What boot files and loaders from before need. Each says when it can go.
-use ps5_bootc_common::cmdline;
+use ps5_platform::cmdline;
 
 /// `key=value` for this start also as `ps5boot.<key>`, the only spelling a stage-1 from before psboot reads.
 /// Goes when no ps5-boot from before the psboot.<key> rename is in use.

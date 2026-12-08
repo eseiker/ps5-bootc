@@ -1,11 +1,11 @@
 #!/bin/bash
-# ps5-bootc-install install on a loop disk, through the runtime from ghcr.io:
+# ps5-install install on a loop disk, through the runtime from ghcr.io:
 # ostree: btrfs on ostree. composefs: ext4 on composefs to an M.2 SSD's
 # layout, whose entries go to init's ESP; the image needs systemd-boot.
 # migrate: an M.2 SSD's ext4 on ostree without the ESP to btrfs on composefs,
 # back, again, and finished.
 # With PS5BOOT_TESTS=<ps5boot's test binary>, ostree also counts a boot on the installed disk.
-# Usage: sudo env PS5_BOOTC_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-bootc-install> ostree|composefs|migrate <image>
+# Usage: sudo env PS5_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-install> ostree|composefs|migrate <image>
 set -euo pipefail
 BIN="$(realpath "$1")"
 BACKEND="$2"
@@ -32,7 +32,7 @@ disk() {
 mkdir "$W/m"
 if [ "$BACKEND" = ostree ]; then
     disk $'label: gpt\ntype=linux, name=ps5root-m2'
-    PS5_BOOTC_INSTALL_PART="${LOOP}p1" PS5_BOOTC_INSTALL_EFI=none "$BIN" install --filesystem btrfs --label ps5btrfs --yes "$IMAGE"
+    PS5_INSTALL_PART="${LOOP}p1" PS5_INSTALL_EFI=none "$BIN" install --filesystem btrfs --label ps5btrfs --yes "$IMAGE"
     [ "$(blkid -o value -s TYPE "${LOOP}p1")" = btrfs ]
     [ "$(blkid -o value -s LABEL "${LOOP}p1")" = ps5btrfs ]
     mount "${LOOP}p1" "$W/m"
@@ -75,12 +75,12 @@ fi
 truncate -s 40G "$W/disk.img"
 printf 'PS5 OS' | dd of="$W/disk.img" conv=notrunc status=none
 LOOP="$(losetup -P --show -f "$W/disk.img")"
-export PS5_BOOTC_INSTALL_DISK="$LOOP"
+export PS5_INSTALL_DISK="$LOOP"
 lba() { sed -nE "s/.*partition $1: LBA ([0-9]+)\.\.([0-9]+) .*/\1 \2/p" <<<"$parts"; }
 
 if [ "$BACKEND" = migrate ]; then
     # init as it was before the ESP: the root to the end.
-    parts="$(PS5_BOOTC_INSTALL_ESP=0 "$BIN" init --yes)"
+    parts="$(PS5_INSTALL_ESP=0 "$BIN" init --yes)"
     echo "$parts"
     udevadm settle 2>/dev/null || sleep 1
     read -r first _ < <(lba 1)
@@ -122,16 +122,16 @@ if [ "$BACKEND" = migrate ]; then
         grep -Eq '^options .*composefs(\.digest)?=' <<<"$entry"
         umount "$W/m"
     }
-    "$BIN" migrate --yes
+    "$BIN" method migrate --yes
     check
-    "$BIN" migrate --rollback --yes
+    "$BIN" method migrate --rollback --yes
     mount "${LOOP}p1" "$W/m"
     [ -d "$W/m/ostree/deploy/default/var/home/ps5test" ] && [ ! -e "$W/m/state" ] && [ ! -e "$W/m/ps5-ostree" ]
     umount "$W/m"
     # Again, from btrfs on: what a run that stopped after btrfs-convert does.
-    "$BIN" migrate --yes
+    "$BIN" method migrate --yes
     check
-    "$BIN" migrate --finish --yes
+    "$BIN" method migrate --finish --yes
     mount "${LOOP}p1" "$W/m"
     [ ! -e "$W/m/ps5-ostree" ] && [ ! -e "$W/m/ext2_saved" ]
     [ "$(cat "$W/m/state/os/default/var/home/ps5test/file")" = kept ]
@@ -152,7 +152,7 @@ done
 udevadm settle 2>/dev/null || sleep 1
 [ -z "$(blkid -p -o value -s PTTYPE "$LOOP")" ]
 "$BIN" udev "$(basename "$LOOP")p2" | tee /dev/stderr | grep -qx 'ID_PART_ENTRY_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
-PS5_BOOTC_INSTALL_EFI=none "$BIN" install --backend composefs --label ps5cfs --yes "$IMAGE"
+PS5_INSTALL_EFI=none "$BIN" install --backend composefs --label ps5cfs --yes "$IMAGE"
 [ "$(blkid -o value -s TYPE "${LOOP}p1")" = ext4 ]
 [ "$(blkid -o value -s LABEL "${LOOP}p1")" = ps5cfs ]
 [ "$(blkid -o value -s TYPE "${LOOP}p2")" = vfat ]

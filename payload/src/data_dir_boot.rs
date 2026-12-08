@@ -2,8 +2,8 @@
 use crate::config::{ART_INSTALL, ART_RUNTIME, ART_SHIM, ART_UKI};
 use crate::settings::{self, conf, data_dir, data_dir_str, install_conf, with_label, with_root};
 use crate::{disk, log, registry};
-use ps5_bootc_common::conf::{INSTALL, get};
-use ps5_bootc_common::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, INSTALL_IMG, SHIM, UKI, write_boot_files};
+use ps5_platform::conf::{INSTALL, get};
+use ps5_platform::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, INSTALL_IMG, SHIM, UKI, write_boot_files};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -13,7 +13,7 @@ fn write(name: &str, parts: &[&[u8]]) -> Result<(), String> {
 
 pub fn write_in(dir: &Path, name: &str, parts: &[&[u8]]) -> Result<(), String> {
     let dst = dir.join(name);
-    ps5_bootc_common::replace(&dst, &parts.concat()).map_err(|e| format!("{}: {e}", dst.display()))
+    ps5_platform::replace(&dst, &parts.concat()).map_err(|e| format!("{}: {e}", dst.display()))
 }
 
 pub fn cpio(name: &str, data: &[u8]) -> Vec<u8> {
@@ -46,7 +46,7 @@ pub fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
 /// What the installer in `files` runs bootc install in: runtime.txt has the digest it was built with. Boot files
 /// from before that ask for the newest.
 pub fn runtime(files: &HashMap<String, Vec<u8>>) -> String {
-    registry::runtime_with(files.get(ART_RUNTIME).map(|d| String::from_utf8_lossy(d)).as_deref())
+    crate::runtime_with(files.get(ART_RUNTIME).map(|d| String::from_utf8_lossy(d)).as_deref())
 }
 
 /// Where the EFI binary `b` ends, as uboot-shim finds it: its last section or its signature, the headers in its

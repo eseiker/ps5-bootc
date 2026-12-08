@@ -3,11 +3,11 @@
 use crate::config::{USB_DIRS, USB_DISKS, USB_PARTITIONS};
 use crate::registry::{Blob, Image, partition, write_partition};
 use crate::{log, sys};
-use ps5_bootc_common::backend::Backend;
-use ps5_bootc_common::filesystem::{EXT4, Filesystem, is_disk_image};
-use ps5_bootc_common::probe::{PROBE, fs_in, probe};
-use ps5_bootc_common::root::{Disks, PENDING, USB_ROOT};
-use ps5_bootc_common::{cmdline, entries};
+use ps5_platform::backend::Backend;
+use ps5_platform::filesystem::{EXT4, Filesystem, is_disk_image};
+use ps5_platform::probe::{PROBE, fs_in, probe};
+use ps5_platform::root::{Disks, PENDING, USB_ROOT};
+use ps5_platform::{cmdline, entries};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::FileExt;
@@ -185,7 +185,7 @@ fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), Str
     let dir = fat_dir().ok_or("the USB drive's FAT partition is not mounted")?;
     let files = crate::data_dir_boot::boot_files("")?;
     crate::registry::find_layer(&crate::data_dir_boot::runtime(&files))?;
-    let cmdline = std::fs::read_to_string(dir.join(ps5_bootc_common::CMDLINE_TXT)).unwrap_or_default();
+    let cmdline = std::fs::read_to_string(dir.join(ps5_platform::CMDLINE_TXT)).unwrap_or_default();
     if let Some(r) = cmdline::get(&cmdline, cmdline::ROOT).filter(|r| *r != format!("LABEL={USB_ROOT}")) {
         log(&format!(
             "cmdline.txt has {}={r}: after the install, Linux starts from there, not from the USB drive",
@@ -196,7 +196,7 @@ fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), Str
     let settings =
         crate::settings::installer(&format!("image={image}\nfilesystem={fs}\nbackend={backend}\ntarget=usb\n"));
     let installer = crate::data_dir_boot::installer(&files, settings.as_bytes());
-    ps5_bootc_common::write_boot_files(&dir, &files[crate::config::ART_SHIM], &installer)
+    ps5_platform::write_boot_files(&dir, &files[crate::config::ART_SHIM], &installer)
         .map_err(|e| format!("{}: {e}", dir.display()))?;
     let f = open_rw(root)?;
     let mut head = PENDING.to_vec();

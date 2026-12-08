@@ -1,7 +1,7 @@
 //! The ways the payload installs or starts Linux: each a request of the page, run as a job.
 use crate::loader::{self, Source};
 use crate::{Job, compat, data_dir_boot, disk, images};
-use ps5_bootc_common::{arg, cmdline};
+use ps5_platform::{arg, cmdline};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 

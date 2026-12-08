@@ -12,6 +12,7 @@ on:
       - "kernel/**"
       - "stage1/**"
       - "crates/**"
+      - "runtime/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/kernel.yml"
@@ -98,7 +99,7 @@ jobs:
           # boot.yml runs after this: until it has built them the installer takes the newest, and the run
           # that finds them built is another build (the inputs differ by "pinned").
           # shellcheck disable=SC2046 # one path per word
-          runtime="ghcr.io/$owner/ps5-install-runtime:src-$(cat $(find stage1/installer/runtime -type f | sort) | sha256sum | cut -c1-12)"
+          runtime="ghcr.io/$owner/ps5-install-runtime:src-$(cat $(find runtime crates Cargo.toml Cargo.lock -type f | sort) | sha256sum | cut -c1-12)"
           pinned=
           if skopeo inspect --raw "docker://$runtime" > runtime.json 2>/dev/null; then
             pinned=pinned

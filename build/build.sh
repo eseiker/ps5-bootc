@@ -118,9 +118,9 @@ for u in system/bootloader-update system/greenboot-healthcheck \
 done
 
 [ -x /usr/libexec/ps5/ps5boot ] || { echo "no /usr/libexec/ps5/ps5boot" >&2; exit 1; }
-command -v ps5-bootc-install >/dev/null || { echo "no ps5-bootc-install" >&2; exit 1; }
+command -v ps5-install >/dev/null || { echo "no ps5-install" >&2; exit 1; }
 for c in e2fsck tune2fs resize2fs mount umount; do
-    command -v "$c" >/dev/null || { echo "ps5-bootc-install needs $c" >&2; exit 1; }
+    command -v "$c" >/dev/null || { echo "ps5-install needs $c" >&2; exit 1; }
 done
 
 # dracut silently skips the dangling /root link (/var/roothome).
