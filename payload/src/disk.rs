@@ -106,7 +106,7 @@ fn open_rw(root: &Root) -> Result<File, String> {
 
 /// The folder on a USB drive the loader boots from: the first with a kernel, in its order.
 pub fn fat_dir() -> Option<PathBuf> {
-    USB_DIRS.iter().map(|d| sys(d)).find(|d| crate::databoot::has_boot_files(d))
+    USB_DIRS.iter().map(|d| sys(d)).find(|d| crate::data_dir_boot::has_boot_files(d))
 }
 
 /// Stage-1's list of every root's boot entries, as of the last start of Linux with the USB drive in.
@@ -183,8 +183,8 @@ fn write_image(root: &Root, image: &str, blob: &Blob) -> Result<(), String> {
 /// PS5 OS cannot make these: the installer in stage-1 does, at the next start.
 fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), String> {
     let dir = fat_dir().ok_or("the USB drive's FAT partition is not mounted")?;
-    let files = crate::databoot::boot_files("")?;
-    crate::registry::find_layer(&crate::databoot::runtime(&files))?;
+    let files = crate::data_dir_boot::boot_files("")?;
+    crate::registry::find_layer(&crate::data_dir_boot::runtime(&files))?;
     let cmdline = std::fs::read_to_string(dir.join(ps5_bootc_common::CMDLINE_TXT)).unwrap_or_default();
     if let Some(r) = cmdline::get(&cmdline, cmdline::ROOT).filter(|r| *r != format!("LABEL={USB_ROOT}")) {
         log(&format!(
@@ -195,7 +195,7 @@ fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), Str
     let backend = if backend.is_empty() { "ostree" } else { backend };
     let settings =
         crate::settings::installer(&format!("image={image}\nfilesystem={fs}\nbackend={backend}\ntarget=usb\n"));
-    let installer = crate::databoot::installer(&files, settings.as_bytes());
+    let installer = crate::data_dir_boot::installer(&files, settings.as_bytes());
     ps5_bootc_common::write_boot_files(&dir, &files[crate::config::ART_SHIM], &installer)
         .map_err(|e| format!("{}: {e}", dir.display()))?;
     let f = open_rw(root)?;

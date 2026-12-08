@@ -1,7 +1,9 @@
 //! The page and its JSON API.
 use crate::config::{MAX_BODY, STACK, WRONG_TOKEN_WAIT};
 use crate::method::{self, InstallMethod};
-use crate::{Job, SSID, STATE, VERSION, databoot, disk, ghcr, images, local_ip, log, port, settings, toast, uptime};
+use crate::{
+    Job, SSID, STATE, VERSION, data_dir_boot, disk, ghcr, images, local_ip, log, port, settings, toast, uptime,
+};
 use ps5_bootc_common::{cmdline, conf};
 use ps5_bootc_registry::CANCEL;
 use serde::Deserialize;
@@ -147,7 +149,7 @@ pub fn handle(mut req: Request) {
             Err(e) => json_reply(400, json!({ "error": e })),
         }),
         (Method::Post, "/api/reinstall") => install::<method::Reinstall>(&mut req),
-        (Method::Post, "/api/data-boot") => install::<method::DataBoot>(&mut req),
+        (Method::Post, "/api/data-dir-boot") => install::<method::DataDirBoot>(&mut req),
         (Method::Post, "/api/boot-files") => install::<method::BootFiles>(&mut req),
         (Method::Post, "/api/linux") => install::<method::Linux>(&mut req),
         (Method::Post, "/api/cancel") => cancel(),
@@ -183,7 +185,7 @@ fn cancel() -> Resp {
 
 fn file_path(name: &str) -> Option<PathBuf> {
     match name {
-        "data/cmdline.txt" => Some(settings::data_dir().join(ps5_bootc_common::CMDLINE_TXT)),
+        "data_dir/cmdline.txt" => Some(settings::data_dir().join(ps5_bootc_common::CMDLINE_TXT)),
         "usb/cmdline.txt" => disk::fat_dir().map(|d| d.join(ps5_bootc_common::CMDLINE_TXT)),
         _ => None,
     }
@@ -195,7 +197,7 @@ fn save_file(name: &str, text: &str) -> Resp {
     };
     let text = match name {
         // Without a USB drive the root is on the M.2 SSD.
-        "data/cmdline.txt" => settings::with_root(text),
+        "data_dir/cmdline.txt" => settings::with_root(text),
         _ => format!("{}\n", cmdline::one_line(text)),
     };
     match ps5_bootc_common::replace(&path, text.as_bytes()) {
@@ -229,12 +231,12 @@ fn status(from_ps5: bool) -> Value {
         "usb": usb.as_ref().ok(),
         "usb_error": usb.err(),
         "fat": disk::fat_dir(),
-        "data": data,
-        "data_boot": databoot::has_boot_files(&settings::data_dir()),
+        "data_dir_files": data,
+        "data_dir_boot": data_dir_boot::has_boot_files(&settings::data_dir()),
         "data_dir": settings::data_dir_str(),
         "default_cmdline": ps5_bootc_common::DEFAULT_CMDLINE,
         "entries": entries,
-        "installer": databoot::has_installer(),
+        "installer": data_dir_boot::has_installer(),
         "install": {
             "image": conf::get(&conf, "image"),
             "boot": conf::get(&conf, "boot"),

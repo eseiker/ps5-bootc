@@ -5,7 +5,7 @@ use ps5_std_rt as _;
 mod api;
 mod compat;
 mod config;
-mod databoot;
+mod data_dir_boot;
 mod disk;
 mod ext4;
 mod handoff;
@@ -79,7 +79,7 @@ impl Log {
 #[serde(rename_all = "kebab-case")]
 enum Job {
     Reinstall,
-    DataBoot,
+    DataDirBoot,
     BootFiles,
     Linux,
 }
@@ -88,7 +88,7 @@ impl std::fmt::Display for Job {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(match self {
             Job::Reinstall => "reinstall",
-            Job::DataBoot => "data-boot",
+            Job::DataDirBoot => "data-dir-boot",
             Job::BootFiles => "boot-files",
             Job::Linux => "linux",
         })
@@ -153,8 +153,8 @@ fn main() {
     });
     std::thread::spawn(ps5os::m2_report);
     std::thread::spawn(|| {
-        if databoot::behind() {
-            api::start(Job::BootFiles, databoot::follow);
+        if data_dir_boot::behind() {
+            api::start(Job::BootFiles, data_dir_boot::follow);
         }
     });
     let server = std::sync::Arc::new(server);

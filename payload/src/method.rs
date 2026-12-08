@@ -1,6 +1,6 @@
 //! The ways the payload installs or starts Linux: each a request of the page, run as a job.
 use crate::loader::{self, Source};
-use crate::{Job, compat, databoot, disk, images};
+use crate::{Job, compat, data_dir_boot, disk, images};
 use ps5_bootc_common::{arg, cmdline};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -46,14 +46,14 @@ impl InstallMethod for Reinstall {
 /// Boot files in /data: the M.2 SSD's installer, or the kernel and stage-1 that keep the Linux on it.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
-pub struct DataBoot {
+pub struct DataDirBoot {
     install: bool,
     /// The user was told that the installer erases the M.2 SSD, games and apps too.
     erase_ok: bool,
 }
 
-impl InstallMethod for DataBoot {
-    const JOB: Job = Job::DataBoot;
+impl InstallMethod for DataDirBoot {
+    const JOB: Job = Job::DataDirBoot;
 
     fn check(&self) -> Result<(), String> {
         match self.install && !self.erase_ok {
@@ -63,7 +63,7 @@ impl InstallMethod for DataBoot {
     }
 
     fn run(self) -> Result<(), String> {
-        databoot::run(if self.install { databoot::M2::Install } else { databoot::M2::Keep })
+        data_dir_boot::run(if self.install { data_dir_boot::M2::Install } else { data_dir_boot::M2::Keep })
     }
 }
 
@@ -79,7 +79,7 @@ impl InstallMethod for BootFiles {
     const JOB: Job = Job::BootFiles;
 
     fn run(self) -> Result<(), String> {
-        databoot::update(&self.reference)
+        data_dir_boot::update(&self.reference)
     }
 }
 

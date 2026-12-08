@@ -1,7 +1,7 @@
 //! Start Linux: ps5-linux-loader, sent to the ELF loader, then what Linux starts with, on the same connection.
 use crate::config::{ELF_LOADER, RETRY_WAIT, TRIES};
 use crate::settings::data_dir;
-use crate::{databoot, disk, handoff, log, ps5os, registry, site};
+use crate::{data_dir_boot, disk, handoff, log, ps5os, registry, site};
 use ps5_bootc_common::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, DEFAULT_VRAM, INITRD, SHIM, UKI, VRAM_TXT, arg};
 use serde::Deserialize;
 use sha2::Digest;
@@ -15,13 +15,13 @@ const LOADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps5-linux-loader
 
 /// Where the boot files come from for one start: in the loader's order (a USB drive's first), or as picked.
 #[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Source {
     #[default]
     #[serde(rename = "")]
     Order,
     Usb,
-    Data,
+    DataDir,
 }
 
 impl Source {
@@ -30,7 +30,7 @@ impl Source {
         let name = match self {
             Source::Order => return None,
             Source::Usb => "usb",
-            Source::Data => "data",
+            Source::DataDir => "data_dir",
         };
         Some(format!("{}={name}", arg::FROM))
     }
@@ -182,7 +182,7 @@ fn elf_loader() -> Result<TcpStream, String> {
 
 /// Starts Linux with `once` after the kernel arguments, from the boot files `source` picks.
 pub fn start(once: &str, source: Source) -> Result<(), String> {
-    if let Err(e) = databoot::refresh_settings() {
+    if let Err(e) = data_dir_boot::refresh_settings() {
         log(&format!("installer settings left as they were: {e}"));
     }
     let elf = loader()?;
@@ -190,9 +190,9 @@ pub fn start(once: &str, source: Source) -> Result<(), String> {
     if !once.is_empty() {
         log(&format!("for this start: {once}"));
     }
-    let (boot, from_data) = match (source, disk::fat_dir()) {
+    let (boot, from_data_dir) = match (source, disk::fat_dir()) {
         (Source::Usb, None) => return Err("no USB drive with boot files".into()),
-        (Source::Data, _) | (_, None) => (data_dir(), true),
+        (Source::DataDir, _) | (_, None) => (data_dir(), true),
         (_, Some(d)) => (d, false),
     };
     ps5os::dump(&boot);
@@ -201,7 +201,7 @@ pub fn start(once: &str, source: Source) -> Result<(), String> {
         let _ = std::fs::remove_file(dir.join(handoff::BT_SYNC));
     }
     // The pairings' keys and the Wi-Fi passphrases are in the archive.
-    let cpio = Zeroizing::new(handoff::archive(&boot, from_data));
+    let cpio = Zeroizing::new(handoff::archive(&boot, from_data_dir));
     let handoff = Handoff::new(&boot, &cpio, once)?;
     drop(cpio);
     let mut sock = elf_loader()?;

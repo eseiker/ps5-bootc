@@ -314,7 +314,7 @@ fn a_post_from_another_address_needs_the_token() {
     assert_eq!(p.code("POST", "cancel", &format!("{host}Authorization: Bearer {token}\r\n")), 200);
 
     eprintln!("=== what the page reads, too ===");
-    for path in ["log", "images", "file?name=data/cmdline.txt"] {
+    for path in ["log", "images", "file?name=data_dir/cmdline.txt"] {
         assert_eq!(p.code("GET", path, &p.host()), 401, "{path}");
         assert_eq!(p.code("GET", path, &format!("{}Authorization: Bearer {token}\r\n", p.host())), 200, "{path}");
     }
@@ -510,24 +510,28 @@ fn cmdline_files() {
     assert_eq!(p.json("status")["usb_root"], "LABEL=old");
 
     eprintln!("=== saving /data's cmdline.txt without a root adds the M.2's ===");
-    p.post("file?name=data/cmdline.txt", &text("quiet"));
+    p.post("file?name=data_dir/cmdline.txt", &text("quiet"));
     assert_eq!(ps5.data_cmdline().trim_end(), "quiet psboot.root=LABEL=ps5root-m2");
     eprintln!("=== a word on a second line joins the first: the loader reads one ===");
-    p.post("file?name=data/cmdline.txt", &text("quiet\npsboot.unbind\n"));
+    p.post("file?name=data_dir/cmdline.txt", &text("quiet\npsboot.unbind\n"));
     assert_eq!(ps5.data_cmdline(), "quiet psboot.unbind psboot.root=LABEL=ps5root-m2\n");
-    p.post("file?name=data/cmdline.txt", &text(""));
+    p.post("file?name=data_dir/cmdline.txt", &text(""));
     assert_eq!(ps5.data_cmdline().trim_end(), "psboot.root=LABEL=ps5root-m2");
 }
 
 #[test]
-fn data_boot() {
-    let ps5 = Ps5::new("ps5-bootc-data-boot");
+fn data_dir_boot() {
+    let ps5 = Ps5::new("ps5-bootc-data-dir-boot");
     let p = |rel: &str| ps5.p(rel);
     let payload = ps5.serve(&[]);
 
     eprintln!("=== boot files and the installer from ps5-boot ===");
-    assert_eq!(payload.send("data-boot", br#"{"install":true}"#), 400, "the page did not ask before the SSD is erased");
-    assert!(!payload.job("data-boot", INSTALL), "no image picked");
+    assert_eq!(
+        payload.send("data-dir-boot", br#"{"install":true}"#),
+        400,
+        "the page did not ask before the SSD is erased"
+    );
+    assert!(!payload.job("data-dir-boot", INSTALL), "no image picked");
 
     eprintln!("=== /data/ps5-bootc.conf: what the page does not set stays ===");
     fs::create_dir_all(p("fs/data")).unwrap();
@@ -540,7 +544,7 @@ fn data_boot() {
     assert_eq!(st["install"]["image"], "ghcr.io/x/y:t");
     assert_eq!(st["install"]["wifi_ssid"], "net");
     assert_eq!(st["install"]["wifi_psk"], true);
-    assert!(payload.job("data-boot", INSTALL));
+    assert!(payload.job("data-dir-boot", INSTALL));
     assert_eq!(payload.json("status")["installer"], true);
     assert!(read(&p("in/uboot-shim")) == read(&p(DATA).join(SHIM)));
     assert!(!p("fs/data/ps5-linux/vram.txt").exists(), "the loader's default");
@@ -557,7 +561,7 @@ fn data_boot() {
     eprintln!("=== kept: cmdline.txt with a root (as it was spelled before psboot.root=), vram.txt ===");
     fs::write(p("fs/data/ps5-linux/cmdline.txt"), "ps5boot.root=LABEL=other mine\n").unwrap();
     fs::write(p("fs/data/ps5-linux/vram.txt"), "0x10\n").unwrap();
-    assert!(payload.job("data-boot", INSTALL));
+    assert!(payload.job("data-dir-boot", INSTALL));
     assert_eq!(ps5.data_cmdline().trim_end(), "ps5boot.root=LABEL=other mine");
     assert_eq!(fs::read_to_string(p("fs/data/ps5-linux/vram.txt")).unwrap(), "0x10\n");
 
@@ -603,7 +607,7 @@ fn data_boot() {
     fs::write(p("boot/uboot-shim"), shim(2 * MIB)).unwrap();
     fs::write(p("boot/psboot.efi"), pe(3 * MIB)).unwrap();
     payload.post("settings", r#"{"boot":""}"#);
-    assert!(payload.job("data-boot", "{}"));
+    assert!(payload.job("data-dir-boot", "{}"));
     assert!(read(&p("boot/psboot.efi")) == read(&p(DATA).join(UKI)));
     assert!(read(&p("boot/uboot-shim")) == read(&p(DATA).join(SHIM)));
     assert_eq!(payload.json("status")["installer"], false);
@@ -619,14 +623,14 @@ fn boot_files_the_installer_cannot_start_from() {
 
     eprintln!("=== bytes after psboot.efi's last section: U-Boot would take them for the installer ===");
     fs::write(p("boot/psboot.efi"), [&read(&p("in/psboot.efi"))[..], b"more"].concat()).unwrap();
-    assert!(!payload.job("data-boot", INSTALL));
+    assert!(!payload.job("data-dir-boot", INSTALL));
     assert!(payload.log().contains("psboot.efi does not end with its last section"));
 
     eprintln!("=== a ps5-boot from before UEFI: a kernel and stage-1 ===");
     fs::remove_file(p("boot/psboot.efi")).unwrap();
     fs::rename(p("boot/uboot-shim"), p("boot/bzImage")).unwrap();
     fs::write(p("boot/initrd.img"), random(MIB)).unwrap();
-    assert!(!payload.job("data-boot", "{}"));
+    assert!(!payload.job("data-dir-boot", "{}"));
     assert!(payload.log().contains("lacks uboot-shim, psboot.efi or install.img"));
     assert!(!p(DATA).exists(), "nothing written");
 }
@@ -693,7 +697,7 @@ fn start_linux() {
     eprintln!("=== another folder for the boot files, and the loader looks there ===");
     payload.post("settings", r#"{"data_dir":"/data/linux2"}"#);
     assert_eq!(payload.json("status")["data_dir"], "/data/linux2/");
-    assert!(payload.job("data-boot", "{}"));
+    assert!(payload.job("data-dir-boot", "{}"));
     assert!(read(&p("boot/uboot-shim")) == read(&p("fs/data/linux2").join(SHIM)));
     // The payload sends while the job runs: the loader reads meanwhile.
     let sent = |body: &str| {
@@ -793,8 +797,8 @@ fn start_linux() {
     assert!(got.kernel == b"shim" && got.initrd.ends_with(b"uki"));
 
     eprintln!("=== /data with a USB drive in: the loader is told, and the files are /data's ===");
-    let got = sent(r#"{"from":"data"}"#);
-    assert!(got.cmdline.ends_with(" psboot.ps5.from=data"));
+    let got = sent(r#"{"from":"data_dir"}"#);
+    assert!(got.cmdline.ends_with(" psboot.ps5.from=data_dir"));
     assert!(got.kernel == read(&p("fs/data/linux2").join(SHIM)));
     assert!(names(&got.initrd).contains("lib/firmware/nxp/pcieuartiw620_combo_v1.bin"), "Linux cannot read /data");
     assert_eq!(payload.send("linux", br#"{"from":"m2"}"#), 400);
@@ -834,7 +838,7 @@ fn updating_the_boot_files() {
     fs::create_dir_all(p("fs/data")).unwrap();
     fs::write(p("fs/data/ps5-bootc.conf"), "image=ghcr.io/x/y:t\ndryrun=1\n").unwrap();
     let payload = ps5.serve(&[]);
-    assert!(payload.job("data-boot", INSTALL));
+    assert!(payload.job("data-dir-boot", INSTALL));
 
     eprintln!("=== the USB drive and /data ===");
     fs::write(p("boot/uboot-shim"), shim(2 * MIB)).unwrap();
@@ -919,6 +923,6 @@ fn boot_files_from_ghcr() {
     let payload = ps5.start(None, &[]);
     fs::create_dir_all(ps5.p("fs/data")).unwrap();
     fs::write(ps5.p("fs/data/ps5-bootc.conf"), format!("image=ghcr.io/x/y\nboot={boot}\n")).unwrap();
-    assert!(payload.job("data-boot", INSTALL));
+    assert!(payload.job("data-dir-boot", INSTALL));
     assert_eq!(&read(&ps5.p(DATA).join(SHIM))[0x202..0x206], b"HdrS");
 }
