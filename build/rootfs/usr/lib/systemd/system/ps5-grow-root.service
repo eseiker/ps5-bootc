@@ -1,6 +1,6 @@
 [Unit]
 Description=Grow the PS5 root partition to fill the disk
-ConditionPathExists=!/var/lib/ps5-bootc/root-grown
+ConditionPathExists=!/var/lib/ps5boot/root-grown
 RequiresMountsFor=/sysroot /var
 After=local-fs.target
 

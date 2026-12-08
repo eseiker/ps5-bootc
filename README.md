@@ -53,11 +53,11 @@ blue+orange (starting it), white+orange (it did not start). A hang keeps
 the last step's colour.
 
 A new deployment gets 3 tries, as with systemd-boot: stage-1 takes one off
-at each boot and `ps5-bootc-bless.service` clears the counter at
+at each boot and `ps5boot-bless.service` clears the counter at
 `boot-complete.target`; after three boots that never get there the previous
 deployment boots first. `psboot.ps5.boot_tries=` on the OS's command line
 or `/etc/kernel/tries` changes the number (`0`: off). Executables in
-`/etc/ps5-bootc/health.d` or `/usr/lib/ps5-bootc/health.d` run before
+`/etc/ps5boot/health.d` or `/usr/lib/ps5boot/health.d` run before
 `boot-complete.target`; one that fails, or is not done after 90 s, keeps
 the boot from counting as good. Nothing reboots on its own. After a good
 boot of the default deployment the boot files are rewritten from it, on the
@@ -242,7 +242,7 @@ The images are the same for every model. The Pro's GPU runs on its own
 Viola firmware when it is there, else on Cyan Skillfish. That firmware is
 Sony's: our loader passes what it dumps in the initrd, and stage-1 puts it
 in front of the deployment's initramfs and keeps a copy in
-`/var/lib/ps5-bootc/firmware/`. Check with `sudo dmesg | grep "PS5 Pro"`.
+`/var/lib/ps5boot/firmware/`. Check with `sudo dmesg | grep "PS5 Pro"`.
 Untested on real hardware.
 
 ## Build locally
