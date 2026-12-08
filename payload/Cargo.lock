@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-bootc"
-version = "0.2.42"
+version = "0.2.43"
 dependencies = [
  "ps5",
  "ps5-bootc-common",
@@ -320,7 +320,7 @@ dependencies = [
 [[package]]
 name = "ps5-platform"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot-ps5#ed1f70c2604db1e251464e7ae896597517a5984c"
+source = "git+https://github.com/psboot-dev/psboot-ps5#31d13bde420381b77e11a3c54085f7a4b8cd8e89"
 dependencies = [
  "psboot-blk",
 ]

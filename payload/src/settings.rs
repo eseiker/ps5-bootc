@@ -16,10 +16,9 @@ fn conf_path() -> PathBuf {
     sys(CONF)
 }
 
-/// A folder the loader can take: under /data/, plain characters, short enough with a slash at the end.
+/// A folder for the boot files: under /data/, plain characters.
 pub fn valid_data_dir(d: &str) -> bool {
     d.starts_with("/data/")
-        && d.trim_end_matches('/').len() < crate::loader::DATA_DIR_MAX
         && !d.split('/').any(|c| c == ".." || c == ".")
         && d.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_./".contains(&c))
 }

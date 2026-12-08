@@ -4,7 +4,10 @@ A PS5 payload that installs and starts ps5-bootc Linux. Run it from ps5-payload-
 the PS5 browser, also at `http://<PS5>:8085/` on the LAN, where it needs the code in the address the page in
 the PS5 browser shows (`?token=`). It reinstalls the USB drive from
 `ghcr.io/<owner>/ps5-<name>`, puts the boot files for the M.2 SSD into `/data/ps5-linux/`, edits `cmdline.txt`,
-and starts Linux with the built-in ps5-linux-loader (patched by `loader/*.patch`). The Wi-Fi networks reach Linux only
+and starts Linux with the built-in ps5-linux-loader. The payload finds the boot files (`psboot/uboot-shim` and
+`EFI/BOOT/BOOTX64.EFI`, else `bzImage` with `initrd.img`; on a USB drive, else in `data_dir`, or as
+`psboot.ps5.from=usb|data_dir` says), reads them with `cmdline.txt` and `vram.txt` (both optional) and sends them after
+the loader on the ELF loader's connection, the loader's stdin (`loader/handoff.patch`). The Wi-Fi networks reach Linux only
 in memory, as `/psboot/connection.json`, with the Bluetooth pairings.
 
 Settings live in `/data/ps5-bootc.conf`: `image=`, `boot=`, `dryrun=1`, `wifi_ssid=`, `wifi_psk=`,

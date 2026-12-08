@@ -25,8 +25,8 @@ cat > "$WORK/image/usr/bin/ps5-bootc-install" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 [ "$1" = boot-files ] && [ $# -eq 4 ]
-mkdir -p "$2/EFI/BOOT"
-cp "$3" "$2/bzImage"
+mkdir -p "$2/EFI/BOOT" "$2/psboot"
+cp "$3" "$2/psboot/uboot-shim"
 cp "$4" "$2/EFI/BOOT/BOOTX64.EFI"
 EOF
 chmod +x "$WORK/image/usr/bin/ps5-bootc-install"
@@ -85,8 +85,8 @@ sfdisk --verify "$LOOP"
 [ "$(blkid -o value -s LABEL "${LOOP}p2")" = boot ]
 mkdir -p "$WORK/fat"
 mount -o ro "${LOOP}p2" "$WORK/fat"
-[ "$(cat "$WORK/fat/bzImage")" = kernel ] && [ "$(cat "$WORK/fat/EFI/BOOT/BOOTX64.EFI")" = stage1 ]
-[ ! -e "$WORK/fat/initrd.img" ] && [ -e "$WORK/fat/cmdline.txt" ]
+[ "$(cat "$WORK/fat/psboot/uboot-shim")" = kernel ] && [ "$(cat "$WORK/fat/EFI/BOOT/BOOTX64.EFI")" = stage1 ]
+[ ! -e "$WORK/fat/initrd.img" ] && [ ! -e "$WORK/fat/cmdline.txt" ]
 umount "$WORK/fat"
 
 echo "=== second boot: nothing to do ==="

@@ -2,6 +2,7 @@
 //! blank drive refused; install from the stand-in registry, with and without
 //! a FAT. Mounts, so: sudo, `cargo test -- --include-ignored`.
 
+use ps5_bootc_common::DEFAULT_CMDLINE;
 use ps5_bootc_common::gpt::{self, crc32, le};
 use standin::*;
 use std::fs::{self, File};
@@ -173,7 +174,8 @@ fn m2() {
         "{entry}"
     );
     assert!(pipe(&w.0, "debugfs", &["-R", "cat /data", "part.img"], b"") == data);
-    assert_eq!(fs::read_to_string(p("efi/bzImage")).unwrap(), "new-shim\n");
+    assert_eq!(fs::read_to_string(p("efi/psboot/uboot-shim")).unwrap(), "new-shim\n");
+    assert_eq!(fs::read_to_string(p("efi/bzImage")).unwrap(), "old-kernel\n", "left as it was");
     assert_eq!(uki_parts(&w, &p("efi").join(UKI)), ("new-kernel\n".into(), "new-stage1\n".into()));
     assert_eq!(fs::read_to_string(p("efi/initrd.img")).unwrap(), "old-stage1\n", "left as it was");
     assert_eq!(
@@ -183,7 +185,7 @@ fn m2() {
 
     eprintln!("=== install for stage-1's installer: no FAT partition ===");
     sized(&p("part.img"), 200 << 20);
-    let efi = |w: &Work| ["bzImage", UKI, "cmdline.txt"].map(|f| fs::read(w.p(&format!("efi/{f}"))).unwrap());
+    let efi = |w: &Work| ["psboot/uboot-shim", UKI, "cmdline.txt"].map(|f| fs::read(w.p(&format!("efi/{f}"))).unwrap());
     let before = efi(&w);
     reg.with(|s| s.cut = true);
     assert!(run(&w, &env("part.img", "none", "/nonexistent"), &["install", image, "--yes", "--label", "ps5games"]));
@@ -279,11 +281,11 @@ fn usb() {
         fs::read_to_string(format!("/sys/class/block/{}/size", &root[5..])).unwrap().trim().parse().unwrap();
     assert!(size * 512 > 290 << 20, "p1 is {size} sectors");
     let fat_file = |f: &str| cmd(&w.0, "mtype", &["-i", &fat, &format!("::{f}")]);
-    assert_eq!(fat_file("bzImage"), "image-shim\n");
+    assert_eq!(fat_file("psboot/uboot-shim"), "image-shim\n");
     cmd(&w.0, "mcopy", &["-i", &fat, &format!("::{UKI}"), "uki.efi"]);
     assert_eq!(uki_parts(&w, &p("uki.efi")), ("image-kernel\n".into(), "image-stage1\n".into()));
     // Stage-1 looks for LABEL=ps5root unless cmdline.txt says otherwise.
-    assert_eq!(fat_file("cmdline.txt"), "psboot.root=LABEL=ps5usb\n");
+    assert_eq!(fat_file("cmdline.txt"), format!("{DEFAULT_CMDLINE} psboot.root=LABEL=ps5usb\n"));
 
     eprintln!("=== a finished install is left alone ===");
     assert!(!run(&w, &env, &["auto", "LABEL=ps5usb"]));
@@ -310,7 +312,7 @@ fn boot_files() {
     // From an earlier layout: the loader starts the UKI, whatever this is.
     fs::write(p("fat/initrd.img"), "stale").unwrap();
     assert!(run(&w, &[], &args));
-    assert_eq!(fs::read(p("fat/bzImage")).unwrap(), b"shim");
+    assert_eq!(fs::read(p("fat/psboot/uboot-shim")).unwrap(), b"shim");
     let (k, r) = psboot_core::uki::split(&p("fat/EFI/BOOT/BOOTX64.EFI"), &p("split")).unwrap();
     assert_eq!((fs::read(k).unwrap(), fs::read(r).unwrap()), (kernel, stage1));
     assert!(!p("fat/EFI/BOOT/BOOTX64.EFI.new").exists());
@@ -318,10 +320,10 @@ fn boot_files() {
 
     eprintln!("=== the same files again: nothing written ===");
     let mtime = |f: &str| fs::metadata(p(f)).unwrap().modified().unwrap();
-    let before = (mtime("fat/bzImage"), mtime("fat/EFI/BOOT/BOOTX64.EFI"));
+    let before = (mtime("fat/psboot/uboot-shim"), mtime("fat/EFI/BOOT/BOOTX64.EFI"));
     std::thread::sleep(std::time::Duration::from_millis(20));
     assert!(run(&w, &[], &args));
-    assert_eq!((mtime("fat/bzImage"), mtime("fat/EFI/BOOT/BOOTX64.EFI")), before);
+    assert_eq!((mtime("fat/psboot/uboot-shim"), mtime("fat/EFI/BOOT/BOOTX64.EFI")), before);
 
     eprintln!("=== an update, only over the files the old kernel and stage-1 made ===");
     fs::create_dir_all(p("new")).unwrap();
@@ -330,19 +332,19 @@ fn boot_files() {
     fs::write(p("new/uboot-shim"), "shim2").unwrap();
     fs::write(p("new/psboot-stub.efi"), stub()).unwrap();
     let update = ["boot-files", "fat", "new/vmlinuz", "new/stage1.img", "vmlinuz", "lib/stage1.img"];
-    fs::write(p("fat/bzImage"), "by hand").unwrap();
+    fs::write(p("fat/psboot/uboot-shim"), "by hand").unwrap();
     assert!(run(&w, &[], &update));
-    assert_eq!(fs::read(p("fat/bzImage")).unwrap(), b"by hand");
+    assert_eq!(fs::read(p("fat/psboot/uboot-shim")).unwrap(), b"by hand");
     assert!(run(&w, &[], &args));
     assert!(run(&w, &[], &update));
-    assert_eq!(fs::read(p("fat/bzImage")).unwrap(), b"shim2");
+    assert_eq!(fs::read(p("fat/psboot/uboot-shim")).unwrap(), b"shim2");
 
     eprintln!("=== an update cut short after the UKI is finished by the next ===");
     let new_uki = fs::read(p("fat/EFI/BOOT/BOOTX64.EFI")).unwrap();
     assert!(run(&w, &[], &args));
     fs::write(p("fat/EFI/BOOT/BOOTX64.EFI"), &new_uki).unwrap();
     assert!(run(&w, &[], &update));
-    assert_eq!(fs::read(p("fat/bzImage")).unwrap(), b"shim2");
+    assert_eq!(fs::read(p("fat/psboot/uboot-shim")).unwrap(), b"shim2");
 
     eprintln!("=== already the new files: the old kernel and stage-1 are not needed ===");
     fs::remove_file(p("lib/stage1.img")).unwrap();
@@ -351,9 +353,9 @@ fn boot_files() {
     eprintln!("=== the old deployment from before UEFI: it made none of these, so they stay ===");
     fs::write(p("lib/stage1.img"), "old").unwrap();
     fs::remove_file(p("lib/uboot-shim")).unwrap();
-    fs::write(p("fat/bzImage"), "by hand").unwrap();
+    fs::write(p("fat/psboot/uboot-shim"), "by hand").unwrap();
     assert!(run(&w, &[], &update), "left alone is no failure");
-    assert_eq!(fs::read(p("fat/bzImage")).unwrap(), b"by hand");
+    assert_eq!(fs::read(p("fat/psboot/uboot-shim")).unwrap(), b"by hand");
     assert_eq!(fs::read(p("fat/initrd.img")).unwrap(), b"stale");
 }
 

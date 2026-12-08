@@ -120,15 +120,15 @@ fn bt_sync(devices: &[Value], skipped: usize) -> Vec<u8> {
 }
 
 /// The archive for boot files in `dir`, after the firmware dump there, with the pairings for stage-1.
-/// `from_data`: they are on /data, which Linux cannot read, so the Wi-Fi firmware goes in too.
-pub fn archive(dir: &Path, from_data: bool) -> Vec<u8> {
+/// `from_data_dir`: they are on /data, which Linux cannot read, so the Wi-Fi firmware goes in too.
+pub fn archive(dir: &Path, from_data_dir: bool) -> Vec<u8> {
     let pairings = pairings();
     let devices = pairings.as_ref().map_or(&[][..], |(d, _)| d);
     let mut files: Vec<(String, u32, Vec<u8>)> = vec![];
     if let Some((devices, skipped)) = &pairings {
         files.push((BT_SYNC.into(), 0o100600, bt_sync(devices, *skipped)));
     }
-    if from_data && let Some(b) = read(dir, WIFI_FW.0, 4 << 20) {
+    if from_data_dir && let Some(b) = read(dir, WIFI_FW.0, 4 << 20) {
         files.push((WIFI_FW.1.into(), 0o100644, b));
     }
     let viola: Vec<_> = VIOLA.iter().map(|n| format!("lib/firmware/amdgpu/viola_{n}.bin")).collect();

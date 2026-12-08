@@ -363,6 +363,11 @@ pub fn files(image: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
         .collect()
 }
 
+/// What image names now: its layers' digests, which change with any file in it.
+pub fn digests(image: &str) -> Result<String, String> {
+    Ok(layers(image)?.iter().map(|b| b.digest.as_str()).collect::<Vec<_>>().join(" "))
+}
+
 /// The bytes a pull of image downloads: its layers, compressed.
 pub fn size(image: &str) -> Result<u64, String> {
     Ok(layers(image)?.iter().map(|b| b.size).sum())

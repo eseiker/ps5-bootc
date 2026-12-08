@@ -1,8 +1,9 @@
 //! The boot files in data_dir= (/data/ps5-linux/), where our loader looks when no USB drive has them.
+use crate::config::{ART_INSTALL, ART_RUNTIME, ART_SHIM, ART_UKI};
 use crate::settings::{self, conf, data_dir, data_dir_str, install_conf, with_label, with_root};
 use crate::{disk, log, registry};
 use ps5_bootc_common::conf::{INSTALL, get};
-use ps5_bootc_common::{UKI, write_boot_files};
+use ps5_bootc_common::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, INSTALL_IMG, SHIM, UKI, write_boot_files};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -31,9 +32,9 @@ pub fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
     let r = boot_ref(r);
     log(&format!("getting the boot files of {r}"));
     let files: HashMap<_, _> = registry::files(&r)?.into_iter().collect();
-    let shim = files.get("uboot-shim").is_some_and(|k| k.len() > 0x210 && &k[0x202..0x206] == b"HdrS");
-    let inst = files.get("install.img").is_some_and(|i| i.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]));
-    let Some(uki) = files.get("psboot.efi").filter(|_| shim && inst) else {
+    let shim = files.get(ART_SHIM).is_some_and(|k| k.len() > 0x210 && &k[0x202..0x206] == b"HdrS");
+    let inst = files.get(ART_INSTALL).is_some_and(|i| i.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]));
+    let Some(uki) = files.get(ART_UKI).filter(|_| shim && inst) else {
         return Err(format!("{r} lacks uboot-shim, psboot.efi or install.img: a ps5-boot from before UEFI"));
     };
     if pe_end(uki) != Some(uki.len()) {
@@ -45,7 +46,7 @@ pub fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
 /// What the installer in `files` runs bootc install in: runtime.txt has the digest it was built with. Boot files
 /// from before that ask for the newest.
 pub fn runtime(files: &HashMap<String, Vec<u8>>) -> String {
-    registry::runtime_with(files.get("runtime.txt").map(|d| String::from_utf8_lossy(d)).as_deref())
+    registry::runtime_with(files.get(ART_RUNTIME).map(|d| String::from_utf8_lossy(d)).as_deref())
 }
 
 /// Where the EFI binary `b` ends, as uboot-shim finds it: its last section or its signature, the headers in its
@@ -73,10 +74,9 @@ fn pe_end(b: &[u8]) -> Option<usize> {
 /// installer's initramfs, which U-Boot gives the UKI's kernel after its own; zeros to a multiple of 4, where the
 /// kernel looks for the archives after it.
 pub fn installer(files: &HashMap<String, Vec<u8>>, settings: &[u8]) -> Vec<u8> {
-    let img = &files["install.img"];
+    let img = &files[ART_INSTALL];
     let pad = [0; 3];
-    [&cpio(INSTALL, settings), &files["psboot.efi"][..], img, &pad[..img.len().next_multiple_of(4) - img.len()]]
-        .concat()
+    [&cpio(INSTALL, settings), &files[ART_UKI][..], img, &pad[..img.len().next_multiple_of(4) - img.len()]].concat()
 }
 
 /// The installer's settings in front of the UKI, and what follows them.
@@ -109,8 +109,9 @@ pub fn refresh_settings() -> Result<(), String> {
     let Some((old, rest)) = split_settings(&uki) else { return Ok(()) };
     let (conf, _) = install_conf()?;
     let text = settings::installer(&conf);
-    let cmdline = std::fs::read_to_string(data_dir().join("cmdline.txt")).unwrap_or_default();
-    let fit = with_label(&cmdline);
+    let cmdline = std::fs::read_to_string(data_dir().join(CMDLINE_TXT)).ok();
+    let fit = with_label(cmdline.as_deref().unwrap_or(DEFAULT_CMDLINE));
+    let cmdline = cmdline.unwrap_or_default();
     if old == text.as_bytes() && fit == cmdline {
         return Ok(());
     }
@@ -118,7 +119,7 @@ pub fn refresh_settings() -> Result<(), String> {
         write(UKI, &[&cpio(INSTALL, text.as_bytes()), rest])?;
     }
     if fit != cmdline {
-        write("cmdline.txt", &[fit.as_bytes()])?;
+        write(CMDLINE_TXT, &[fit.as_bytes()])?;
     }
     log("installer settings from /data/ps5-bootc.conf");
     Ok(())
@@ -130,9 +131,52 @@ fn update_in(dir: &Path, files: &HashMap<String, Vec<u8>>, settings: Option<Stri
     let old = std::fs::read(dir.join(UKI)).unwrap_or_default();
     let waiting = split_settings(&old)
         .map(|(as_they_are, _)| installer(files, &settings.map_or(as_they_are.to_vec(), String::into_bytes)));
-    let uki = waiting.as_ref().unwrap_or(&files["psboot.efi"]);
-    let written = write_boot_files(dir, &files["uboot-shim"], uki);
+    let uki = waiting.as_ref().unwrap_or(&files[ART_UKI]);
+    let written = write_boot_files(dir, &files[ART_SHIM], uki);
     written.map(drop).map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// Beside /data's boot files: the ps5-boot they are from and its [`registry::digests`].
+const GOT: &str = "ps5-boot.txt";
+
+fn got(r: &str) -> Result<String, String> {
+    let r = boot_ref(r);
+    Ok(format!("{r} {}\n", registry::digests(&r)?))
+}
+
+/// Notes in /data what its boot files are from now.
+fn note(r: &str) {
+    if let Err(e) = got(r).and_then(|g| write(GOT, &[g.as_bytes()])) {
+        log(&format!("{GOT}: {e}"));
+    }
+}
+
+/// Whether /data's boot files are not those of the Advanced tag (latest: main) any more, or not known to be. Only
+/// /data with boot files, which only an M.2 SSD install puts there, and only for a start from there: none with a
+/// USB drive that has boot files in, as the loader starts those.
+pub fn behind() -> bool {
+    has_boot_files(&data_dir()) && disk::fat_dir().is_none() && {
+        let r = get(&conf(), "boot").unwrap_or("").to_string();
+        let have = std::fs::read_to_string(data_dir().join(GOT)).ok();
+        match got(&r) {
+            Ok(now) => have.as_deref() != Some(&now),
+            Err(e) => {
+                log(&format!("boot files in {}: not checked: {e}", data_dir_str()));
+                false
+            }
+        }
+    }
+}
+
+/// When the payload starts: /data's boot files follow the Advanced tag, as the OS keeps a USB drive's.
+pub fn follow() -> Result<(), String> {
+    let r = get(&conf(), "boot").unwrap_or("").to_string();
+    let files = boot_files(&r)?;
+    let installer = has_installer().then(|| install_conf().map(|c| settings::installer(&c.0))).transpose()?;
+    update_in(&data_dir(), &files, installer)?;
+    note(&r);
+    log(&format!("updated the boot files in {}", data_dir().display()));
+    Ok(())
 }
 
 pub fn update(r: &str) -> Result<(), String> {
@@ -140,13 +184,14 @@ pub fn update(r: &str) -> Result<(), String> {
     let mut places = 0;
     if let Some(dir) = disk::fat_dir() {
         update_in(&dir, &files, None)?;
-        write_in(&dir, "install.img", &[&files["install.img"]])?;
+        write_in(&dir, INSTALL_IMG, &[&files[ART_INSTALL]])?;
         log(&format!("updated the boot files in {}", dir.display()));
         places += 1;
     }
-    if data_dir().join("bzImage").exists() {
+    if has_boot_files(&data_dir()) {
         let installer = has_installer().then(|| install_conf().map(|c| settings::installer(&c.0))).transpose()?;
         update_in(&data_dir(), &files, installer)?;
+        note(r);
         log(&format!("updated the boot files in {}", data_dir().display()));
         places += 1;
     }
@@ -155,6 +200,11 @@ pub fn update(r: &str) -> Result<(), String> {
     }
     crate::toast("Boot files updated.");
     Ok(())
+}
+
+/// Whether the loader finds a kernel in dir: U-Boot where psboot keeps it, or a bzImage from before.
+pub fn has_boot_files(dir: &Path) -> bool {
+    [SHIM, BZIMAGE].iter().any(|f| dir.join(f).is_file())
 }
 
 pub fn has_installer() -> bool {
@@ -180,17 +230,15 @@ pub fn run(m2: M2) -> Result<(), String> {
             (Some(image), with_label)
         }
         M2::Keep => {
-            write(UKI, &[&files["psboot.efi"]])?;
+            write(UKI, &[&files[ART_UKI]])?;
             (None, with_root)
         }
     };
-    write("bzImage", &[&files["uboot-shim"]])?;
-    let old = std::fs::read_to_string(data_dir().join("cmdline.txt")).ok().filter(|s| !s.trim().is_empty());
-    let new = files.get("cmdline.txt").map(|b| String::from_utf8_lossy(b).into_owned());
-    write("cmdline.txt", &[fit(&old.or(new).unwrap_or_default()).as_bytes()])?;
-    if let Some(v) = files.get("vram.txt").filter(|_| !data_dir().join("vram.txt").exists()) {
-        write("vram.txt", &[v])?;
-    }
+    write(SHIM, &[&files[ART_SHIM]])?;
+    note(get(&conf(), "boot").unwrap_or(""));
+    // The root for stage-1, which looks for the USB drive's first.
+    let old = std::fs::read_to_string(data_dir().join(CMDLINE_TXT)).ok().filter(|s| !s.trim().is_empty());
+    write(CMDLINE_TXT, &[fit(old.as_deref().unwrap_or(DEFAULT_CMDLINE)).as_bytes()])?;
     let Some(image) = image else {
         crate::toast("Boot files ready. Start Linux to boot the Linux on the M.2 SSD.");
         return Ok(());
@@ -225,7 +273,7 @@ mod tests {
         assert_eq!(pe_end(&uki[..0x150]), None);
         assert_eq!(pe_end(b"MZ"), None);
 
-        let files = [("psboot.efi", uki.clone()), ("install.img", vec![7; 5])].map(|(k, v)| (k.to_string(), v));
+        let files = [(ART_UKI, uki.clone()), (ART_INSTALL, vec![7; 5])].map(|(k, v)| (k.to_string(), v));
         let file = installer(&files.into(), b"image=x\n");
         // As uboot-shim takes it apart: the archive, the UKI up to its last section's end, the rest for its kernel.
         let (settings, rest) = split_settings(&file).unwrap();
