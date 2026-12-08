@@ -799,7 +799,8 @@ fn drop_composefs_boot(esp: &str) -> Res {
     with_mounted(esp, |m| {
         for e in fs::read_dir(m.join("loader/entries")).into_iter().flatten().flatten() {
             let text = fs::read_to_string(e.path()).unwrap_or_default();
-            if !text.lines().any(|l| l.starts_with("options ") && l.contains("composefs=")) {
+            let composefs = |w: &str| w.starts_with("composefs=") || w.starts_with("composefs.digest=");
+            if !text.lines().any(|l| l.strip_prefix("options ").is_some_and(|o| o.split_whitespace().any(composefs))) {
                 continue;
             }
             for l in text.lines() {
