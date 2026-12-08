@@ -183,8 +183,8 @@ fn cancel() -> Resp {
 
 fn file_path(name: &str) -> Option<PathBuf> {
     match name {
-        "data/cmdline.txt" => Some(settings::data_dir().join("cmdline.txt")),
-        "usb/cmdline.txt" => disk::fat_dir().map(|d| d.join("cmdline.txt")),
+        "data/cmdline.txt" => Some(settings::data_dir().join(ps5_bootc_common::CMDLINE_TXT)),
+        "usb/cmdline.txt" => disk::fat_dir().map(|d| d.join(ps5_bootc_common::CMDLINE_TXT)),
         _ => None,
     }
 }
@@ -246,7 +246,7 @@ fn status(from_ps5: bool) -> Value {
             "label": conf::get(&conf, "label"),
         },
         "usb_root": disk::fat_dir()
-            .and_then(|d| std::fs::read_to_string(d.join("cmdline.txt")).ok())
+            .and_then(|d| std::fs::read_to_string(d.join(ps5_bootc_common::CMDLINE_TXT)).ok())
             .and_then(|c| cmdline::get(&c, cmdline::ROOT).map(str::to_string)),
         "wifi": SSID.get().cloned().flatten(),
     })

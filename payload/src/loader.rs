@@ -2,7 +2,7 @@
 use crate::config::{ELF_LOADER, RETRY_WAIT, TRIES};
 use crate::settings::data_dir;
 use crate::{databoot, disk, handoff, log, ps5os, registry, site};
-use ps5_bootc_common::{DEFAULT_CMDLINE, DEFAULT_VRAM, SHIM, UKI};
+use ps5_bootc_common::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, DEFAULT_VRAM, INITRD, SHIM, UKI, VRAM_TXT};
 use sha2::Digest;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -25,12 +25,12 @@ fn boot_files(dir: &Path) -> Option<(PathBuf, PathBuf)> {
     if let (Some(shim), Some(uki)) = (file(SHIM), file(UKI)) {
         return Some((shim, uki));
     }
-    Some((file("bzImage")?, file(UKI).or_else(|| file("initrd.img"))?))
+    Some((file(BZIMAGE)?, file(UKI).or_else(|| file(INITRD))?))
 }
 
 /// vram.txt: a size in hex, as upstream reads it; without one, the default.
 fn vram(dir: &Path) -> u64 {
-    let text = std::fs::read_to_string(dir.join("vram.txt")).unwrap_or_default();
+    let text = std::fs::read_to_string(dir.join(VRAM_TXT)).unwrap_or_default();
     let hex = text.trim_start();
     let hex = hex.strip_prefix("0x").or_else(|| hex.strip_prefix("0X")).unwrap_or(hex);
     let end = hex.find(|c: char| !c.is_ascii_hexdigit()).unwrap_or(hex.len());
@@ -39,7 +39,7 @@ fn vram(dir: &Path) -> u64 {
 
 /// cmdline.txt's first line, else the default, with `once` after it.
 fn cmdline(dir: &Path, once: &str) -> Result<String, String> {
-    let text = std::fs::read(dir.join("cmdline.txt")).map(|b| String::from_utf8_lossy(&b).into_owned());
+    let text = std::fs::read(dir.join(CMDLINE_TXT)).map(|b| String::from_utf8_lossy(&b).into_owned());
     let mut line = text.map_or_else(|_| DEFAULT_CMDLINE.to_string(), |t| t.lines().next().unwrap_or("").to_string());
     if !once.is_empty() {
         line = [line.as_str(), once].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
@@ -236,7 +236,7 @@ mod tests {
         for (text, v) in
             [("40000000\n", 0x4000_0000), ("0x20000000", 0x2000_0000), ("0", DEFAULT_VRAM), ("zz", DEFAULT_VRAM)]
         {
-            std::fs::write(dir.join("vram.txt"), text).unwrap();
+            std::fs::write(dir.join(VRAM_TXT), text).unwrap();
             assert_eq!(vram(&dir), v, "{text}");
         }
         std::fs::remove_dir_all(&dir).unwrap();

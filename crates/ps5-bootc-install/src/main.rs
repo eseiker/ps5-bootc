@@ -13,7 +13,7 @@ use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::filesystem::BTRFS;
 use ps5_bootc_common::mounts::mount_points;
 use ps5_bootc_common::root::{INSTALLER, M2_ROOT};
-use ps5_bootc_common::{DEFAULT_CMDLINE, SHIM, UKI, cmdline, dev_name, replace, write_boot_files};
+use ps5_bootc_common::{CMDLINE_TXT, DEFAULT_CMDLINE, SHIM, UKI, cmdline, dev_name, replace, write_boot_files};
 use ps5_bootc_registry::{disk, find_layer, ghcr};
 use root::Root;
 use std::fs::{self, File, OpenOptions};
@@ -321,7 +321,7 @@ fn boot_files(dir: &Path, kernel: &Path, stage1: &Path, was: Option<(&Path, &Pat
 /// Sets the root in the FAT dir's cmdline.txt (the default one when there is none) to the one labelled label;
 /// returns the new line.
 fn set_root_arg(dir: &Path, label: &str) -> Res<String> {
-    let file = dir.join("cmdline.txt");
+    let file = dir.join(CMDLINE_TXT);
     let old = match fs::read_to_string(&file) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => DEFAULT_CMDLINE.into(),
         r => r.map_err(|e| format!("{}: {e}", file.display()))?,
