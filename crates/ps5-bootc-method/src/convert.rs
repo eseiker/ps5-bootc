@@ -1,16 +1,16 @@
-//! An M.2 SSD install of ext4 on ostree to btrfs on composefs, in place:
-//! btrfs-convert, an ESP after the root, the image installed beside the old
-//! install, whose /var and changes to /etc come along. The old install stays
-//! in /ps5-ostree, ext4's copy in ext2_saved, until `--finish`. Runs in the runtime, which has the tools.
+//! A root converted in place, on the M.2 SSD or the USB drive: ext4 to btrfs (btrfs-convert), ostree to composefs
+//! (an ESP after the M.2 SSD's root if it has none, the image installed beside the old install, whose /var and
+//! changes to /etc come along), or both. The old install stays in /ps5-ostree, ext4's copy in ext2_saved, until
+//! `--finish`. Runs in the runtime, which has the tools.
 use crate::bootc::{self, Install, live};
 use ps5_install::m2::{self, disk_path, layout, open_disk, part};
 use ps5_install::runtime::TARGET;
 use ps5_install::{Res, ask, log, ok, out, run, wait_for, with_mounted, with_mounted_as};
 use ps5_platform::backend::Backend;
-use ps5_platform::filesystem::{BTRFS, EXT4};
+use ps5_platform::filesystem::{BTRFS, EXT4, Filesystem};
 use ps5_platform::origin::image_ref;
 use ps5_platform::probe::probe;
-use ps5_platform::root::{M2_ESP, M2_ROOT};
+use ps5_platform::root::{M2_ESP, M2_ROOT, USB_FAT, USB_ROOT};
 use ps5_platform::{dev_name, gpt, part_path};
 use std::fs::{self, File};
 use std::io;
@@ -32,10 +32,6 @@ struct Old {
     image: Option<String>,
     options: String,
     packages: String,
-}
-
-fn is_btrfs(part: &str) -> bool {
-    probe(Path::new(part)).is_some_and(|f| f.kind == BTRFS.name)
 }
 
 fn err(p: &Path) -> impl Fn(io::Error) -> String + '_ {
@@ -253,7 +249,7 @@ fn kernel_parts(parts: &[(u32, u64, u64)]) -> Res {
         let path = part(n)?;
         if r != 0 || !wait_for(10, || now(n) == Some(want) && Path::new(&path).exists()) {
             return Err(format!(
-                "the kernel did not take partition {n} as LBA {first}..{last}: {}; boot again and run migrate again",
+                "the kernel did not take partition {n} as LBA {first}..{last}: {}; boot again and run convert again",
                 io::Error::last_os_error()
             ));
         }
@@ -261,7 +257,64 @@ fn kernel_parts(parts: &[(u32, u64, u64)]) -> Res {
     Ok(())
 }
 
-pub fn start(image: Option<&str>, yes: bool) -> Res {
+/// Which drive's root to convert.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// The M.2 SSD: its root and ESP as `ps5-install init` makes them; run from the USB drive's Linux.
+    M2,
+    /// The USB drive: its root, and its FAT as the ESP; run from the M.2 SSD's Linux.
+    Usb,
+}
+
+impl std::str::FromStr for Target {
+    type Err = String;
+
+    fn from_str(s: &str) -> Res<Target> {
+        match s {
+            "m2" => Ok(Target::M2),
+            "usb" => Ok(Target::Usb),
+            _ => Err(format!("target {s}: m2 or usb")),
+        }
+    }
+}
+
+/// What `convert` is asked for: None keeps what the root has.
+pub struct Want {
+    pub target: Target,
+    pub fs: Option<&'static Filesystem>,
+    pub backend: Option<Backend>,
+    pub image: Option<String>,
+}
+
+/// The drive: its root and ESP, and for an M.2 SSD without an ESP, where the root has to end for one.
+struct Drive {
+    root: String,
+    esp: String,
+    /// M.2 SSD: (last LBA, the root's first and last LBA, the ESP's last LBA), and whether the ESP is there.
+    m2: Option<((u64, u64, u64, u64), bool)>,
+}
+
+/// The partition named name on a disk other than the M.2 SSD, as the kernel lists it.
+fn usb_part(name: &str) -> Res<String> {
+    let mut found = vec![];
+    for e in fs::read_dir("/sys/class/block").into_iter().flatten().flatten() {
+        let uevent = fs::read_to_string(e.path().join("uevent")).unwrap_or_default();
+        let dev = e.file_name().to_string_lossy().into_owned();
+        if !dev.starts_with("nvme") && uevent.lines().any(|l| l == format!("PARTNAME={name}")) {
+            found.push(format!("/dev/{dev}"));
+        }
+    }
+    match &found[..] {
+        [one] => Ok(one.clone()),
+        [] => Err(format!("no USB drive with a partition named {name}")),
+        _ => Err(format!("more than one partition named {name}; unplug all USB drives but one")),
+    }
+}
+
+fn drive(target: Target) -> Res<Drive> {
+    if target == Target::Usb {
+        return Ok(Drive { root: usb_part(USB_ROOT)?, esp: usb_part(USB_FAT)?, m2: None });
+    }
     let disk = disk_path()?;
     let (d, last_lba) = open_disk(false)?;
     drop(d);
@@ -276,66 +329,139 @@ pub fn start(image: Option<&str>, yes: bool) -> Res {
     if p1.first_lba != start || (!has_esp && p1.last_lba < end) || table.iter().any(|e| e.n > 2) {
         return Err(format!("{disk}'s partitions are not as ps5-install init makes them"));
     }
-    let (root, esp) = (part(1)?, part(2)?);
-    let btrfs = is_btrfs(&root);
-    let label = probe(Path::new(&root)).map(|f| f.label).filter(|l| !l.is_empty()).unwrap_or(M2_ROOT.into());
+    Ok(Drive { root: part(1)?, esp: part(2)?, m2: Some(((last_lba, start, end, esp_end), has_esp)) })
+}
 
-    if !btrfs {
-        if probe(Path::new(&root)).is_none_or(|f| f.kind != EXT4.name) {
-            return Err(format!("{root} is neither ext4 nor btrfs"));
-        }
+/// The root's backend: ostree, composefs, or ostree half way to composefs (its old install in [`OLD`]).
+fn backend_of(root: &str) -> Res<(Backend, bool)> {
+    let mut r = Err(format!("{root} holds neither an ostree nor a composefs install"));
+    with_mounted_as(root, &["-o", "ro"], |m| {
+        r = match (m.join(OLD).is_dir(), m.join("ostree/deploy").is_dir(), m.join("composefs").is_dir()) {
+            (true, _, _) => Ok((Backend::Ostree, true)),
+            (_, true, _) => Ok((Backend::Ostree, false)),
+            (_, _, true) => Ok((Backend::Composefs, false)),
+            _ => return Ok(()),
+        };
+        Ok(())
+    })?;
+    r
+}
+
+pub fn start(w: &Want, yes: bool) -> Res {
+    let d = drive(w.target)?;
+    let root = d.root.as_str();
+    // Not the running system's: exclusive, as nothing on it may be mounted.
+    drop(ps5_install::open(root, "", false)?);
+    let found = probe(Path::new(root)).ok_or_else(|| format!("{root}: no file system"))?;
+    let fs_now = Filesystem::named(found.kind)?;
+    let default = if w.target == Target::M2 { M2_ROOT } else { USB_ROOT };
+    let label = if found.label.is_empty() { default.to_string() } else { found.label.clone() };
+    let (backend_now, half_way) = backend_of(root)?;
+    let fs = w.fs.unwrap_or(fs_now);
+    let backend = w.backend.unwrap_or(if half_way { Backend::Composefs } else { backend_now });
+    let to_btrfs = fs.name != fs_now.name;
+    let to_composefs = backend != backend_now;
+    if to_btrfs && (fs_now.name, fs.name) != (EXT4.name, BTRFS.name) {
+        return Err(format!("{} -> {}: only ext4 -> btrfs converts in place", fs_now.name, fs.name));
+    }
+    if to_composefs && backend != Backend::Composefs {
+        return Err(format!(
+            "{} -> {}: only ostree -> composefs converts in place",
+            backend_now.name(),
+            backend.name()
+        ));
+    }
+    if !to_btrfs && !to_composefs {
+        return Err(format!("{root} is {} on {} already: nothing to convert", fs_now.name, backend_now.name()));
+    }
+    // An M.2 SSD partitioned before the ESP: the root gives its last GiB for one.
+    let shrink = match d.m2 {
+        Some(((_, start, end, _), false)) if to_composefs => Some(end - start + 1),
+        _ => None,
+    };
+    if shrink.is_some() && fs_now.name != EXT4.name && fs_now.name != BTRFS.name {
+        return Err(format!("{root}: {} cannot shrink for the ESP the composefs backend needs", fs_now.name));
+    }
+    let image = if to_composefs {
         let mut old = None;
-        with_mounted_as(&root, &["-o", "ro"], |m| {
-            old = Some(old_install(m)?);
+        with_mounted_as(root, &["-o", "ro"], |m| {
+            old = Some(old_install(&if half_way { m.join(OLD) } else { m.to_path_buf() })?);
             Ok(())
         })?;
         let old = old.unwrap();
-        let image = image.map(str::to_string).or(old.image.clone()).ok_or("name the image to install")?;
+        let image = w.image.clone().or(old.image.clone()).ok_or("name the image to install")?;
         log(&format!("old install: /{} of {image}", old.deploy.display()));
         log(&format!("its arguments: {}", old.options));
         if !old.packages.is_empty() {
             log(&format!("NOT carried over, the old install's package changes: {}", old.packages));
         }
         log("NOT carried over: kernel arguments added by hand (above; the image's own come anew)");
-        log(&format!("{root}: ext4 -> btrfs, LBA {start}..{end}; {esp}: the ESP {M2_ESP}, LBA {}..{esp_end}", end + 1));
-        ask(
-            yes,
-            &format!(
-                "This shrinks {root} by 1 GiB, makes it btrfs and installs {image} on composefs beside the old install."
-            ),
-            "MIGRATE",
-        )?;
-        if !has_esp {
-            let sectors = end - start + 1;
-            // Whatever it fixes: the check after it must find nothing.
-            let _ = live("e2fsck", &["-f", "-y", &root]);
-            live("e2fsck", &["-f", "-n", &root])?;
-            log(&format!("shrinking {root}'s ext4 to {} MiB", sectors >> 11));
-            live("resize2fs", &[&root, &format!("{}K", sectors / 2)])?;
-            let (d, _) = open_disk(true)?;
-            log(&format!("adding {esp}, the ESP"));
-            m2::add_esp(&d.f, last_lba, m2::guid()?).map_err(|e| format!("{disk}: {e}"))?;
-            drop(d);
-        }
-        kernel_parts(&[(1, start, end), (2, end + 1, esp_end)])?;
-        log(&format!("converting {root} to btrfs; ext4's copy stays in {SAVED} until --finish"));
-        live("btrfs-convert", &["-L", &root])?;
-        ok("udevadm", &["settle", "--timeout=10"]);
-        return migrate(Some(&image), &root, &esp, &label);
+        Some(image)
+    } else {
+        None
+    };
+    let mut what = vec![];
+    if let Some(s) = shrink {
+        what.push(format!("shrinks {root} to {} MiB for an ESP on {}", s >> 11, d.esp));
     }
+    if to_btrfs {
+        what.push(format!("makes {root} btrfs (ext4's copy stays in {SAVED} until --finish)"));
+    }
+    if let Some(i) = &image {
+        what.push(format!("installs {i} on composefs beside the old install, which stays in /{OLD} until --finish"));
+    }
+    ask(yes, &format!("This {}.", what.join(", ")), "CONVERT")?;
 
-    if !has_esp {
-        return Err(format!("{root} is btrfs but {disk} has no ESP"));
+    if let (Some(sectors), Some(((last_lba, start, end, esp_end), _))) = (shrink, d.m2) {
+        if fs_now.name == EXT4.name {
+            // Whatever it fixes: the check after it must find nothing.
+            let _ = live("e2fsck", &["-f", "-y", root]);
+            live("e2fsck", &["-f", "-n", root])?;
+            log(&format!("shrinking {root}'s ext4 to {} MiB", sectors >> 11));
+            live("resize2fs", &[root, &format!("{}K", sectors / 2)])?;
+        } else {
+            log(&format!("shrinking {root}'s btrfs to {} MiB", sectors >> 11));
+            with_mounted(root, |m| {
+                live("btrfs", &["filesystem", "resize", &(sectors * 512).to_string(), &m.to_string_lossy()])
+            })?;
+        }
+        let (dev, _) = open_disk(true)?;
+        log(&format!("adding {}, the ESP", d.esp));
+        m2::add_esp(&dev.f, last_lba, m2::guid()?).map_err(|e| format!("{}: {e}", disk_path().unwrap_or_default()))?;
+        drop(dev);
+        kernel_parts(&[(1, start, end), (2, end + 1, esp_end)])?;
+    } else if let Some(((_, start, end, esp_end), true)) = d.m2 {
+        kernel_parts(&[(1, start, end), (2, end + 1, esp_end)])?;
     }
-    kernel_parts(&[(1, start, end), (2, end + 1, esp_end)])?;
-    log(&format!("{root} is btrfs already: going on from where the last run stopped"));
-    ask(yes, &format!("This installs on composefs beside the old install on {root}."), "MIGRATE")?;
-    migrate(image, &root, &esp, &label)
+    if to_btrfs {
+        log(&format!("converting {root} to btrfs; ext4's copy stays in {SAVED} until --finish"));
+        live("btrfs-convert", &["-L", root])?;
+        ok("udevadm", &["settle", "--timeout=10"]);
+    }
+    let Some(image) = image else {
+        unsafe { libc::sync() };
+        log("done: the same install, now on btrfs");
+        return Ok(());
+    };
+    if fs.name == EXT4.name {
+        // composefs wants fs-verity.
+        live("tune2fs", &["-O", "verity", root])?;
+    }
+    // A new ESP on the M.2 SSD is made empty; the USB drive's FAT keeps its files.
+    let fresh_esp = d.m2.is_some();
+    composefs(&image, root, &d.esp, fresh_esp, fs, &label)?;
+    if w.target == Target::Usb {
+        usb_boot_files(&d.esp)?;
+    }
+    unsafe { libc::sync() };
+    log("done: start Linux from it, and when it works run: sudo ps5-install method convert --finish");
+    log("if it does not: sudo ps5-install method convert --rollback, from the other drive's Linux");
+    Ok(())
 }
 
-/// The steps after btrfs-convert; each skipped when done.
-fn migrate(image: Option<&str>, root: &str, esp: &str, label: &str) -> Res {
-    bootc::mount_target(root, &BTRFS)?;
+/// The install beside the old one, whose /etc changes and /var come along; each step skipped when done.
+fn composefs(image: &str, root: &str, esp: &str, fresh_esp: bool, fs: &'static Filesystem, label: &str) -> Res {
+    bootc::mount_target(root, fs)?;
     let t = Path::new(TARGET);
     let old_root = t.join(OLD);
     if !old_root.exists() {
@@ -348,28 +474,21 @@ fn migrate(image: Option<&str>, root: &str, esp: &str, label: &str) -> Res {
         log(&format!("the old install is in /{OLD} now"));
     }
     let old = old_install(&old_root)?;
-    let image = image.map(str::to_string).or(old.image.clone()).ok_or("name the image to install")?;
 
     if deployment(t).is_none_or(|d| !d.join("etc").is_dir()) {
         // A run that stopped in bootc install: start that over.
         for e in new_entries(t)? {
             remove(&e)?;
         }
-        bootc::mkfs_esp(esp)?;
+        if fresh_esp {
+            bootc::mkfs_esp(esp)?;
+        }
         // bootc wants an empty root: directories that are mount points pass.
         let hide: Vec<PathBuf> = [OLD, SAVED].iter().map(|n| t.join(n)).filter(|p| p.is_dir()).collect();
         for h in &hide {
             run("mount", &["-t", "tmpfs", "-o", "size=1M,mode=0700", "tmpfs", &h.to_string_lossy()], 0)?;
         }
-        let i = Install {
-            image: &image,
-            part: root,
-            esp: Some(esp),
-            fs: &BTRFS,
-            backend: Backend::Composefs,
-            label,
-            args: &[],
-        };
+        let i = Install { image, part: root, esp: Some(esp), fs, backend: Backend::Composefs, label, args: &[] };
         let d = bootc::deploy(&i);
         for h in &hide {
             let _ = Command::new("umount").arg(h).status();
@@ -392,36 +511,45 @@ fn migrate(image: Option<&str>, root: &str, esp: &str, label: &str) -> Res {
         fs::rename(&old_var, &new_var).map_err(err(&old_var))?;
         log("/var: the old install's, moved");
     }
-    unsafe { libc::sync() };
-    log("done: run the payload's \"Keep the Linux on the M.2 SSD\" in PS5 OS, then start Linux without the USB drive");
-    log("when it works, run: sudo ps5-install method migrate --finish");
-    log("if it does not, start from the USB drive and run: sudo ps5-install method migrate --rollback");
     Ok(())
 }
 
-/// The SSD's root mounted (again, if it is the running system's), for f.
-fn with_root(f: impl FnOnce(&Path) -> Res) -> Res {
-    let root = part(1)?;
-    if !is_btrfs(&root) {
-        return Err(format!("{root} is not btrfs: nothing migrated"));
-    }
+/// The USB drive's FAT is the loader's: bootctl put systemd-boot there, psboot goes back, from the new install.
+fn usb_boot_files(fat: &str) -> Res {
+    let d = Path::new("/deployment");
+    fs::create_dir_all(d).map_err(err(d))?;
+    run("bootc", &["install", "mount", &format!("--sysroot={TARGET}"), "--latest", "--read-only", "/deployment"], 0)?;
+    let r = (|| {
+        let (kdir, stage1) = ps5_install::root::image_boot(d)?;
+        log("FAT partition: the new install's kernel and stage-1");
+        with_mounted(fat, |m| ps5_install::boot_files(m, &kdir.join("vmlinuz"), &stage1, None))
+    })();
+    let _ = Command::new("umount").arg(d).status();
+    r
+}
+
+/// The root mounted, for f, when a conversion left something to undo or delete.
+fn with_root(target: Target, f: impl FnOnce(&Path) -> Res) -> Res {
+    let root = drive(target)?.root;
+    drop(ps5_install::open(&root, "", false)?);
     with_mounted(&root, |m| {
-        if !m.join(OLD).is_dir() {
-            return Err(format!("{root} has no /{OLD}: no old install there"));
+        if !m.join(OLD).is_dir() && !m.join(SAVED).is_dir() {
+            return Err(format!("{root} has neither /{OLD} nor {SAVED}: nothing converted"));
         }
         f(m)
     })
 }
 
-pub fn rollback(yes: bool) -> Res {
-    with_root(|m| {
+/// Back to the old install, if there is one; ext4 comes back by btrfs-convert -r, which loses what was
+/// written since.
+pub fn rollback(target: Target, yes: bool) -> Res {
+    with_root(target, |m| {
         let old_root = m.join(OLD);
+        if !old_root.is_dir() {
+            return Err(format!("no /{OLD}: the install was not moved. ext4 comes back with btrfs-convert -r"));
+        }
         let old = old_install(&old_root)?;
-        ask(
-            yes,
-            &format!("This deletes the composefs install on {} and puts the old one back.", part(1)?),
-            "ROLLBACK",
-        )?;
+        ask(yes, "This deletes the composefs install and puts the old one back.", "ROLLBACK")?;
         let (old_var, new_var) =
             (old_root.join("ostree/deploy").join(&old.stateroot).join("var"), m.join("state/os/default/var"));
         if !old_var.exists() && new_var.is_dir() {
@@ -436,36 +564,42 @@ pub fn rollback(yes: bool) -> Res {
         }
         fs::remove_dir(&old_root).map_err(err(&old_root))?;
         unsafe { libc::sync() };
-        log("the old install is back, on btrfs; ext4's copy is still in ext2_saved");
-        log(&format!("(btrfs-convert -r {} would bring ext4 back)", part(1)?));
+        log("the old install is back");
+        if m.join(SAVED).is_dir() {
+            log("on btrfs; ext4's copy is still in ext2_saved (btrfs-convert -r would bring ext4 back)");
+        }
         Ok(())
     })
 }
 
-pub fn finish(yes: bool) -> Res {
-    with_root(|m| {
+pub fn finish(target: Target, yes: bool) -> Res {
+    with_root(target, |m| {
         let old_root = m.join(OLD);
-        if deployment(m).is_none() {
-            return Err("no composefs deployment: run migrate first".into());
-        }
-        let vars: Vec<_> = fs::read_dir(old_root.join("ostree/deploy"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|s| s.path().join("var"))
-            .filter(|v| v.is_dir())
-            .collect();
-        if let Some(v) = vars.first() {
-            return Err(format!("{} is still there: run migrate again to move /var", v.display()));
-        }
-        ask(yes, &format!("This deletes the old install on {} and ext4's copy, for good.", part(1)?), "DELETE")?;
-        for s in fs::read_dir(old_root.join("ostree/deploy")).into_iter().flatten().flatten() {
-            for d in fs::read_dir(s.path().join("deploy")).into_iter().flatten().flatten() {
-                mutable(&d.path())?;
+        if old_root.is_dir() {
+            if deployment(m).is_none() {
+                return Err("no composefs deployment: run convert first".into());
+            }
+            let vars: Vec<_> = fs::read_dir(old_root.join("ostree/deploy"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|s| s.path().join("var"))
+                .filter(|v| v.is_dir())
+                .collect();
+            if let Some(v) = vars.first() {
+                return Err(format!("{} is still there: run convert again to move /var", v.display()));
             }
         }
-        mutable(&old_root)?;
-        fs::remove_dir_all(&old_root).map_err(err(&old_root))?;
+        ask(yes, "This deletes the old install and ext4's copy, where there are, for good.", "DELETE")?;
+        if old_root.is_dir() {
+            for s in fs::read_dir(old_root.join("ostree/deploy")).into_iter().flatten().flatten() {
+                for d in fs::read_dir(s.path().join("deploy")).into_iter().flatten().flatten() {
+                    mutable(&d.path())?;
+                }
+            }
+            mutable(&old_root)?;
+            fs::remove_dir_all(&old_root).map_err(err(&old_root))?;
+        }
         if m.join(SAVED).is_dir() {
             run("btrfs", &["subvolume", "delete", &m.join(SAVED).to_string_lossy()], 0)?;
         }
@@ -480,7 +614,7 @@ mod tests {
 
     #[test]
     fn etc() {
-        let d = std::env::temp_dir().join(format!("ps5-migrate-etc-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("ps5-convert-etc-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         let (old, base) = (d.join("etc"), d.join("usr/etc"));
         for root in [&old, &base] {

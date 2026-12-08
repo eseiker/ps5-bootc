@@ -2,7 +2,7 @@
 # ps5-install install on a loop disk, through the runtime from ghcr.io:
 # ostree: btrfs on ostree. composefs: ext4 on composefs to an M.2 SSD's
 # layout, whose entries go to init's ESP; the image needs systemd-boot.
-# migrate: an M.2 SSD's ext4 on ostree without the ESP to btrfs on composefs,
+# migrate: convert, an M.2 SSD's ext4 on ostree without the ESP to btrfs on composefs,
 # back, again, and finished.
 # With PS5BOOT_TESTS=<ps5boot's test binary>, ostree also counts a boot on the installed disk.
 # Usage: sudo env PS5_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-install> ostree|composefs|migrate <image>
@@ -122,16 +122,16 @@ if [ "$BACKEND" = migrate ]; then
         grep -Eq '^options .*composefs(\.digest)?=' <<<"$entry"
         umount "$W/m"
     }
-    "$BIN" method migrate --yes
+    "$BIN" method convert --target m2 --filesystem btrfs --backend composefs --yes
     check
-    "$BIN" method migrate --rollback --yes
+    "$BIN" method convert --target m2 --rollback --yes
     mount "${LOOP}p1" "$W/m"
     [ -d "$W/m/ostree/deploy/default/var/home/ps5test" ] && [ ! -e "$W/m/state" ] && [ ! -e "$W/m/ps5-ostree" ]
     umount "$W/m"
     # Again, from btrfs on: what a run that stopped after btrfs-convert does.
-    "$BIN" method migrate --yes
+    "$BIN" method convert --target m2 --filesystem btrfs --backend composefs --yes
     check
-    "$BIN" method migrate --finish --yes
+    "$BIN" method convert --target m2 --finish --yes
     mount "${LOOP}p1" "$W/m"
     [ ! -e "$W/m/ps5-ostree" ] && [ ! -e "$W/m/ext2_saved" ]
     [ "$(cat "$W/m/state/os/default/var/home/ps5test/file")" = kept ]

@@ -185,7 +185,7 @@ The root can live on the M.2 SSD; stage-1 finds it by
 1. Format the SSD in PS5 OS (Settings → Storage → M.2 SSD Storage).
 2. Boot Linux from the USB drive: `sudo ps5-install init`. Partition 1
    is the root, partition 2 a 1 GiB ESP at the end for the composefs backend
-   (SSDs partitioned before it have none: init again, or migrate below).
+   (SSDs partitioned before it have none: init again, or convert below).
 3. Boot PS5 OS once. It must not ask to format the SSD; if it does, don't.
 4. Boot Linux from the USB drive: `sudo ps5-install install [IMAGE]`
    (`--filesystem btrfs` or `xfs` for those, `--label` for another label).
@@ -201,13 +201,16 @@ from them boots the newer one on the SSD's ESP instead (a few seconds more,
 until the payload puts new boot files in `/data`). `psboot.ps5.chain=0` in
 `cmdline.txt` keeps the one in `/data`, such as a test build.
 
-An SSD install of ext4 on ostree becomes btrfs on composefs in place with
-`sudo ps5-install method migrate`, run from the USB drive: it shrinks the root
-by 1 GiB for the ESP, runs `btrfs-convert` and installs the same image beside
-the old install, whose `/var` and changes to `/etc` come along (layered
-packages and hand-added kernel arguments don't). The old install waits in
-`/ps5-ostree`, ext4's copy in `ext2_saved`: `migrate --rollback` goes back,
-`migrate --finish` deletes them once the new one boots.
+An install converts in place with `sudo ps5-install method convert --target
+m2|usb [--filesystem btrfs] [--backend composefs] [IMAGE]`: the M.2 SSD's
+from the USB drive's Linux, the USB drive's from the SSD's. ext4 becomes
+btrfs (`btrfs-convert`); ostree becomes composefs, the image (by default the
+one it follows) installed beside the old install, whose `/var` and changes to
+`/etc` come along (layered packages and hand-added kernel arguments don't).
+An SSD partitioned before the ESP gives the root's last GiB for one; the USB
+drive's FAT is its ESP. The old install waits in `/ps5-ostree`, ext4's copy
+in `ext2_saved`: `--rollback` goes back to the old install, `--finish`
+deletes both once the new one boots. Only those two directions convert.
 
 ### With nothing but the PS5
 

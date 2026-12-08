@@ -230,7 +230,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: bootc install from the runtime, to btrfs on ostree or ext4 on composefs, or the M.2 migration
+      - name: bootc install from the runtime, to btrfs on ostree or ext4 on composefs, or converting an M.2 install
         env:
           BACKEND: ${{ matrix.backend }}
           RUNTIME: ${{ needs.runtime.outputs.ref }}

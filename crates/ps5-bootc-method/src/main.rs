@@ -1,7 +1,7 @@
 //! ps5-bootc's install method, in its runtime (runtime/) at /usr/libexec/ps5-install/method:
-//! ps5-install runs it chrooted there for roots the disk image does not make, and `ps5-install method migrate`.
+//! ps5-install runs it chrooted there for roots the disk image does not make, and `ps5-install method convert`.
 mod bootc;
-mod migrate;
+mod convert;
 
 use bootc::Install;
 use ps5_install::Res;
@@ -12,10 +12,12 @@ const USAGE: &str = "\
 ps5-bootc's install method, which ps5-install runs in its runtime.
 
 Usage (ps5-install method ...):
-  migrate [IMAGE]       turn the SSD's ext4 root on ostree into btrfs on composefs, keeping /var and the
-                        changes to /etc
-  migrate --rollback    go back to the old install, on btrfs
-  migrate --finish      delete the old install and ext4's copy
+  convert --target m2|usb [--filesystem btrfs] [--backend composefs] [IMAGE]
+                        convert a root in place: ext4 to btrfs, ostree to composefs (IMAGE, default the one
+                        it follows, installed beside the old install, keeping /var and the changes to /etc),
+                        or both; on the M.2 SSD from the USB drive's Linux, on the USB drive from the SSD's
+  convert --target m2|usb --rollback   go back to the old install (the file system stays)
+  convert --target m2|usb --finish     delete the old install and ext4's copy
   -y, --yes             do not ask
 
 Run by ps5-install:
@@ -94,9 +96,7 @@ fn main() {
     let yes = a.has("-y") || a.has("--yes");
     let r = match a.words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["install"] => install(&a),
-        ["migrate"] if a.has("--rollback") => migrate::rollback(yes),
-        ["migrate"] if a.has("--finish") => migrate::finish(yes),
-        ["migrate", ref image @ ..] if image.len() < 2 => migrate::start(image.first().copied(), yes),
+        ["convert", ref image @ ..] if image.len() < 2 => convert(&a, image.first().copied(), yes),
         [] => usage_error("no command"),
         _ => usage_error(&format!("unknown command: {}", a.words.join(" "))),
     };
@@ -104,6 +104,19 @@ fn main() {
         ps5_install::log(&e);
         exit(1);
     }
+}
+
+fn convert(a: &Args, image: Option<&str>, yes: bool) -> Res {
+    let target = a.need("target")?.parse()?;
+    if a.has("--rollback") {
+        return convert::rollback(target, yes);
+    }
+    if a.has("--finish") {
+        return convert::finish(target, yes);
+    }
+    let fs = a.opt("filesystem").map(Filesystem::named).transpose()?;
+    let backend = a.opt("backend").map(str::parse).transpose()?;
+    convert::start(&convert::Want { target, fs, backend, image: image.map(String::from) }, yes)
 }
 
 fn install(a: &Args) -> Res {
@@ -128,8 +141,8 @@ mod tests {
         let a = p(&["install", "--image=i", "--part", "/dev/x", "--", "--karg", "a"]).unwrap();
         assert_eq!((a.opt("image"), a.opt("part")), (Some("i"), Some("/dev/x")));
         assert_eq!((a.words, a.rest), (vec!["install".to_string()], vec!["--karg".to_string(), "a".into()]));
-        let a = p(&["migrate", "-y", "--finish"]).unwrap();
-        assert!(a.has("-y") && a.has("--finish") && a.words == ["migrate"]);
+        let a = p(&["convert", "-y", "--target", "m2", "--finish"]).unwrap();
+        assert!(a.has("-y") && a.has("--finish") && a.opt("target") == Some("m2") && a.words == ["convert"]);
         assert_eq!(p(&["install", "--part"]).err().as_deref(), Some("--part needs a value"));
         assert_eq!(p(&["-x"]).err().as_deref(), Some("unknown option -x"));
     }
