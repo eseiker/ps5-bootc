@@ -66,7 +66,7 @@ Linux cannot write `/data`: a stage-1 started from there boots the ESP's
 UKI instead when it is newer (`psboot.ps5.chain=0`: never).
 
 The FAT is mounted at `/boot/efi`. Without `cmdline.txt` the payload starts
-Linux with `console=ttyTitania0 console=tty0 idle=halt preempt=full`, without
+Linux with `console=tty0 idle=halt preempt=full`, without
 `vram.txt` (hex) with 512 MiB of VRAM. In `cmdline.txt`:
 
 - `psboot.root=` names the root: `LABEL=`, `UUID=`, `PARTLABEL=`,

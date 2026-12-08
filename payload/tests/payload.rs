@@ -553,7 +553,7 @@ fn data_boot() {
     assert!(!conf.contains("time="), "the time goes to Linux in memory");
     assert_eq!(
         ps5.data_cmdline().trim_end(),
-        "console=ttyTitania0 console=tty0 idle=halt preempt=full psboot.root=LABEL=ps5root-m2"
+        "console=tty0 idle=halt preempt=full psboot.root=LABEL=ps5root-m2"
     );
     assert!(ps5.manifest("latest"));
 
