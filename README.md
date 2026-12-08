@@ -202,15 +202,19 @@ until the payload puts new boot files in `/data`). `psboot.ps5.chain=0` in
 `cmdline.txt` keeps the one in `/data`, such as a test build.
 
 An install converts in place with `sudo ps5-install method convert --target
-m2|usb [--filesystem btrfs] [--backend composefs] [IMAGE]`: the M.2 SSD's
-from the USB drive's Linux, the USB drive's from the SSD's. ext4 becomes
-btrfs (`btrfs-convert`); ostree becomes composefs, the image (by default the
-one it follows) installed beside the old install, whose `/var` and changes to
-`/etc` come along (layered packages and hand-added kernel arguments don't).
-An SSD partitioned before the ESP gives the root's last GiB for one; the USB
-drive's FAT is its ESP. The old install waits in `/ps5-ostree`, ext4's copy
-in `ext2_saved`: `--rollback` goes back to the old install, `--finish`
-deletes both once the new one boots. Only those two directions convert.
+m2|usb [--filesystem FS] [--backend BACKEND] [IMAGE]`: the M.2 SSD's from the
+USB drive's Linux, the USB drive's from the SSD's. It checks first whether the
+step can be done in place and says why not. ext4 becomes btrfs
+(`btrfs-convert`), and btrfs goes back to the ext4 it was while ext4's copy
+in `ext2_saved` is kept (losing what was written since); other file systems
+don't convert. ostree becomes composefs and composefs ostree: the image (by
+default the one it follows) is installed beside the old install, whose
+`/var` and changes to `/etc` come along (layered packages and hand-added
+kernel arguments don't). composefs on an SSD partitioned before the ESP gives
+the root's last GiB for one (ext4 or btrfs only); the USB drive's FAT is its
+ESP. The old install waits in `/ps5-ostree` or `/ps5-composefs`:
+`--rollback` goes back to it, `--finish` deletes it and `ext2_saved` once the
+new one boots.
 
 ### With nothing but the PS5
 

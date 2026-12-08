@@ -2,10 +2,10 @@
 # ps5-install install on a loop disk, through the runtime from ghcr.io:
 # ostree: btrfs on ostree. composefs: ext4 on composefs to an M.2 SSD's
 # layout, whose entries go to init's ESP; the image needs systemd-boot.
-# migrate: convert, an M.2 SSD's ext4 on ostree without the ESP to btrfs on composefs,
-# back, again, and finished.
+# convert: an M.2 SSD's ext4 on ostree without the ESP to btrfs on composefs,
+# back to ostree and to ext4, again, finished, and to ostree on btrfs.
 # With PS5BOOT_TESTS=<ps5boot's test binary>, ostree also counts a boot on the installed disk.
-# Usage: sudo env PS5_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-install> ostree|composefs|migrate <image>
+# Usage: sudo env PS5_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-install> ostree|composefs|convert <image>
 set -euo pipefail
 BIN="$(realpath "$1")"
 BACKEND="$2"
@@ -78,7 +78,7 @@ LOOP="$(losetup -P --show -f "$W/disk.img")"
 export PS5_INSTALL_DISK="$LOOP"
 lba() { sed -nE "s/.*partition $1: LBA ([0-9]+)\.\.([0-9]+) .*/\1 \2/p" <<<"$parts"; }
 
-if [ "$BACKEND" = migrate ]; then
+if [ "$BACKEND" = convert ]; then
     # init as it was before the ESP: the root to the end.
     parts="$(PS5_INSTALL_ESP=0 "$BIN" init --yes)"
     echo "$parts"
@@ -98,7 +98,7 @@ if [ "$BACKEND" = migrate ]; then
     mkdir -p "$W/m/ostree/deploy/default/var/home/ps5test"
     echo kept >"$W/m/ostree/deploy/default/var/home/ps5test/file"
     echo 'ps5test:x:1500:1500::/var/home/ps5test:/bin/bash' >>"$deploy/etc/passwd"
-    echo added >"$deploy/etc/ps5-migrate-added"
+    echo added >"$deploy/etc/ps5-convert-added"
     [ -e "$deploy/usr/etc/shells" ] && rm "$deploy/etc/shells"
     umount "$W/m"
 
@@ -112,7 +112,7 @@ if [ "$BACKEND" = migrate ]; then
         [ "$(cat "$W/m/state/os/default/var/home/ps5test/file")" = kept ]
         etc="$(echo "$W"/m/state/deploy/*/etc)"
         grep -q '^ps5test:' "$etc/passwd"
-        grep -q added "$etc/ps5-migrate-added"
+        grep -q added "$etc/ps5-convert-added"
         [ ! -e "$etc/shells" ]
         umount "$W/m"
         mount -o ro "${LOOP}p2" "$W/m"
@@ -128,7 +128,11 @@ if [ "$BACKEND" = migrate ]; then
     mount "${LOOP}p1" "$W/m"
     [ -d "$W/m/ostree/deploy/default/var/home/ps5test" ] && [ ! -e "$W/m/state" ] && [ ! -e "$W/m/ps5-ostree" ]
     umount "$W/m"
-    # Again, from btrfs on: what a run that stopped after btrfs-convert does.
+    "$BIN" method convert --target m2 --filesystem ext4 --yes
+    [ "$(blkid -p -o value -s TYPE "${LOOP}p1")" = ext4 ]
+    mount "${LOOP}p1" "$W/m"
+    [ "$(cat "$W/m/ostree/deploy/default/var/home/ps5test/file")" = kept ] && [ ! -e "$W/m/ext2_saved" ]
+    umount "$W/m"
     "$BIN" method convert --target m2 --filesystem btrfs --backend composefs --yes
     check
     "$BIN" method convert --target m2 --finish --yes
@@ -136,8 +140,23 @@ if [ "$BACKEND" = migrate ]; then
     [ ! -e "$W/m/ps5-ostree" ] && [ ! -e "$W/m/ext2_saved" ]
     [ "$(cat "$W/m/state/os/default/var/home/ps5test/file")" = kept ]
     umount "$W/m"
+    # No ext4 to go back to now; composefs to ostree is.
+    if "$BIN" method convert --target m2 --filesystem ext4 --yes; then exit 1; fi
+    "$BIN" method convert --target m2 --backend ostree --yes
+    mount "${LOOP}p1" "$W/m"
+    [ -d "$W/m/ps5-composefs/composefs" ] && [ ! -e "$W/m/composefs" ]
+    [ "$(cat "$W/m/ostree/deploy/default/var/home/ps5test/file")" = kept ]
+    grep -q '^ps5test:' "$W"/m/ostree/deploy/default/deploy/*.0/etc/passwd
+    umount "$W/m"
+    "$BIN" method convert --target m2 --finish --yes
+    mount "${LOOP}p1" "$W/m"
+    [ ! -e "$W/m/ps5-composefs" ]
+    umount "$W/m"
+    mount -o ro "${LOOP}p2" "$W/m"
+    if grep -qs composefs "$W"/m/loader/entries/*.conf; then exit 1; fi
+    umount "$W/m"
     [ ! -e /run/ps5-install-runtime ]
-    echo "=== migration to btrfs on composefs ok ==="
+    echo "=== conversions ok ==="
     exit 0
 fi
 

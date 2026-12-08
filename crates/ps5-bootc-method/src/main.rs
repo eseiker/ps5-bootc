@@ -12,10 +12,11 @@ const USAGE: &str = "\
 ps5-bootc's install method, which ps5-install runs in its runtime.
 
 Usage (ps5-install method ...):
-  convert --target m2|usb [--filesystem btrfs] [--backend composefs] [IMAGE]
-                        convert a root in place: ext4 to btrfs, ostree to composefs (IMAGE, default the one
-                        it follows, installed beside the old install, keeping /var and the changes to /etc),
-                        or both; on the M.2 SSD from the USB drive's Linux, on the USB drive from the SSD's
+  convert --target m2|usb [--filesystem FS] [--backend BACKEND] [IMAGE]
+                        convert a root in place, on the M.2 SSD from the USB drive's Linux, on the USB drive
+                        from the SSD's, where it can: ext4 to btrfs, btrfs back to the ext4 it was (from
+                        ext2_saved, losing what was written since); a backend for another (IMAGE, default the
+                        one it follows, installed beside the old install, keeping /var and the changes to /etc)
   convert --target m2|usb --rollback   go back to the old install (the file system stays)
   convert --target m2|usb --finish     delete the old install and ext4's copy
   -y, --yes             do not ask
