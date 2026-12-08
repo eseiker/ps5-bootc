@@ -551,10 +551,7 @@ fn data_boot() {
     assert!(!conf.contains("wifi_") && !holds(&read(&p(DATA).join(UKI)), b"secret"));
     assert!(!conf.contains("x/old"));
     assert!(!conf.contains("time="), "the time goes to Linux in memory");
-    assert_eq!(
-        ps5.data_cmdline().trim_end(),
-        "console=tty0 idle=halt preempt=full psboot.root=LABEL=ps5root-m2"
-    );
+    assert_eq!(ps5.data_cmdline().trim_end(), "console=tty0 idle=halt preempt=full psboot.root=LABEL=ps5root-m2");
     assert!(ps5.manifest("latest"));
 
     eprintln!("=== kept: cmdline.txt with a root (as it was spelled before psboot.root=), vram.txt ===");
