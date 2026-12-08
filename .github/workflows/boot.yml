@@ -226,11 +226,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [ostree, composefs, convert]
+        backend: [ostree, composefs, convert, convert-usb]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: bootc install from the runtime, to btrfs on ostree or ext4 on composefs, or converting an M.2 install
+      - name: bootc install from the runtime, to btrfs on ostree or ext4 on composefs, or converting an install
         env:
           BACKEND: ${{ matrix.backend }}
           RUNTIME: ${{ needs.runtime.outputs.ref }}
@@ -250,6 +250,21 @@ jobs:
               sudo podman build -q -t "$image" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -f - .
             echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
             sudo podman push "$image"
+          fi
+          if [ "$BACKEND" = convert-usb ]; then
+            # The USB drive's FAT gets psboot from the image: main's kernel package's /usr/lib/ps5-boot in it.
+            image+="-ps5-boot"
+            if ! skopeo inspect --raw "docker://$image" >/dev/null 2>&1; then
+              sudo apt-get install -y -qq libarchive-tools >/dev/null
+              kernel="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-kernel:latest"
+              sudo podman pull -q "$kernel"
+              mkdir -p work/kernel
+              sudo sh -c 'for r in "$1"/rpm/*.rpm; do bsdtar -xf "$r" -C work/kernel; done' - "$(sudo podman image mount "$kernel")"
+              printf 'FROM %s\nCOPY usr/lib/ps5-boot /usr/lib/ps5-boot\n' "${image%-ps5-boot}" |
+                sudo podman build -q -t "$image" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -f - work/kernel
+              echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+              sudo podman push "$image"
+            fi
           fi
           tests=
           if [ "$BACKEND" = ostree ]; then

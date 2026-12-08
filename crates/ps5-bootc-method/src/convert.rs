@@ -708,6 +708,8 @@ fn with_root(target: Target, f: impl FnOnce(&Path, Option<Backend>) -> Res) -> R
 
 /// Back to the old install; the file system stays (btrfs -> ext4 is a convert of its own).
 pub fn rollback(target: Target, yes: bool) -> Res {
+    let esp = drive(target)?.esp;
+    let mut dropped = None;
     with_root(target, |m, half| {
         let Some(from) = half else {
             return Err("no old install waits there: --filesystem ext4 brings back ext4".into());
@@ -715,6 +717,7 @@ pub fn rollback(target: Target, yes: bool) -> Res {
         let old_root = m.join(old_dir(from));
         let old = old_install(&old_root, from)?;
         let to = other(from);
+        dropped = Some(to);
         ask(
             yes,
             &format!("This deletes the {} install and puts the old {} one back.", to.name(), from.name()),
@@ -743,7 +746,11 @@ pub fn rollback(target: Target, yes: bool) -> Res {
         unsafe { libc::sync() };
         log(&format!("the old {} install is back", from.name()));
         Ok(())
-    })
+    })?;
+    if dropped == Some(Backend::Composefs) {
+        drop_composefs_boot(&esp)?;
+    }
+    Ok(())
 }
 
 pub fn finish(target: Target, yes: bool) -> Res {
@@ -779,24 +786,41 @@ pub fn finish(target: Target, yes: bool) -> Res {
         Ok(())
     })?;
     if from == Some(Backend::Composefs) {
-        // Its kernels and entries on the ESP; the root's own entries are the ones booted now.
-        with_mounted(&esp, |m| {
-            for e in fs::read_dir(m.join("loader/entries")).into_iter().flatten().flatten() {
-                let text = fs::read_to_string(e.path()).unwrap_or_default();
-                if text.lines().any(|l| l.starts_with("options ") && l.contains("composefs=")) {
-                    remove(&e.path())?;
-                }
-            }
-            for e in fs::read_dir(m.join("EFI/Linux")).into_iter().flatten().flatten() {
-                if e.file_name().to_string_lossy().starts_with("bootc_composefs-") {
-                    remove(&e.path())?;
-                }
-            }
-            log(&format!("{esp}: the composefs install's kernels and entries are gone"));
-            Ok(())
-        })?;
+        drop_composefs_boot(&esp)?;
     }
     Ok(())
+}
+
+/// The composefs install's entries on the ESP and the kernels they name; the root's own entries are the
+/// ones booted now.
+fn drop_composefs_boot(esp: &str) -> Res {
+    with_mounted(esp, |m| {
+        for e in fs::read_dir(m.join("loader/entries")).into_iter().flatten().flatten() {
+            let text = fs::read_to_string(e.path()).unwrap_or_default();
+            if !text.lines().any(|l| l.starts_with("options ") && l.contains("composefs=")) {
+                continue;
+            }
+            for l in text.lines() {
+                let Some(("linux" | "initrd", f)) = l.split_once(char::is_whitespace) else { continue };
+                let f = m.join(f.trim().trim_start_matches('/'));
+                if f.starts_with(m) && f.is_file() {
+                    remove(&f)?;
+                    // Its directory, when that held only its kernel.
+                    if let Some(d) = f.parent().filter(|d| *d != m) {
+                        let _ = fs::remove_dir(d);
+                    }
+                }
+            }
+            remove(&e.path())?;
+        }
+        for e in fs::read_dir(m.join("EFI/Linux")).into_iter().flatten().flatten() {
+            if e.file_name().to_string_lossy().starts_with("bootc_composefs-") {
+                remove(&e.path())?;
+            }
+        }
+        log(&format!("{esp}: the composefs install's kernels and entries are gone"));
+        Ok(())
+    })
 }
 
 #[cfg(test)]
