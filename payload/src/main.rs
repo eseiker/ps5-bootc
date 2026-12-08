@@ -152,6 +152,11 @@ fn main() {
         let _ = SSID.set(ssid);
     });
     std::thread::spawn(ps5os::m2_report);
+    std::thread::spawn(|| {
+        if databoot::behind() {
+            api::start(Job::BootFiles, databoot::follow);
+        }
+    });
     let server = std::sync::Arc::new(server);
     let workers: Vec<_> = (0..WORKERS)
         .map(|_| {

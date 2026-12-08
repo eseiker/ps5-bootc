@@ -114,7 +114,7 @@
     </section>
     <section>
       <h2>Boot files</h2>
-      <div class="dim note">Kernel, stage-1 and installer from <span id="boot-repo"></span>: latest is from main, pr-N from a pull request. Updating writes them to the USB drive and <span class="data-dir"></span>; cmdline.txt and vram.txt stay.</div>
+      <div class="dim note">Kernel, stage-1 and installer from <span id="boot-repo"></span>: latest is from main, pr-N from a pull request. The ones in <span class="data-dir"></span> follow this tag whenever the payload starts; the USB drive's follow the Linux on it. Updating now writes them to both; cmdline.txt and vram.txt stay.</div>
       <label>Tag <input id="boot-ref" placeholder="latest"></label>
       <button id="boot-files" onclick="bootFiles()">Update boot files</button>
       <label>Folder without a USB drive <input id="data-dir" placeholder="/data/ps5-linux/" autocomplete="off"></label>

@@ -135,6 +135,49 @@ fn update_in(dir: &Path, files: &HashMap<String, Vec<u8>>, settings: Option<Stri
     written.map(drop).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
+/// Beside /data's boot files: the ps5-boot they are from and its [`registry::digests`].
+const GOT: &str = "ps5-boot.txt";
+
+fn got(r: &str) -> Result<String, String> {
+    let r = boot_ref(r);
+    Ok(format!("{r} {}\n", registry::digests(&r)?))
+}
+
+/// Notes in /data what its boot files are from now.
+fn note(r: &str) {
+    if let Err(e) = got(r).and_then(|g| write(GOT, &[g.as_bytes()])) {
+        log(&format!("{GOT}: {e}"));
+    }
+}
+
+/// Whether /data's boot files are not those of the Advanced tag (latest: main) any more, or not known to be. Only
+/// /data with boot files, which only an M.2 SSD install puts there, and only for a start from there: none with a
+/// USB drive that has boot files in, as the loader starts those.
+pub fn behind() -> bool {
+    has_boot_files(&data_dir()) && disk::fat_dir().is_none() && {
+        let r = get(&conf(), "boot").unwrap_or("").to_string();
+        let have = std::fs::read_to_string(data_dir().join(GOT)).ok();
+        match got(&r) {
+            Ok(now) => have.as_deref() != Some(&now),
+            Err(e) => {
+                log(&format!("boot files in {}: not checked: {e}", data_dir_str()));
+                false
+            }
+        }
+    }
+}
+
+/// When the payload starts: /data's boot files follow the Advanced tag, as the OS keeps a USB drive's.
+pub fn follow() -> Result<(), String> {
+    let r = get(&conf(), "boot").unwrap_or("").to_string();
+    let files = boot_files(&r)?;
+    let installer = has_installer().then(|| install_conf().map(|c| settings::installer(&c.0))).transpose()?;
+    update_in(&data_dir(), &files, installer)?;
+    note(&r);
+    log(&format!("updated the boot files in {}", data_dir().display()));
+    Ok(())
+}
+
 pub fn update(r: &str) -> Result<(), String> {
     let files = boot_files(r)?;
     let mut places = 0;
@@ -147,6 +190,7 @@ pub fn update(r: &str) -> Result<(), String> {
     if has_boot_files(&data_dir()) {
         let installer = has_installer().then(|| install_conf().map(|c| settings::installer(&c.0))).transpose()?;
         update_in(&data_dir(), &files, installer)?;
+        note(r);
         log(&format!("updated the boot files in {}", data_dir().display()));
         places += 1;
     }
@@ -190,6 +234,7 @@ pub fn run(m2: M2) -> Result<(), String> {
         }
     };
     write(SHIM, &[&files["uboot-shim"]])?;
+    note(get(&conf(), "boot").unwrap_or(""));
     let old = std::fs::read_to_string(data_dir().join("cmdline.txt")).ok().filter(|s| !s.trim().is_empty());
     let new = files.get("cmdline.txt").map(|b| String::from_utf8_lossy(b).into_owned());
     write("cmdline.txt", &[fit(&old.or(new).unwrap_or_default()).as_bytes()])?;

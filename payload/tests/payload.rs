@@ -809,7 +809,25 @@ fn updating_the_boot_files() {
     assert!(ps5.manifest("pr-8"));
     assert!(read(&p("boot/psboot.efi")) == read(&p(DATA).join(UKI)));
     assert!(read(&p("boot/uboot-shim")) == read(&p(DATA).join(SHIM)));
-    fs::remove_dir_all(p("fs/mnt/usb0")).unwrap();
+
+    eprintln!("=== a new start of the payload: /data follows the tag (latest) when ps5-boot has other files ===");
+    drop(payload);
+    fs::write(p("boot/uboot-shim"), shim(MIB)).unwrap();
+    let payload = ps5.serve(&[]);
+    assert!(until(10, || payload.log().contains("ps5-bootc ")));
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert!(!payload.log().contains("boot-files: start"), "not with a USB drive: the loader starts its files");
+    drop(payload);
+    fs::rename(p(USB), p("usb-out")).unwrap();
+    let payload = ps5.serve(&[]);
+    assert!(until(30, || read(&p(DATA).join(SHIM)) == read(&p("boot/uboot-shim"))), "/data followed");
+    assert!(until(30, || payload.json("status")["job"].is_null()));
+    drop(payload);
+    let payload = ps5.serve(&[]);
+    assert!(until(10, || payload.log().contains("ps5-bootc ")));
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert!(!payload.log().contains("boot-files: start"), "nothing new: nothing got");
+    fs::remove_dir_all(p("usb-out")).unwrap();
     fs::remove_dir_all(p("fs/data/ps5-linux")).unwrap();
     assert!(!payload.job("boot-files", "{}"), "nowhere to update");
 }

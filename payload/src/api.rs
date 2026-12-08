@@ -259,7 +259,7 @@ fn install<M: InstallMethod>(req: &mut Request) -> Resp {
     })
 }
 
-fn start(job: Job, f: impl FnOnce() -> Result<(), String> + Send + 'static) -> Resp {
+pub fn start(job: Job, f: impl FnOnce() -> Result<(), String> + Send + 'static) -> Resp {
     {
         let mut s = STATE.lock().unwrap();
         if let Some(j) = s.job {
