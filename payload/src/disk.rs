@@ -106,7 +106,7 @@ fn open_rw(root: &Root) -> Result<File, String> {
 
 /// The folder on a USB drive the loader boots from: the first with a kernel, in its order.
 pub fn fat_dir() -> Option<PathBuf> {
-    USB_DIRS.iter().map(|d| sys(d)).find(|d| d.join("bzImage").exists())
+    USB_DIRS.iter().map(|d| sys(d)).find(|d| crate::databoot::has_boot_files(d))
 }
 
 /// Stage-1's list of every root's boot entries, as of the last start of Linux with the USB drive in.

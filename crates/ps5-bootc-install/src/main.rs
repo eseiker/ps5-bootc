@@ -279,7 +279,7 @@ fn me() -> std::path::PathBuf {
     std::env::current_exe().unwrap_or_else(|_| Path::new("/").join(INSTALLER))
 }
 
-/// The loader's bzImage and the UKI it starts, so that the OS boots on UEFI: U-Boot (uboot-shim), and the kernel
+/// The loader's kernel and the UKI it starts, so that the OS boots on UEFI: U-Boot (uboot-shim), and the kernel
 /// and stage-1 on psboot-stub.efi. Both are beside stage-1.
 fn built(kernel: &Path, stage1: &Path) -> Res<[Vec<u8>; 2]> {
     let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
@@ -297,9 +297,8 @@ fn built(kernel: &Path, stage1: &Path) -> Res<[Vec<u8>; 2]> {
 /// make, or already part of the new files: files put there by hand (a test build) stay.
 fn boot_files(dir: &Path, kernel: &Path, stage1: &Path, was: Option<(&Path, &Path)>) -> Res {
     let new = built(kernel, stage1)?;
-    let have = ["bzImage", UKI].map(|f| fs::read(dir.join(f)).ok());
-    let shim = fs::read(dir.join(SHIM)).ok();
-    if have.iter().zip(&new).all(|(h, n)| h.as_ref() == Some(n)) && shim.as_ref() == Some(&new[0]) {
+    let have = [SHIM, UKI].map(|f| fs::read(dir.join(f)).ok());
+    if have.iter().zip(&new).all(|(h, n)| h.as_ref() == Some(n)) {
         return Ok(());
     }
     if let Some((k, s)) = was {

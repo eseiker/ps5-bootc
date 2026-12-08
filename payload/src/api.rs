@@ -230,6 +230,7 @@ fn status(from_ps5: bool) -> Value {
         "usb_error": usb.err(),
         "fat": disk::fat_dir(),
         "data": data,
+        "data_boot": databoot::has_boot_files(&settings::data_dir()),
         "data_dir": settings::data_dir_str(),
         "entries": entries,
         "installer": databoot::has_installer(),

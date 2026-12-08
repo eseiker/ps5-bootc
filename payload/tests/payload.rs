@@ -448,7 +448,7 @@ fn install_at_the_next_start() {
     let now = read(&ps5.root_dev());
     assert!(now.starts_with(b"ps5-bootc: ") && now[64..MIB].iter().all(|&b| b == 0) && now[MIB..] == btrfs[MIB..]);
     assert_eq!(payload.json("status")["usb"]["fs"], "pending");
-    assert!(read(&p("fs/mnt/usb0/bzImage")) == read(&p("in/uboot-shim")), "U-Boot starts the installer too");
+    assert!(read(&p(USB).join(SHIM)) == read(&p("in/uboot-shim")), "U-Boot starts the installer too");
     assert_eq!(read(&p(USB).join("initrd.img")), b"from an earlier layout", "nothing removes it");
     let conf = ps5.installer_conf(USB);
     assert!(
@@ -543,8 +543,7 @@ fn data_boot() {
     assert_eq!(st["install"]["wifi_psk"], true);
     assert!(payload.job("data-boot", INSTALL));
     assert_eq!(payload.json("status")["installer"], true);
-    assert!(read(&p("in/uboot-shim")) == read(&p("fs/data/ps5-linux/bzImage")));
-    assert!(read(&p("in/uboot-shim")) == read(&p(DATA).join(SHIM)), "where the loader looks first");
+    assert!(read(&p("in/uboot-shim")) == read(&p(DATA).join(SHIM)));
     assert!(read(&p("in/vram.txt")) == read(&p("fs/data/ps5-linux/vram.txt")));
     assert!(!p(DATA).join("initrd.img").exists(), "the loader starts what is where the UKI is");
     let conf = ps5.installer_conf(DATA);
@@ -607,7 +606,7 @@ fn data_boot() {
     payload.post("settings", r#"{"boot":""}"#);
     assert!(payload.job("data-boot", "{}"));
     assert!(read(&p("boot/psboot.efi")) == read(&p(DATA).join(UKI)));
-    assert!(read(&p("boot/uboot-shim")) == read(&p("fs/data/ps5-linux/bzImage")));
+    assert!(read(&p("boot/uboot-shim")) == read(&p(DATA).join(SHIM)));
     assert_eq!(payload.json("status")["installer"], false);
 }
 
@@ -667,7 +666,7 @@ fn start_linux() {
     payload.post("settings", r#"{"data_dir":"/data/linux2"}"#);
     assert_eq!(payload.json("status")["data_dir"], "/data/linux2/");
     assert!(payload.job("data-boot", "{}"));
-    assert!(read(&p("boot/uboot-shim")) == read(&p("fs/data/linux2/bzImage")));
+    assert!(read(&p("boot/uboot-shim")) == read(&p("fs/data/linux2").join(SHIM)));
     let sent = |body: &str| {
         assert!(payload.job("linux", body), "{body}");
         let (mut c, _) = loader.accept().unwrap();
@@ -786,14 +785,12 @@ fn updating_the_boot_files() {
     fs::copy(p(DATA).join(UKI), p(USB).join("initrd.img")).unwrap();
     assert!(payload.job("boot-files", r#"{"ref":"pr-7"}"#));
     assert!(ps5.manifest("pr-7"));
-    for (f, to) in
-        [("uboot-shim", "bzImage"), ("uboot-shim", SHIM), ("psboot.efi", UKI), ("install.img", "install.img")]
-    {
+    for (f, to) in [("uboot-shim", SHIM), ("psboot.efi", UKI), ("install.img", "install.img")] {
         assert!(read(&p(&format!("boot/{f}"))) == read(&p(USB).join(to)), "{f}");
     }
     assert!(read(&p(USB).join("initrd.img")).starts_with(b"070701"), "left as it was");
     assert!(read(&p("in/cmdline.txt")) == read(&p("fs/mnt/usb0/cmdline.txt")));
-    assert!(read(&p("boot/uboot-shim")) == read(&p("fs/data/ps5-linux/bzImage")));
+    assert!(read(&p("boot/uboot-shim")) == read(&p(DATA).join(SHIM)));
     assert!(has(&ps5.installer_conf(DATA), "dryrun=1"), "/data's installer waits on, on the new UKI");
 
     eprintln!("=== an installer waiting on the USB drive stays, with its settings ===");
@@ -804,14 +801,14 @@ fn updating_the_boot_files() {
     assert!(payload.job("boot-files", "{}"));
     assert!(has(&ps5.installer_conf(USB), "dryrun=1"), "as they were");
     assert!(!has(&ps5.installer_conf(DATA), "dryrun=1"), "/data's: as /data/ps5-bootc.conf has them now");
-    assert!(read(&p("boot/uboot-shim")) == read(&p("fs/mnt/usb0/bzImage")));
+    assert!(read(&p("boot/uboot-shim")) == read(&p(USB).join(SHIM)));
 
     eprintln!("=== /data without an installer: the UKI alone ===");
     fs::copy(p("in/psboot.efi"), p(DATA).join(UKI)).unwrap();
     assert!(payload.job("boot-files", r#"{"ref":"ghcr.io/someone/ps5-boot:pr-8"}"#));
     assert!(ps5.manifest("pr-8"));
     assert!(read(&p("boot/psboot.efi")) == read(&p(DATA).join(UKI)));
-    assert!(read(&p("boot/uboot-shim")) == read(&p("fs/data/ps5-linux/bzImage")));
+    assert!(read(&p("boot/uboot-shim")) == read(&p(DATA).join(SHIM)));
     fs::remove_dir_all(p("fs/mnt/usb0")).unwrap();
     fs::remove_dir_all(p("fs/data/ps5-linux")).unwrap();
     assert!(!payload.job("boot-files", "{}"), "nowhere to update");
@@ -842,5 +839,5 @@ fn boot_files_from_ghcr() {
     fs::create_dir_all(ps5.p("fs/data")).unwrap();
     fs::write(ps5.p("fs/data/ps5-bootc.conf"), format!("image=ghcr.io/x/y\nboot={boot}\n")).unwrap();
     assert!(payload.job("data-boot", INSTALL));
-    assert_eq!(&read(&ps5.p("fs/data/ps5-linux/bzImage"))[0x202..0x206], b"HdrS");
+    assert_eq!(&read(&ps5.p(DATA).join(SHIM))[0x202..0x206], b"HdrS");
 }

@@ -220,7 +220,7 @@
       var root = s.usb_root ? 'the Linux on the M.2 SSD' : 'the Linux on the USB drive' + (s.usb && s.usb.image ? ' (' + short(s.usb.image) + ')' : '');
       return { from: 'usb', text: 'Boots ' + root + '.' };
     }
-    if (!has('bzImage')) return { from: null, text: 'Nothing to start yet: install Linux below.' };
+    if (!s.data_boot) return { from: null, text: 'Nothing to start yet: install Linux below.' };
     if (!s.installer) return { from: 'data', text: 'Boots the Linux on the M.2 SSD.' };
     if (i.dryrun) return { from: 'data', text: 'Dry run: tries the network and ghcr.io for ' + short(i.image) + ', writes nothing, then boots the Linux on the M.2 SSD if there is one.' };
     return { from: 'data', text: 'Boots the Linux on the M.2 SSD. If it has none yet, ERASES the SSD and installs ' + short(i.image) + ' first.' };
@@ -360,7 +360,7 @@
     $('o-data').className = p.from == 'data' ? 'on' : '';
     $('o-usb').lastElementChild.textContent = !s.fat ? '· none'
       : '· ' + (s.usb_root ? 'M.2 SSD' : s.usb && s.usb.image ? short(s.usb.image) : 'Linux');
-    $('o-data').lastElementChild.textContent = !has('bzImage') ? '· empty'
+    $('o-data').lastElementChild.textContent = !s.data_boot ? '· empty'
       : '· M.2 SSD' + (s.installer ? ', or installs ' + short(i.image) + ' if it has none' + (i.dryrun ? ' (dry run)' : '') : '');
     $('which').options[1].disabled = !s.fat;
     fillEntries();
@@ -379,7 +379,7 @@
       $('data-dir').value = s.data_dir == '/data/ps5-linux/' ? '' : s.data_dir;
       if (s.fat && !has('cmdline.txt')) $('which').value = 'usb/cmdline.txt';
       loadCmdline();
-      mode = s.installer || !has('bzImage') ? 'install' : 'keep';
+      mode = s.installer || !s.data_boot ? 'install' : 'keep';
       pick(s.usb ? 'usb' : 'm2');
     }
     texts();

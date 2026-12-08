@@ -18,13 +18,13 @@ which is [psboot](https://github.com/psboot-dev/psboot) with the PS5's part on
 top ([psboot-ps5](https://github.com/psboot-dev/psboot-ps5)). It finds the root, shows a boot menu and kexecs the
 BLS entry picked; psboot's README has what it boots and how. The OS gets
 `/sys/firmware/efi`, `efibootmgr` and EFI variables, kept in
-`psboot/ubootefi.var` next to the entries. The loader takes these two
-before `bzImage` and `initrd.img`, which older loaders start: `bzImage` is a
-copy of U-Boot. `/data/ps5-linux/` has the same files, and an installer that
-waits follows the UKI in its file.
+`psboot/ubootefi.var` next to the entries. A `bzImage` or `initrd.img` from
+an earlier layout is only read when these two are missing.
+`/data/ps5-linux/` has the same files, and an installer that waits follows the
+UKI in its file.
 
 ```
-p2 FAT  "boot"     psboot/uboot-shim (U-Boot), EFI/BOOT/BOOTX64.EFI (UKI: kernel + stage-1), bzImage, cmdline.txt, vram.txt
+p2 FAT  "boot"     psboot/uboot-shim (U-Boot), EFI/BOOT/BOOTX64.EFI (UKI: kernel + stage-1), cmdline.txt, vram.txt
 p1 ext4 "ps5root"  bootc root (btrfs or xfs when the installer made it)
 ```
 

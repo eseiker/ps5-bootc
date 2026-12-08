@@ -144,7 +144,7 @@ pub fn update(r: &str) -> Result<(), String> {
         log(&format!("updated the boot files in {}", dir.display()));
         places += 1;
     }
-    if data_dir().join("bzImage").exists() {
+    if has_boot_files(&data_dir()) {
         let installer = has_installer().then(|| install_conf().map(|c| settings::installer(&c.0))).transpose()?;
         update_in(&data_dir(), &files, installer)?;
         log(&format!("updated the boot files in {}", data_dir().display()));
@@ -155,6 +155,11 @@ pub fn update(r: &str) -> Result<(), String> {
     }
     crate::toast("Boot files updated.");
     Ok(())
+}
+
+/// Whether the loader finds a kernel in dir: U-Boot where psboot keeps it, or a bzImage from before.
+pub fn has_boot_files(dir: &Path) -> bool {
+    [SHIM, "bzImage"].iter().any(|f| dir.join(f).is_file())
 }
 
 pub fn has_installer() -> bool {
@@ -185,7 +190,6 @@ pub fn run(m2: M2) -> Result<(), String> {
         }
     };
     write(SHIM, &[&files["uboot-shim"]])?;
-    write("bzImage", &[&files["uboot-shim"]])?;
     let old = std::fs::read_to_string(data_dir().join("cmdline.txt")).ok().filter(|s| !s.trim().is_empty());
     let new = files.get("cmdline.txt").map(|b| String::from_utf8_lossy(b).into_owned());
     write("cmdline.txt", &[fit(&old.or(new).unwrap_or_default()).as_bytes()])?;
