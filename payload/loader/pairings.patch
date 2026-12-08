@@ -1,8 +1,8 @@
 diff --git a/source/loader.c b/source/loader.c
-index ca5b7fb..19de9b2 100644
+index 951d63b..4bad81b 100644
 --- a/source/loader.c
 +++ b/source/loader.c
-@@ -254,7 +254,8 @@ int fetch_linux(struct linux_info *info) {
+@@ -270,7 +270,8 @@ int fetch_linux(struct linux_info *info) {
          "Something went wrong while dumping device firmwares - Continuing\n");
    }
  

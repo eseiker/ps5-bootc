@@ -1,8 +1,8 @@
 diff --git a/source/loader.c b/source/loader.c
-index 19de9b2..166c14d 100644
+index 4bad81b..1c32369 100644
 --- a/source/loader.c
 +++ b/source/loader.c
-@@ -175,11 +175,50 @@ void trim_newline(char *s) {
+@@ -191,11 +191,52 @@ void trim_newline(char *s) {
    }
  }
  
@@ -14,6 +14,8 @@ index 19de9b2..166c14d 100644
 +  if (strcmp(get_overridden_filename("bzImage"), "bzImage"))
 +    return -1;
 +  for (size_t i = 0; i < sizeof(file_paths) / sizeof(file_paths[0]); i++) {
++    if (ps5bootc_skipped(i))
++      continue;
 +    snprintf(shim, 256, "%spsboot/uboot-shim", file_paths[i]);
 +    snprintf(top, 256, "%sEFI/BOOT/BOOTX64.EFI", file_paths[i]);
 +    if (stat(shim, &st) == 0 && stat(top, &uki) == 0) {
@@ -54,7 +56,7 @@ index 19de9b2..166c14d 100644
    if (bzimage_size < 0) {
      notify("File bzImage not found at default paths - Aborting\n");
      return -1;
-@@ -208,7 +247,9 @@ int fetch_linux(struct linux_info *info) {
+@@ -224,7 +265,9 @@ int fetch_linux(struct linux_info *info) {
             bzimage_got);
    bzimage_size = bzimage_got;
  
@@ -65,7 +67,7 @@ index 19de9b2..166c14d 100644
    if (initrd_size < 0) {
      notify("File initrd.img not found at default paths - Aborting\n");
      return -1;
-@@ -249,13 +290,13 @@ int fetch_linux(struct linux_info *info) {
+@@ -265,13 +308,13 @@ int fetch_linux(struct linux_info *info) {
      memset(ps5bootc_cpio, 0, sizeof(ps5bootc_cpio)); // Wi-Fi passphrases
    }
  

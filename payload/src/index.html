@@ -58,6 +58,7 @@
     <li id="o-usb"><b>USB drive</b> <span class="dim"></span></li>
     <li id="o-data"><b class="data-dir"></b> <span class="dim"></span></li>
   </ol>
+  <label>From <select id="from" onchange="show()"><option value="">The boot order</option><option value="usb">The USB drive</option><option value="data"></option></select></label>
   <label>Boot <select id="entry"></select></label>
   <div class="dim note" id="entry-info"></div>
   <button id="linux" onclick="startLinux()">Start Linux</button>
@@ -215,12 +216,12 @@
   }
 
   function plan() {
-    var i = s.install;
-    if (s.fat) {
+    var i = s.install, from = v('from');
+    if (s.fat && from != 'data') {
       var root = s.usb_root ? 'the Linux on the M.2 SSD' : 'the Linux on the USB drive' + (s.usb && s.usb.image ? ' (' + short(s.usb.image) + ')' : '');
       return { from: 'usb', text: 'Boots ' + root + '.' };
     }
-    if (!s.data_boot) return { from: null, text: 'Nothing to start yet: install Linux below.' };
+    if (!s.data_boot || from == 'usb') return { from: null, text: 'Nothing to start yet: install Linux below.' };
     if (!s.installer) return { from: 'data', text: 'Boots the Linux on the M.2 SSD.' };
     if (i.dryrun) return { from: 'data', text: 'Dry run: tries the network and ghcr.io for ' + short(i.image) + ', writes nothing, then boots the Linux on the M.2 SSD if there is one.' };
     return { from: 'data', text: 'Boots the Linux on the M.2 SSD. If it has none yet, ERASES the SSD and installs ' + short(i.image) + ' first.' };
@@ -256,10 +257,12 @@
   }
   function startLinux() {
     var i = s.install, warn = '';
-    if (!s.fat && s.installer && !i.dryrun) warn = '\n\nIf the M.2 SSD has no Linux yet, it will be ERASED for ' + short(i.image) + '. Turn the PS5 off during the countdown to keep it.';
+    if (plan().from == 'data' && s.installer && !i.dryrun) warn = '\n\nIf the M.2 SSD has no Linux yet, it will be ERASED for ' + short(i.image) + '. Turn the PS5 off during the countdown to keep it.';
     var pick = $('entry').selectedOptions[0];
     var what = v('entry') === '' ? '' : ' (' + pick.textContent + ')';
-    if (confirm('Start Linux now' + what + '?' + warn)) run('linux', entryArgs());
+    var args = entryArgs();
+    if (v('from')) args.from = v('from');
+    if (confirm('Start Linux now' + what + '?' + warn)) run('linux', args);
   }
 
   function fillImages() {
@@ -363,6 +366,10 @@
     $('o-data').lastElementChild.textContent = !s.data_boot ? '· empty'
       : '· M.2 SSD' + (s.installer ? ', or installs ' + short(i.image) + ' if it has none' + (i.dryrun ? ' (dry run)' : '') : '');
     $('which').options[1].disabled = !s.fat;
+    $('from').options[1].disabled = !s.fat;
+    $('from').options[2].disabled = !s.data_boot;
+    $('from').options[2].textContent = s.data_dir;
+    if ($('from').selectedOptions[0].disabled) $('from').value = '';
     fillEntries();
     $('which').options[0].textContent = s.data_dir + 'cmdline.txt';
     document.querySelectorAll('.data-dir').forEach(function (e) { e.textContent = s.data_dir; });

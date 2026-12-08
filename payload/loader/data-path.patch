@@ -1,8 +1,8 @@
 diff --git a/source/loader.c b/source/loader.c
-index 4f5d799..9a54443 100644
+index 4f5d799..d0c6634 100644
 --- a/source/loader.c
 +++ b/source/loader.c
-@@ -6,16 +6,30 @@
+@@ -6,18 +6,44 @@
  #include "loader_staging_1160.h"
  #include "utils.h"
  #include <fcntl.h>
@@ -32,8 +32,40 @@ index 4f5d799..9a54443 100644
 +    ps5bootc_data_dir + sizeof("PS5BOOTC_DATA_DIR=") - 1,
  };
  
++// ps5-bootc: psboot.ps5.from=usb or =data in the arguments for one start:
++// only the USB drives' folders, or only data_dir.
++static int ps5bootc_skipped(int i) {
++  const char *once = ps5bootc_cmdline + sizeof("PS5BOOTC_CMDLINE=") - 1;
++  int data = i == (int)(sizeof(file_paths) / sizeof(file_paths[0])) - 1;
++  if (strstr(once, "psboot.ps5.from=data"))
++    return !data;
++  if (strstr(once, "psboot.ps5.from=usb"))
++    return data;
++  return 0;
++}
++
  long find_and_get_size_of_file(const char *filename, char *found_path);
-@@ -251,6 +265,12 @@ int fetch_linux(struct linux_info *info) {
+ int find_and_read_file(const char *filename, void *buf, size_t bufsize);
+ 
+@@ -72,6 +98,8 @@ long find_and_get_size_of_file(const char *filename, char *found_path) {
+   int num_paths = sizeof(file_paths) / sizeof(file_paths[0]);
+ 
+   for (int i = 0; i < num_paths; i++) {
++    if (ps5bootc_skipped(i))
++      continue;
+     snprintf(full_path, sizeof(full_path), "%s%s", file_paths[i], filename);
+ 
+     if (stat(full_path, &st) == 0) {
+@@ -92,6 +120,8 @@ int find_and_read_file(const char *filename, void *buf, size_t bufsize) {
+   int num_paths = sizeof(file_paths) / sizeof(file_paths[0]);
+ 
+   for (int i = 0; i < num_paths; i++) {
++    if (ps5bootc_skipped(i))
++      continue;
+     snprintf(full_path, sizeof(full_path), "%s%s", file_paths[i], filename);
+ 
+     if (stat(full_path, &st) == 0) {
+@@ -251,6 +281,12 @@ int fetch_linux(struct linux_info *info) {
    } else {
      trim_newline(cmdline);
    }

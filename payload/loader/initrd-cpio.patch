@@ -1,5 +1,5 @@
 diff --git a/source/loader.c b/source/loader.c
-index 9a54443..ca5b7fb 100644
+index d0c6634..951d63b 100644
 --- a/source/loader.c
 +++ b/source/loader.c
 @@ -19,6 +19,10 @@
@@ -13,7 +13,7 @@ index 9a54443..ca5b7fb 100644
  // The payload logs what the loader prints, from the ELF loader's connection.
  __attribute__((constructor)) static void ps5bootc_stdout(void) {
    setvbuf(stdout, NULL, _IONBF, 0);
-@@ -210,8 +214,15 @@ int fetch_linux(struct linux_info *info) {
+@@ -226,8 +230,15 @@ int fetch_linux(struct linux_info *info) {
      return -1;
    }
  
@@ -29,7 +29,7 @@ index 9a54443..ca5b7fb 100644
    void *initrd = mmap(NULL, initrd_map, PROT_READ | PROT_WRITE,
                        MAP_SHARED | MAP_ANONYMOUS, -1, 0);
    if (initrd == MAP_FAILED) {
-@@ -221,7 +232,8 @@ int fetch_linux(struct linux_info *info) {
+@@ -237,7 +248,8 @@ int fetch_linux(struct linux_info *info) {
      return -1;
    }
  
@@ -39,7 +39,7 @@ index 9a54443..ca5b7fb 100644
    if (initrd_got <= 0) {
      notify("Something went wrong while reading initrd - Aborting\n");
      return -1;
-@@ -230,6 +242,12 @@ int fetch_linux(struct linux_info *info) {
+@@ -246,6 +258,12 @@ int fetch_linux(struct linux_info *info) {
      notify("[*] initrd stat size was 0; read %d bytes until EOF.\n",
             initrd_got);
    initrd_size = initrd_got;

@@ -125,7 +125,12 @@ pub fn start(once: &str) -> Result<(), String> {
         }
         log(&format!("for this start: {once}"));
     }
-    let (boot, from_data) = disk::fat_dir().map_or_else(|| (data_dir(), true), |d| (d, false));
+    // Where the loader takes the boot files from: as it looks, or as psboot.ps5.from= says (the loader's too).
+    let from = once.split_whitespace().find_map(|a| a.strip_prefix("psboot.ps5.from="));
+    let (boot, from_data) = match (from, disk::fat_dir()) {
+        (Some("data"), _) | (_, None) => (data_dir(), true),
+        (_, Some(d)) => (d, false),
+    };
     ps5os::dump(&boot);
     // The pairings go in memory: none in a file, where loaders before this one put them.
     for dir in disk::fat_dir().into_iter().chain([data_dir()]) {

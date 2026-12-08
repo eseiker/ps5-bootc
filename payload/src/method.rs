@@ -83,7 +83,8 @@ impl InstallMethod for BootFiles {
 }
 
 /// Start Linux, with the page's choice for this start: a root and an entry, with `rollback` the deployment
-/// stage-1 finds before the default one, or with `menu` stage-1's menu, which has none by itself.
+/// stage-1 finds before the default one, or with `menu` stage-1's menu, which has none by itself. `from` picks
+/// the boot files, `usb` or `data`; without it the loader's order holds (a USB drive's first).
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Linux {
@@ -91,6 +92,7 @@ pub struct Linux {
     entry: String,
     rollback: bool,
     menu: bool,
+    from: String,
 }
 
 /// psboot.menu= for a menu that waits for a pick.
@@ -102,6 +104,15 @@ impl Linux {
     /// psboot.root= and psboot.entry= for this start; or [`ROLLBACK`], with the menu a stage-1 from before that
     /// option shows instead of booting the default one.
     fn args(&self) -> Result<String, String> {
+        let from = match self.from.as_str() {
+            "" => String::new(),
+            f @ ("usb" | "data") => format!(" psboot.ps5.from={f}"),
+            f => return Err(format!("from {f}: usb or data")),
+        };
+        self.start_args().map(|a| format!("{a}{from}").trim_start().to_string())
+    }
+
+    fn start_args(&self) -> Result<String, String> {
         let waits = compat::stage1_args("psboot.menu", &MENU_WAITS.to_string()).join(" ");
         if self.rollback {
             return Ok(format!("{waits} {ROLLBACK}"));

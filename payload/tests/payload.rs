@@ -741,6 +741,12 @@ fn start_linux() {
     let once = format!("ps5boot.{root} psboot.{root} ps5boot.entry=c0ffee.0 psboot.entry=c0ffee.0");
     assert!(holds(&got, format!("PS5BOOTC_CMDLINE={once}\0").as_bytes()));
 
+    eprintln!("=== /data with a USB drive in: the loader is told, and the files are /data's ===");
+    let got = sent(r#"{"from":"data"}"#);
+    assert!(holds(&got, b"PS5BOOTC_CMDLINE=psboot.ps5.from=data\0"));
+    assert!(names(&files(&got)).contains("lib/firmware/nxp/pcieuartiw620_combo_v1.bin"), "Linux cannot read /data");
+    assert_eq!(payload.send("linux", br#"{"from":"m2"}"#), 400);
+
     eprintln!("=== the previous deployment: stage-1 finds it; never an id or a place in the list ===");
     let once = format!("PS5BOOTC_CMDLINE=ps5boot.menu={0} psboot.menu={0} psboot.ps5.rollback=1\0", u64::MAX);
     assert!(holds(&sent(r#"{"rollback":true}"#), once.as_bytes()));
