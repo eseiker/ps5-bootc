@@ -203,6 +203,7 @@ if [ "$BACKEND" = convert ]; then
     mount "${LOOP}p1" "$W/m"
     [ ! -e "$W/m/ps5-ostree" ] && [ ! -e "$W/m/ext2_saved" ]
     [ "$(cat "$W/m/state/os/default/var/home/ps5test/file")" = kept ]
+    cat "$W"/m/state/deploy/*/*.origin
     umount "$W/m"
     # No ext4 to go back to now; composefs to ostree is.
     if "$BIN" method convert --target m2 --filesystem ext4 --yes; then exit 1; fi
