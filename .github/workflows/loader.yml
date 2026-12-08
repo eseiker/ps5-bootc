@@ -5,7 +5,7 @@ name: loader
 on:
   push:
     branches: [main]
-    paths: [".github/workflows/loader.yml", ".github/images.json", "payload/**", "crates/ps5-bootc-common/**", "crates/ps5-bootc-registry/**"]
+    paths: [".github/workflows/loader.yml", ".github/images.json", "payload/**"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -23,7 +23,7 @@ concurrency:
 
 env:
   # What the payload is built from. on.push.paths and the changes job list them too: they cannot read env.
-  PAYLOAD_PATHS: payload crates/ps5-bootc-common crates/ps5-bootc-registry .github/images.json .github/workflows/loader.yml
+  PAYLOAD_PATHS: payload .github/images.json .github/workflows/loader.yml
   # Bumped by hand: ps5-linux-loader's commit, ps5-payload-sdk's release and the sha256 of its ps5-payload-sdk.zip.
   UPSTREAM: ps5-linux/ps5-linux-loader
   LOADER_REF: 14276a7bdbd735c3b87dcd80a7deabbf351aa0b3
@@ -38,7 +38,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: payload/*|crates/ps5-bootc-common/*|crates/ps5-bootc-registry/*|.github/images.json|.github/workflows/loader.yml
+      paths: payload/*|.github/images.json|.github/workflows/loader.yml
 
   build:
     needs: changes

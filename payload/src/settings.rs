@@ -1,10 +1,10 @@
 //! The settings, /data/ps5-bootc.conf: what the page saves and the installer gets.
 use crate::config::{CONF, DATA_DIR};
 use crate::{log, sys};
-use ps5_bootc_common::backend::Backend;
-use ps5_bootc_common::filesystem::Filesystem;
-use ps5_bootc_common::root::M2_ROOT;
-use ps5_bootc_common::{cmdline, conf};
+use ps5_platform::backend::Backend;
+use ps5_platform::filesystem::Filesystem;
+use ps5_platform::root::M2_ROOT;
+use ps5_platform::{cmdline, conf};
 use std::path::PathBuf;
 
 /// The M.2 SSD's root: label= in the settings, else ps5root-m2.
@@ -154,7 +154,7 @@ pub fn save(settings: &Settings) -> Result<(), String> {
         }
     }
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    ps5_bootc_common::replace(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+    ps5_platform::replace(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
     log(&format!("saved {}", path.display()));
     Ok(())
 }

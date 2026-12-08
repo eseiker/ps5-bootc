@@ -21,7 +21,7 @@ echo kernel > "$WORK/image/usr/lib/modules/6.0.0-ps5/vmlinuz"
 echo stage1 > "$WORK/image/usr/lib/ps5-boot/stage1.img"
 # The image's installer makes the boot files; here it only puts its two arguments where they go.
 mkdir -p "$WORK/image/usr/bin"
-cat > "$WORK/image/usr/bin/ps5-bootc-install" <<'EOF'
+cat > "$WORK/image/usr/bin/ps5-install" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 [ "$1" = boot-files ] && [ $# -eq 4 ]
@@ -29,7 +29,7 @@ mkdir -p "$2/EFI/BOOT" "$2/psboot"
 cp "$3" "$2/psboot/uboot-shim"
 cp "$4" "$2/EFI/BOOT/BOOTX64.EFI"
 EOF
-chmod +x "$WORK/image/usr/bin/ps5-bootc-install"
+chmod +x "$WORK/image/usr/bin/ps5-install"
 cat > "$WORK/podman" <<EOF
 #!/bin/bash
 set -euo pipefail

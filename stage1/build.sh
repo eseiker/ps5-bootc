@@ -1,7 +1,7 @@
 #!/bin/bash
 # Usage: stage1/build.sh <out.img> [<installer.img> <modules dir>|none]
-# Stage-1 from psboot-ps5, at the commit Cargo.lock pins, and the installer: stage-1 with
-# installer/extend.sh's on top. Beside them: ps5boot, uboot-shim and psboot-stub.efi.
+# Stage-1 and the installer from psboot-ps5, at the commit Cargo.lock pins. Beside them: ps5boot, ps5-install,
+# uboot-shim and psboot-stub.efi.
 # STAGE1_CACHE=<dir>, UBOOT_SHIM=<file>, PSBOOT_STUB=<file>: as psboot-ps5's stage1/build.sh takes them.
 set -euo pipefail
 
@@ -18,7 +18,10 @@ P="$(mktemp -d)"
 trap 'rm -rf "$P"' EXIT
 git init -q "$P" && git -C "$P" fetch -q --depth 1 "$url" "$rev" && git -C "$P" checkout -q FETCH_HEAD
 grep -q "psboot#$psboot\"" "$P/Cargo.lock" || { echo "psboot-ps5 $rev is not at psboot $psboot" >&2; exit 1; }
-# owner/name: the installer looks for its runtime under this owner (Cargo.toml's otherwise).
-# PS5_BOOTC_RUNTIME_DIGEST=sha256:<hex> of the runtime's manifest: the installer takes that one only.
-EXTEND="$ROOT" EXTEND_SH=stage1/installer/extend.sh EXTEND_ENV="PS5_BOOTC_REPO PS5_BOOTC_RUNTIME_DIGEST" \
-    bash "$P/stage1/build.sh" "$@"
+# The installer's runtime (runtime/): ghcr.io/<owner>/ps5-install-runtime, the owner from
+# PS5_BOOTC_REPO=<owner>/<name> or Cargo.toml's repository; by PS5_BOOTC_RUNTIME_DIGEST=sha256:<hex>, its
+# manifest's, when given, else :latest.
+repo="${PS5_BOOTC_REPO:-$(sed -n 's|^repository = "https://github.com/\(.*\)"$|\1|p' "$ROOT/Cargo.toml")}"
+runtime="ghcr.io/$(tr '[:upper:]' '[:lower:]' <<<"${repo%%/*}")/ps5-install-runtime"
+if [ -n "${PS5_BOOTC_RUNTIME_DIGEST:-}" ]; then runtime+="@$PS5_BOOTC_RUNTIME_DIGEST"; else runtime+=":latest"; fi
+PS5_INSTALL_RUNTIME="$runtime" bash "$P/stage1/build.sh" "$@"

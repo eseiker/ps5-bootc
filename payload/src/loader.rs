@@ -2,7 +2,7 @@
 use crate::config::{ELF_LOADER, RETRY_WAIT, TRIES};
 use crate::settings::data_dir;
 use crate::{data_dir_boot, disk, handoff, log, ps5os, registry, site};
-use ps5_bootc_common::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, DEFAULT_VRAM, INITRD, SHIM, UKI, VRAM_TXT, arg};
+use ps5_platform::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, DEFAULT_VRAM, INITRD, SHIM, UKI, VRAM_TXT, arg};
 use serde::Deserialize;
 use sha2::Digest;
 use std::io::{BufRead, BufReader, Write};

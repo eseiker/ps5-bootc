@@ -12,15 +12,9 @@ repository = "https://github.com/eseiker/ps5-bootc"
 publish = false
 
 [workspace.dependencies]
-psboot-core = { git = "https://github.com/psboot-dev/psboot" }
-psboot-net = { git = "https://github.com/psboot-dev/psboot" }
+ps5-install = { git = "https://github.com/psboot-dev/psboot-ps5" }
 ps5-platform = { git = "https://github.com/psboot-dev/psboot-ps5" }
-ps5-bootc-common = { path = "crates/ps5-bootc-common" }
-ps5-bootc-registry = { path = "crates/ps5-bootc-registry" }
-standin = { path = "crates/standin" }
 libc = "0.2"
-serde_json = "1"
-sha2 = "0.10"
 
 [profile.release]
 opt-level = "s"

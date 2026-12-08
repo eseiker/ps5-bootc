@@ -1,7 +1,7 @@
 //! The image on the USB drive's root: its default boot entry's deployment's, else the newest origin file.
 use crate::ext4::Fs;
-use ps5_bootc_common::bls::{self, Deployment, Entry};
-use ps5_bootc_common::origin;
+use ps5_platform::bls::{self, Deployment, Entry};
+use ps5_platform::origin;
 use std::fs::File;
 use std::path::Path;
 

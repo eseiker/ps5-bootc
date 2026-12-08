@@ -141,8 +141,8 @@ impl Ps5 {
         c.env("PS5_BOOTC_FS", self.p("fs")).env("PS5_BOOTC_PORT", "0");
         c.envs(env.iter().copied()).stdout(out.try_clone().unwrap()).stderr(out);
         match registry {
-            Some(r) => c.env("PS5_BOOTC_REGISTRY", r).env("PS5_BOOTC_SITE", r),
-            None => c.env_remove("PS5_BOOTC_REGISTRY"),
+            Some(r) => c.env("PS5_REGISTRY", r).env("PS5_BOOTC_SITE", r),
+            None => c.env_remove("PS5_REGISTRY"),
         };
         let mut p = Payload { child: c.spawn().unwrap(), port: 0, log };
         assert!(until(10, || port_in(&p.log()).map(|port| p.port = port).is_some()), "the payload did not come up");
@@ -211,7 +211,7 @@ impl Ps5 {
         assert!(file.ends_with(&rest), "not the UKI, then the installer and zeros to a multiple of 4");
         let front = &file[..file.len() - rest.len()];
         assert!(front.starts_with(b"070701") && front.len() % 4 == 0, "no archive in front of the UKI");
-        cpio_file(&self.w, front, "ps5-bootc-install.conf")
+        cpio_file(&self.w, front, "ps5-install.conf")
     }
 
     fn data_cmdline(&self) -> String {
@@ -445,7 +445,7 @@ fn install_at_the_next_start() {
     assert_eq!(payload.json("status")["usb"]["fs"], "btrfs");
     assert!(payload.job("reinstall", &erase(r#"{"image":"ghcr.io/someone/ps5-bazzite:latest","filesystem":"btrfs"}"#)));
     let now = read(&ps5.root_dev());
-    assert!(now.starts_with(b"ps5-bootc: ") && now[64..MIB].iter().all(|&b| b == 0) && now[MIB..] == btrfs[MIB..]);
+    assert!(now.starts_with(b"ps5-install: ") && now[64..MIB].iter().all(|&b| b == 0) && now[MIB..] == btrfs[MIB..]);
     assert_eq!(payload.json("status")["usb"]["fs"], "pending");
     assert!(read(&p(USB).join(SHIM)) == read(&p("in/uboot-shim")), "U-Boot starts the installer too");
     assert_eq!(read(&p(USB).join("initrd.img")), b"from an earlier layout", "nothing removes it");
@@ -731,10 +731,10 @@ fn start_linux() {
     let a = archive(&got.initrd);
     assert_eq!(
         names(a),
-        "ps5-bt-sync.json\nlib\nlib/firmware\nlib/firmware/nxp\nlib/firmware/nxp/pcieuartiw620_combo_v1.bin\nps5-bootc-install.time\npsboot\npsboot/connection.json\n"
+        "ps5-bt-sync.json\nlib\nlib/firmware\nlib/firmware/nxp\nlib/firmware/nxp/pcieuartiw620_combo_v1.bin\nps5-install.time\npsboot\npsboot/connection.json\n"
     );
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
-    let time: u64 = cpio_file(&ps5.w, a, "ps5-bootc-install.time").strip_suffix('\n').unwrap().parse().unwrap();
+    let time: u64 = cpio_file(&ps5.w, a, "ps5-install.time").strip_suffix('\n').unwrap().parse().unwrap();
     assert!(time.abs_diff(now) < 600, "the time for the installer, in memory");
     assert_eq!(cpio_file(&ps5.w, a, "lib/firmware/nxp/pcieuartiw620_combo_v1.bin"), "wifi");
     let conn: Value = serde_json::from_str(&cpio_file(&ps5.w, a, "psboot/connection.json")).unwrap();
@@ -755,7 +755,7 @@ fn start_linux() {
     eprintln!("=== no cmdline.txt or vram.txt: the defaults ===");
     fs::rename(p("fs/data/linux2/cmdline.txt"), p("fs/data/linux2/cmdline.old")).unwrap();
     let got = sent("{}");
-    assert_eq!((got.cmdline.as_str(), got.vram), (ps5_bootc_common::DEFAULT_CMDLINE, 512 << 20));
+    assert_eq!((got.cmdline.as_str(), got.vram), (ps5_platform::DEFAULT_CMDLINE, 512 << 20));
     fs::rename(p("fs/data/linux2/cmdline.old"), p("fs/data/linux2/cmdline.txt")).unwrap();
 
     eprintln!("=== a boot entry for one start, from a USB drive with a kernel and initrd.img ===");
@@ -780,7 +780,7 @@ fn start_linux() {
     let got = sent(&format!(r#"{{"root":"PARTUUID={uuid}","entry":"c0ffee.0"}}"#));
     assert_eq!((&got.kernel[..], got.vram), (&b"k"[..], 0x4000_0000));
     assert!(got.initrd.ends_with(b"i"));
-    let names_usb = "ps5-bt-sync.json\nps5-bootc-install.time\npsboot\npsboot/connection.json\n";
+    let names_usb = "ps5-bt-sync.json\nps5-install.time\npsboot\npsboot/connection.json\n";
     assert_eq!(names(&got.initrd), names_usb, "a USB drive: the pairings in memory, Linux reads the rest itself");
     assert!(!p("fs/mnt/usb0/ps5-bt-sync.json").exists(), "a stale copy on the USB drive is gone");
     // Also as a stage-1 from before psboot.<key> reads them.

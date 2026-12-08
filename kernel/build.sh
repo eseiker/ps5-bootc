@@ -78,10 +78,10 @@ KVER="$(ls "$W/rootfs/usr/lib/modules")"
 echo "=== stage-1 and installer initramfs ==="
 "$ROOT/stage1/build.sh" "$W/rootfs/usr/lib/ps5-boot/stage1.img" \
     "$W/rootfs/usr/lib/ps5-boot/installer.img" "$W/rootfs/usr/lib/modules/$KVER"
-install -D -m 0755 "$W/rootfs/usr/lib/ps5-boot/ps5-bootc-install" "$W/rootfs/usr/bin/ps5-bootc-install"
+install -D -m 0755 "$W/rootfs/usr/lib/ps5-boot/ps5-install" "$W/rootfs/usr/bin/ps5-install"
 # For `ps5boot load` before a reboot.
 install -D -m 0755 "$W/rootfs/usr/lib/ps5-boot/ps5boot" "$W/rootfs/usr/libexec/ps5/ps5boot"
-rm "$W/rootfs/usr/lib/ps5-boot/ps5-bootc-install" "$W/rootfs/usr/lib/ps5-boot/ps5boot"
+rm "$W/rootfs/usr/lib/ps5-boot/ps5-install" "$W/rootfs/usr/lib/ps5-boot/ps5boot"
 
 echo "=== rpms ==="
 rm -rf "$W/image"

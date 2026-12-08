@@ -12,8 +12,8 @@ ps5 = { path = "deps/ps5-rust/crates/ps5", features = ["notify", "system"] }
 ps5-std-rt = { path = "deps/ps5-rust/crates/ps5-std-rt" }
 
 [dependencies]
-ps5-bootc-common = { path = "../crates/ps5-bootc-common" }
-ps5-bootc-registry = { path = "../crates/ps5-bootc-registry" }
+ps5-platform = { git = "https://github.com/psboot-dev/psboot-ps5" }
+ps5-registry = { git = "https://github.com/psboot-dev/psboot-ps5" }
 ruzstd = "0.9.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -26,7 +26,7 @@ zeroize = "1"
 ruzstd = "0.9.1"
 
 [dev-dependencies]
-standin = { path = "../crates/standin" }
+standin = { git = "https://github.com/psboot-dev/psboot-ps5" }
 
 [profile.release]
 opt-level = 3

@@ -160,11 +160,12 @@ the image (needs the network, as below).
 ### btrfs, xfs and the composefs backend
 
 Disk images are ext4 on bootc's ostree backend. The installer
-(`ps5-bootc-install`, also what stage-1 runs) makes other roots as `bootc
-install to-filesystem` does, from a small runtime it gets into RAM
-(`ghcr.io/<owner>/ps5-install-runtime`; `runtime=` in the payload's
-`/data/ps5-bootc.conf` or `PS5_BOOTC_INSTALL_RUNTIME` picks another, e.g. a
-pull request's `:pr-<n>`):
+(psboot-ps5's `ps5-install`, also what stage-1 runs) makes other roots with
+this repository's method (`crates/ps5-bootc-method`, `bootc install
+to-filesystem`) in a small runtime it gets into RAM
+(`ghcr.io/<owner>/ps5-install-runtime`, from `runtime/`; `runtime=` in the
+payload's `/data/ps5-bootc.conf` or `PS5_INSTALL_RUNTIME` picks another, e.g.
+a pull request's `:pr-<n>`):
 
 - `--filesystem btrfs` (with `compress=zstd:1`) or `xfs`; in the payload,
   the file system under Install Linux.
@@ -182,11 +183,11 @@ The root can live on the M.2 SSD; stage-1 finds it by
 `psboot.root=LABEL=ps5root-m2`. **This erases the SSD for PS5 OS.**
 
 1. Format the SSD in PS5 OS (Settings → Storage → M.2 SSD Storage).
-2. Boot Linux from the USB drive: `sudo ps5-bootc-install init`. Partition 1
+2. Boot Linux from the USB drive: `sudo ps5-install init`. Partition 1
    is the root, partition 2 a 1 GiB ESP at the end for the composefs backend
-   (SSDs partitioned before it have none: init again, or migrate below).
+   (SSDs partitioned before it have none: init again, or convert below).
 3. Boot PS5 OS once. It must not ask to format the SSD; if it does, don't.
-4. Boot Linux from the USB drive: `sudo ps5-bootc-install install [IMAGE]`
+4. Boot Linux from the USB drive: `sudo ps5-install install [IMAGE]`
    (`--filesystem btrfs` or `xfs` for those, `--label` for another label).
 5. Reboot. Take `psboot.root=` out of `cmdline.txt` to boot the USB drive
    again.
@@ -200,13 +201,20 @@ from them boots the newer one on the SSD's ESP instead (a few seconds more,
 until the payload puts new boot files in `/data`). `psboot.ps5.chain=0` in
 `cmdline.txt` keeps the one in `/data`, such as a test build.
 
-An SSD install of ext4 on ostree becomes btrfs on composefs in place with
-`sudo ps5-bootc-install migrate`, run from the USB drive: it shrinks the root
-by 1 GiB for the ESP, runs `btrfs-convert` and installs the same image beside
-the old install, whose `/var` and changes to `/etc` come along (layered
-packages and hand-added kernel arguments don't). The old install waits in
-`/ps5-ostree`, ext4's copy in `ext2_saved`: `migrate --rollback` goes back,
-`migrate --finish` deletes them once the new one boots.
+An install converts in place with `sudo ps5-install method convert --target
+m2|usb [--filesystem FS] [--backend BACKEND] [IMAGE]`: the M.2 SSD's from the
+USB drive's Linux, the USB drive's from the SSD's. It checks first whether the
+step can be done in place and says why not. ext4 becomes btrfs
+(`btrfs-convert`), and btrfs goes back to the ext4 it was while ext4's copy
+in `ext2_saved` is kept (losing what was written since); other file systems
+don't convert. ostree becomes composefs and composefs ostree: the image (by
+default the one it follows) is installed beside the old install, whose
+`/var` and changes to `/etc` come along (layered packages and hand-added
+kernel arguments don't). composefs on an SSD partitioned before the ESP gives
+the root's last GiB for one (ext4 or btrfs only); the USB drive's FAT is its
+ESP. The old install waits in `/ps5-ostree` or `/ps5-composefs`:
+`--rollback` goes back to it, `--finish` deletes it and `ext2_saved` once the
+new one boots.
 
 ### With nothing but the PS5
 
@@ -231,7 +239,7 @@ change `cmdline.txt` there, use the payload.
 ### Trying stage-1 and the installer
 
 `ghcr.io/<owner>/ps5-boot` holds the boot files alone: `:latest` from
-main, `:pr-<n>` from a pull request that changes `stage1/` or `crates/`,
+main, `:pr-<n>` from a pull request that changes `stage1/`, `runtime/` or `crates/`,
 minutes after a push. The payload's Advanced → "Boot files" writes them to
 the USB drive and `/data/ps5-linux/`, keeping `cmdline.txt` and the
 installer's settings.

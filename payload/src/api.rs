@@ -4,8 +4,8 @@ use crate::method::{self, InstallMethod};
 use crate::{
     Job, SSID, STATE, VERSION, data_dir_boot, disk, ghcr, images, local_ip, log, port, settings, toast, uptime,
 };
-use ps5_bootc_common::{cmdline, conf};
-use ps5_bootc_registry::CANCEL;
+use ps5_platform::{cmdline, conf};
+use ps5_registry::CANCEL;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -185,8 +185,8 @@ fn cancel() -> Resp {
 
 fn file_path(name: &str) -> Option<PathBuf> {
     match name {
-        "data_dir/cmdline.txt" => Some(settings::data_dir().join(ps5_bootc_common::CMDLINE_TXT)),
-        "usb/cmdline.txt" => disk::fat_dir().map(|d| d.join(ps5_bootc_common::CMDLINE_TXT)),
+        "data_dir/cmdline.txt" => Some(settings::data_dir().join(ps5_platform::CMDLINE_TXT)),
+        "usb/cmdline.txt" => disk::fat_dir().map(|d| d.join(ps5_platform::CMDLINE_TXT)),
         _ => None,
     }
 }
@@ -200,7 +200,7 @@ fn save_file(name: &str, text: &str) -> Resp {
         "data_dir/cmdline.txt" => settings::with_root(text),
         _ => format!("{}\n", cmdline::one_line(text)),
     };
-    match ps5_bootc_common::replace(&path, text.as_bytes()) {
+    match ps5_platform::replace(&path, text.as_bytes()) {
         Ok(()) => {
             log(&format!("saved {}", path.display()));
             json_reply(200, json!({}))
@@ -234,7 +234,7 @@ fn status(from_ps5: bool) -> Value {
         "data_dir_files": data,
         "data_dir_boot": data_dir_boot::has_boot_files(&settings::data_dir()),
         "data_dir": settings::data_dir_str(),
-        "default_cmdline": ps5_bootc_common::DEFAULT_CMDLINE,
+        "default_cmdline": ps5_platform::DEFAULT_CMDLINE,
         "entries": entries,
         "installer": data_dir_boot::has_installer(),
         "install": {
@@ -248,7 +248,7 @@ fn status(from_ps5: bool) -> Value {
             "label": conf::get(&conf, "label"),
         },
         "usb_root": disk::fat_dir()
-            .and_then(|d| std::fs::read_to_string(d.join(ps5_bootc_common::CMDLINE_TXT)).ok())
+            .and_then(|d| std::fs::read_to_string(d.join(ps5_platform::CMDLINE_TXT)).ok())
             .and_then(|c| cmdline::get(&c, cmdline::ROOT).map(str::to_string)),
         "wifi": SSID.get().cloned().flatten(),
     })
