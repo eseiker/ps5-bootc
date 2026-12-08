@@ -10,19 +10,21 @@ any bootc system.
 
 ## How it boots
 
-The PS5 loader starts `bzImage` with `cmdline.txt` from a FAT partition and
-knows nothing about bootc or UEFI. So the FAT's `bzImage` is U-Boot and
+The PS5 loader starts a kernel with `cmdline.txt` from a FAT partition and
+knows nothing about bootc or UEFI. So the FAT has an ESP's layout:
+`psboot/uboot-shim` is U-Boot, which the loader starts first, and
 `EFI/BOOT/BOOTX64.EFI` a UKI of the PS5 kernel and stage-1: `ps5boot`,
 which is [psboot](https://github.com/psboot-dev/psboot) with the PS5's part on
 top ([psboot-ps5](https://github.com/psboot-dev/psboot-ps5)). It finds the root, shows a boot menu and kexecs the
 BLS entry picked; psboot's README has what it boots and how. The OS gets
 `/sys/firmware/efi`, `efibootmgr` and EFI variables, kept in
-`psboot/ubootefi.var` next to the entries. The loader takes that file
-before any `initrd.img`, and nothing writes one: `/data/ps5-linux/` has the
-same two files, and an installer that waits follows the UKI in its file.
+`psboot/ubootefi.var` next to the entries. The loader takes these two
+before `bzImage` and `initrd.img`, which older loaders start: `bzImage` is a
+copy of U-Boot. `/data/ps5-linux/` has the same files, and an installer that
+waits follows the UKI in its file.
 
 ```
-p2 FAT  "boot"     bzImage (U-Boot), EFI/BOOT/BOOTX64.EFI (UKI: kernel + stage-1), cmdline.txt, vram.txt
+p2 FAT  "boot"     psboot/uboot-shim (U-Boot), EFI/BOOT/BOOTX64.EFI (UKI: kernel + stage-1), bzImage, cmdline.txt, vram.txt
 p1 ext4 "ps5root"  bootc root (btrfs or xfs when the installer made it)
 ```
 
@@ -58,10 +60,10 @@ or `/etc/kernel/tries` changes the number (`0`: off). Executables in
 `/etc/ps5-bootc/health.d` or `/usr/lib/ps5-bootc/health.d` run before
 `boot-complete.target`; one that fails, or is not done after 90 s, keeps
 the boot from counting as good. Nothing reboots on its own. After a good
-boot of the default deployment the FAT's `bzImage` and UKI are rewritten
-from it when they are the previous default's (a test build placed there
-stays; `/data` Linux cannot write), and on a PS5 the M.2 SSD's ESP gets the
-UKI as `EFI/BOOT/BOOTX64.EFI`, over bootc's systemd-boot.
+boot of the default deployment the boot files are rewritten from it, on the
+USB drive's FAT or the M.2 SSD's ESP (over bootc's systemd-boot there).
+Linux cannot write `/data`: a stage-1 started from there boots the ESP's
+UKI instead when it is newer (`psboot.ps5.chain=0`: never).
 
 The FAT is mounted at `/boot/efi`. Keep `cmdline.txt`: without it the
 loader falls back to its built-in command line. In it:

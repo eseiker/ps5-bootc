@@ -13,7 +13,7 @@ use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::filesystem::BTRFS;
 use ps5_bootc_common::mounts::mount_points;
 use ps5_bootc_common::root::{INSTALLER, M2_ROOT};
-use ps5_bootc_common::{UKI, cmdline, dev_name, replace, write_boot_files};
+use ps5_bootc_common::{SHIM, UKI, cmdline, dev_name, replace, write_boot_files};
 use ps5_bootc_registry::{disk, find_layer, ghcr};
 use root::Root;
 use std::fs::{self, File, OpenOptions};
@@ -298,7 +298,8 @@ fn built(kernel: &Path, stage1: &Path) -> Res<[Vec<u8>; 2]> {
 fn boot_files(dir: &Path, kernel: &Path, stage1: &Path, was: Option<(&Path, &Path)>) -> Res {
     let new = built(kernel, stage1)?;
     let have = ["bzImage", UKI].map(|f| fs::read(dir.join(f)).ok());
-    if have.iter().zip(&new).all(|(h, n)| h.as_ref() == Some(n)) {
+    let shim = fs::read(dir.join(SHIM)).ok();
+    if have.iter().zip(&new).all(|(h, n)| h.as_ref() == Some(n)) && shim.as_ref() == Some(&new[0]) {
         return Ok(());
     }
     if let Some((k, s)) = was {

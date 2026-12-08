@@ -311,10 +311,16 @@ fn boot_files() {
     fs::write(p("fat/initrd.img"), "stale").unwrap();
     assert!(run(&w, &[], &args));
     assert_eq!(fs::read(p("fat/bzImage")).unwrap(), b"shim");
+    assert_eq!(fs::read(p("fat/psboot/uboot-shim")).unwrap(), b"shim", "where the loader looks first");
     let (k, r) = psboot_core::uki::split(&p("fat/EFI/BOOT/BOOTX64.EFI"), &p("split")).unwrap();
     assert_eq!((fs::read(k).unwrap(), fs::read(r).unwrap()), (kernel, stage1));
     assert!(!p("fat/EFI/BOOT/BOOTX64.EFI.new").exists());
     assert_eq!(fs::read(p("fat/initrd.img")).unwrap(), b"stale");
+
+    eprintln!("=== a FAT from before psboot/uboot-shim gets it ===");
+    fs::remove_dir_all(p("fat/psboot")).unwrap();
+    assert!(run(&w, &[], &args));
+    assert_eq!(fs::read(p("fat/psboot/uboot-shim")).unwrap(), b"shim");
 
     eprintln!("=== the same files again: nothing written ===");
     let mtime = |f: &str| fs::metadata(p(f)).unwrap().modified().unwrap();

@@ -2,7 +2,7 @@
 use crate::settings::{self, conf, data_dir, data_dir_str, install_conf, with_label, with_root};
 use crate::{disk, log, registry};
 use ps5_bootc_common::conf::{INSTALL, get};
-use ps5_bootc_common::{UKI, write_boot_files};
+use ps5_bootc_common::{SHIM, UKI, write_boot_files};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -184,6 +184,7 @@ pub fn run(m2: M2) -> Result<(), String> {
             (None, with_root)
         }
     };
+    write(SHIM, &[&files["uboot-shim"]])?;
     write("bzImage", &[&files["uboot-shim"]])?;
     let old = std::fs::read_to_string(data_dir().join("cmdline.txt")).ok().filter(|s| !s.trim().is_empty());
     let new = files.get("cmdline.txt").map(|b| String::from_utf8_lossy(b).into_owned());

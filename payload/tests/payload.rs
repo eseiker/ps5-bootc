@@ -237,6 +237,7 @@ fn has(conf: &str, line: &str) -> bool {
 }
 
 const UKI: &str = "EFI/BOOT/BOOTX64.EFI";
+const SHIM: &str = "psboot/uboot-shim";
 const DATA: &str = "fs/data/ps5-linux";
 const USB: &str = "fs/mnt/usb0";
 
@@ -543,6 +544,7 @@ fn data_boot() {
     assert!(payload.job("data-boot", INSTALL));
     assert_eq!(payload.json("status")["installer"], true);
     assert!(read(&p("in/uboot-shim")) == read(&p("fs/data/ps5-linux/bzImage")));
+    assert!(read(&p("in/uboot-shim")) == read(&p(DATA).join(SHIM)), "where the loader looks first");
     assert!(read(&p("in/vram.txt")) == read(&p("fs/data/ps5-linux/vram.txt")));
     assert!(!p(DATA).join("initrd.img").exists(), "the loader starts what is where the UKI is");
     let conf = ps5.installer_conf(DATA);
@@ -784,7 +786,9 @@ fn updating_the_boot_files() {
     fs::copy(p(DATA).join(UKI), p(USB).join("initrd.img")).unwrap();
     assert!(payload.job("boot-files", r#"{"ref":"pr-7"}"#));
     assert!(ps5.manifest("pr-7"));
-    for (f, to) in [("uboot-shim", "bzImage"), ("psboot.efi", UKI), ("install.img", "install.img")] {
+    for (f, to) in
+        [("uboot-shim", "bzImage"), ("uboot-shim", SHIM), ("psboot.efi", UKI), ("install.img", "install.img")]
+    {
         assert!(read(&p(&format!("boot/{f}"))) == read(&p(USB).join(to)), "{f}");
     }
     assert!(read(&p(USB).join("initrd.img")).starts_with(b"070701"), "left as it was");
