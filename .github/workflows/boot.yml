@@ -7,8 +7,6 @@ on:
     branches: [main]
     # stage1/, crates/ and Cargo.*: after kernel, which packs them.
     paths:
-      - "disk/cmdline.txt"
-      - "disk/vram.txt"
       - "tests/bootc-test.sh"
       - ".github/workflows/boot.yml"
   # Every pull request, so boot-ok can be a required check; changes skips the rest.
@@ -37,7 +35,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: stage1/*|crates/*|Cargo.toml|Cargo.lock|disk/cmdline.txt|disk/vram.txt|tests/bootc-test.sh|.github/workflows/boot.yml
+      paths: stage1/*|crates/*|Cargo.toml|Cargo.lock|tests/bootc-test.sh|.github/workflows/boot.yml
 
   boot:
     needs: [changes, runtime]
@@ -62,7 +60,7 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           kernel="ghcr.io/$owner/ps5-kernel@$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/$owner/ps5-kernel:${KERNEL_TAG:-latest}")"
           # shellcheck disable=SC2046 # one path per word
-          key="$( (echo "$kernel $RUNTIME"; cat $(find stage1 crates Cargo.toml Cargo.lock disk/cmdline.txt disk/vram.txt -type f | sort)) | sha256sum | cut -c1-12)"
+          key="$( (echo "$kernel $RUNTIME"; cat $(find stage1 crates Cargo.toml Cargo.lock -type f | sort)) | sha256sum | cut -c1-12)"
           files() { skopeo inspect --raw "docker://ghcr.io/$owner/ps5-boot:$1" 2>/dev/null | jq -c '[.layers[].digest]'; }
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             tags="pr-$PR"
@@ -104,7 +102,6 @@ jobs:
           # U-Boot (out/uboot-shim) and a UKI of the kernel and stage-1: the payload boots these, for UEFI.
           sudo out/ps5-bootc-install boot-files work out/bzImage out/initrd.img
           sudo mv work/EFI/BOOT/BOOTX64.EFI out/psboot.efi
-          sudo cp disk/cmdline.txt disk/vram.txt out/
           # For the payload, which looks for the runtime before it sets the installer up.
           echo "$RUNTIME" > out/runtime.txt
           ls -l out
@@ -118,7 +115,7 @@ jobs:
         run: |
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for t in $TAGS; do
-            sudo podman artifact add "$IMAGE:$t" out/bzImage out/initrd.img out/install.img out/uboot-shim out/psboot.efi out/cmdline.txt out/vram.txt out/runtime.txt
+            sudo podman artifact add "$IMAGE:$t" out/bzImage out/initrd.img out/install.img out/uboot-shim out/psboot.efi out/runtime.txt
             sudo podman artifact push "$IMAGE:$t"
           done
 

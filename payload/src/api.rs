@@ -232,6 +232,7 @@ fn status(from_ps5: bool) -> Value {
         "data": data,
         "data_boot": databoot::has_boot_files(&settings::data_dir()),
         "data_dir": settings::data_dir_str(),
+        "default_cmdline": ps5_bootc_common::DEFAULT_CMDLINE,
         "entries": entries,
         "installer": databoot::has_installer(),
         "install": {

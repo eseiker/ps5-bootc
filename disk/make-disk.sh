@@ -78,7 +78,6 @@ B="$IMG_MNT/usr/lib/ps5-boot"
 if [ -f "$B/installer.img" ]; then
     cp "$B/installer.img" "$MNT/boot-fat/install.img"
 fi
-cp "$HERE/vram.txt" "$HERE/cmdline.txt" "$MNT/boot-fat/"
 ls -la "$MNT/boot-fat"
 umount "$MNT/boot-fat"
 

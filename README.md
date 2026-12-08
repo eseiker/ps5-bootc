@@ -10,21 +10,21 @@ any bootc system.
 
 ## How it boots
 
-The PS5 loader starts a kernel with `cmdline.txt` from a FAT partition and
-knows nothing about bootc or UEFI. So the FAT has an ESP's layout:
+The PS5 loader starts a kernel from a FAT partition, with `cmdline.txt` there
+if there is one, and knows nothing about bootc or UEFI. So the FAT has an ESP's layout:
 `psboot/uboot-shim` is U-Boot, which the loader starts first, and
 `EFI/BOOT/BOOTX64.EFI` a UKI of the PS5 kernel and stage-1: `ps5boot`,
 which is [psboot](https://github.com/psboot-dev/psboot) with the PS5's part on
 top ([psboot-ps5](https://github.com/psboot-dev/psboot-ps5)). It finds the root, shows a boot menu and kexecs the
 BLS entry picked; psboot's README has what it boots and how. The OS gets
 `/sys/firmware/efi`, `efibootmgr` and EFI variables, kept in
-`psboot/ubootefi.var` next to the entries. A `bzImage` or `initrd.img` from
-an earlier layout is only read when these two are missing.
+`psboot/ubootefi.var` next to the entries. A `bzImage` with `initrd.img`, as
+upstream's loader has them, is only read when these two are missing.
 `/data/ps5-linux/` has the same files, and an installer that waits follows the
 UKI in its file.
 
 ```
-p2 FAT  "boot"     psboot/uboot-shim (U-Boot), EFI/BOOT/BOOTX64.EFI (UKI: kernel + stage-1), cmdline.txt, vram.txt
+p2 FAT  "boot"     psboot/uboot-shim (U-Boot), EFI/BOOT/BOOTX64.EFI (UKI: kernel + stage-1), cmdline.txt and vram.txt if any
 p1 ext4 "ps5root"  bootc root (btrfs or xfs when the installer made it)
 ```
 
@@ -65,8 +65,9 @@ USB drive's FAT or the M.2 SSD's ESP (over bootc's systemd-boot there).
 Linux cannot write `/data`: a stage-1 started from there boots the ESP's
 UKI instead when it is newer (`psboot.ps5.chain=0`: never).
 
-The FAT is mounted at `/boot/efi`. Keep `cmdline.txt`: without it the
-loader falls back to its built-in command line. In it:
+The FAT is mounted at `/boot/efi`. Without `cmdline.txt` the payload starts
+Linux with `console=ttyTitania0 console=tty0 idle=halt preempt=full`, without
+`vram.txt` (hex) with 512 MiB of VRAM. In `cmdline.txt`:
 
 - `psboot.root=` names the root: `LABEL=`, `UUID=`, `PARTLABEL=`,
   `PARTUUID=` or `/dev/...` (default `LABEL=ps5root`, after 10 s
@@ -106,8 +107,9 @@ at `http://<PS5>:8085/`), which also reinstalls the USB drive, sets up
 booting without one and edits `cmdline.txt`; see
 [payload](payload/README.md). It has the loader built in,
 [ps5-linux-loader](https://github.com/ps5-linux/ps5-linux-loader) at the
-commit `.github/workflows/loader.yml` pins with `payload/loader`'s patches,
-and hands Linux the Bluetooth pairings, the PS5 OS's Wi-Fi networks and the
+commit `.github/workflows/loader.yml` pins with `payload/loader`'s patch:
+the payload finds and reads the boot files, `cmdline.txt` and `vram.txt` and
+sends them to the loader after it, and hands Linux the Bluetooth pairings, the PS5 OS's Wi-Fi networks and the
 Wi-Fi/GPU firmware. It is on Pages: add
 `https://<owner>.github.io/ps5-bootc/payloads.json` to
 [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager) under
@@ -319,9 +321,9 @@ trademarks of Sony Interactive Entertainment Inc.
 
 ps5-bootc does not endorse or encourage jailbreaking or circumventing
 device protections and has no exploit code of its own. The loader on
-Pages is upstream ps5-linux-loader with `payload/loader`'s patches, which
-only change where it looks for the boot files and take arguments and files
-for Linux from the payload.
+Pages is upstream ps5-linux-loader with `payload/loader`'s patch, which
+only has it take the kernel, initrd and arguments from the payload instead of
+reading files.
 Whether you may run any of this on your console depends on where you live
 and the agreements you accepted.
 

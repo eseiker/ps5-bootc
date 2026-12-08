@@ -2,6 +2,7 @@
 //! blank drive refused; install from the stand-in registry, with and without
 //! a FAT. Mounts, so: sudo, `cargo test -- --include-ignored`.
 
+use ps5_bootc_common::DEFAULT_CMDLINE;
 use ps5_bootc_common::gpt::{self, crc32, le};
 use standin::*;
 use std::fs::{self, File};
@@ -284,7 +285,7 @@ fn usb() {
     cmd(&w.0, "mcopy", &["-i", &fat, &format!("::{UKI}"), "uki.efi"]);
     assert_eq!(uki_parts(&w, &p("uki.efi")), ("image-kernel\n".into(), "image-stage1\n".into()));
     // Stage-1 looks for LABEL=ps5root unless cmdline.txt says otherwise.
-    assert_eq!(fat_file("cmdline.txt"), "psboot.root=LABEL=ps5usb\n");
+    assert_eq!(fat_file("cmdline.txt"), format!("{DEFAULT_CMDLINE} psboot.root=LABEL=ps5usb\n"));
 
     eprintln!("=== a finished install is left alone ===");
     assert!(!run(&w, &env, &["auto", "LABEL=ps5usb"]));

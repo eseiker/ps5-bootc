@@ -86,7 +86,7 @@ sfdisk --verify "$LOOP"
 mkdir -p "$WORK/fat"
 mount -o ro "${LOOP}p2" "$WORK/fat"
 [ "$(cat "$WORK/fat/psboot/uboot-shim")" = kernel ] && [ "$(cat "$WORK/fat/EFI/BOOT/BOOTX64.EFI")" = stage1 ]
-[ ! -e "$WORK/fat/initrd.img" ] && [ -e "$WORK/fat/cmdline.txt" ]
+[ ! -e "$WORK/fat/initrd.img" ] && [ ! -e "$WORK/fat/cmdline.txt" ]
 umount "$WORK/fat"
 
 echo "=== second boot: nothing to do ==="

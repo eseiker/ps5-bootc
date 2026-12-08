@@ -31,7 +31,7 @@ pub const IMAGE_RETRY: Duration = Duration::from_secs(30);
 pub const CONF: &str = "/data/ps5-bootc.conf";
 /// The boot files without a USB drive, unless data_dir= names another folder.
 pub const DATA_DIR: &str = "/data/ps5-linux/";
-/// Where ps5-linux-loader looks for the boot files on USB drives, in its order.
+/// Where the boot files are looked for on USB drives, in ps5-linux-loader's order.
 pub const USB_DIRS: [&str; 8] = [
     "/mnt/usb0/",
     "/mnt/usb1/",
@@ -45,8 +45,3 @@ pub const USB_DIRS: [&str; 8] = [
 /// USB disks as PS5 OS has them, /dev/da0../dev/da15, and the partitions looked at on each.
 pub const USB_DISKS: u32 = 16;
 pub const USB_PARTITIONS: u32 = 8;
-
-/// The loader's buffers after its markers, as payload/loader/*.patch declares them.
-pub const DATA_DIR_BUF: usize = 192;
-pub const CMDLINE_BUF: usize = 512;
-pub const CPIO_BUF: usize = 8 << 20;

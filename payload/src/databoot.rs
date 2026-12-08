@@ -2,7 +2,7 @@
 use crate::settings::{self, conf, data_dir, data_dir_str, install_conf, with_label, with_root};
 use crate::{disk, log, registry};
 use ps5_bootc_common::conf::{INSTALL, get};
-use ps5_bootc_common::{SHIM, UKI, write_boot_files};
+use ps5_bootc_common::{DEFAULT_CMDLINE, SHIM, UKI, write_boot_files};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -109,8 +109,9 @@ pub fn refresh_settings() -> Result<(), String> {
     let Some((old, rest)) = split_settings(&uki) else { return Ok(()) };
     let (conf, _) = install_conf()?;
     let text = settings::installer(&conf);
-    let cmdline = std::fs::read_to_string(data_dir().join("cmdline.txt")).unwrap_or_default();
-    let fit = with_label(&cmdline);
+    let cmdline = std::fs::read_to_string(data_dir().join("cmdline.txt")).ok();
+    let fit = with_label(cmdline.as_deref().unwrap_or(DEFAULT_CMDLINE));
+    let cmdline = cmdline.unwrap_or_default();
     if old == text.as_bytes() && fit == cmdline {
         return Ok(());
     }
@@ -235,12 +236,9 @@ pub fn run(m2: M2) -> Result<(), String> {
     };
     write(SHIM, &[&files["uboot-shim"]])?;
     note(get(&conf(), "boot").unwrap_or(""));
+    // The root for stage-1, which looks for the USB drive's first.
     let old = std::fs::read_to_string(data_dir().join("cmdline.txt")).ok().filter(|s| !s.trim().is_empty());
-    let new = files.get("cmdline.txt").map(|b| String::from_utf8_lossy(b).into_owned());
-    write("cmdline.txt", &[fit(&old.or(new).unwrap_or_default()).as_bytes()])?;
-    if let Some(v) = files.get("vram.txt").filter(|_| !data_dir().join("vram.txt").exists()) {
-        write("vram.txt", &[v])?;
-    }
+    write("cmdline.txt", &[fit(old.as_deref().unwrap_or(DEFAULT_CMDLINE)).as_bytes()])?;
     let Some(image) = image else {
         crate::toast("Boot files ready. Start Linux to boot the Linux on the M.2 SSD.");
         return Ok(());

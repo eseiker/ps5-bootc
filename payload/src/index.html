@@ -372,6 +372,7 @@
     if ($('from').selectedOptions[0].disabled) $('from').value = '';
     fillEntries();
     $('which').options[0].textContent = s.data_dir + 'cmdline.txt';
+    $('cmdline').placeholder = 'None: ' + s.default_cmdline;
     document.querySelectorAll('.data-dir').forEach(function (e) { e.textContent = s.data_dir; });
     if (first) {
       $('boot-repo').textContent = PREFIX + 'boot';

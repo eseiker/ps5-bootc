@@ -13,7 +13,7 @@ use ps5_bootc_common::backend::Backend;
 use ps5_bootc_common::filesystem::BTRFS;
 use ps5_bootc_common::mounts::mount_points;
 use ps5_bootc_common::root::{INSTALLER, M2_ROOT};
-use ps5_bootc_common::{SHIM, UKI, cmdline, dev_name, replace, write_boot_files};
+use ps5_bootc_common::{DEFAULT_CMDLINE, SHIM, UKI, cmdline, dev_name, replace, write_boot_files};
 use ps5_bootc_registry::{disk, find_layer, ghcr};
 use root::Root;
 use std::fs::{self, File, OpenOptions};
@@ -318,11 +318,12 @@ fn boot_files(dir: &Path, kernel: &Path, stage1: &Path, was: Option<(&Path, &Pat
     Ok(())
 }
 
-/// Sets the root in the FAT dir's cmdline.txt to the one labelled label; returns the new line.
+/// Sets the root in the FAT dir's cmdline.txt (the default one when there is none) to the one labelled label;
+/// returns the new line.
 fn set_root_arg(dir: &Path, label: &str) -> Res<String> {
     let file = dir.join("cmdline.txt");
     let old = match fs::read_to_string(&file) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => DEFAULT_CMDLINE.into(),
         r => r.map_err(|e| format!("{}: {e}", file.display()))?,
     };
     let line = cmdline::set(&old, cmdline::ROOT, &format!("LABEL={label}"));
@@ -373,7 +374,7 @@ mod tests {
     fn root_arg() {
         let d = std::env::temp_dir().join(format!("ps5-bootc-root-arg-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
-        assert_eq!(set_root_arg(&d, "a").unwrap(), "psboot.root=LABEL=a");
+        assert_eq!(set_root_arg(&d, "a").unwrap(), format!("{DEFAULT_CMDLINE} psboot.root=LABEL=a"));
         fs::write(d.join("cmdline.txt"), "quiet ps5boot.root=LABEL=a ps5boot.menu=0\r\n").unwrap();
         assert_eq!(set_root_arg(&d, "b").unwrap(), "quiet ps5boot.menu=0 psboot.root=LABEL=b");
         assert_eq!(fs::read_to_string(d.join("cmdline.txt")).unwrap(), "quiet ps5boot.menu=0 psboot.root=LABEL=b\n");
