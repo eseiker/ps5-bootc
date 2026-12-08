@@ -2,7 +2,8 @@
 use crate::config::{ELF_LOADER, RETRY_WAIT, TRIES};
 use crate::settings::data_dir;
 use crate::{databoot, disk, handoff, log, ps5os, registry, site};
-use ps5_bootc_common::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, DEFAULT_VRAM, INITRD, SHIM, UKI, VRAM_TXT};
+use ps5_bootc_common::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, DEFAULT_VRAM, INITRD, SHIM, UKI, VRAM_TXT, arg};
+use serde::Deserialize;
 use sha2::Digest;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -11,6 +12,29 @@ use zeroize::Zeroizing;
 
 /// The loader from PS5_BOOTC_LOADER at build time, zstd-compressed; empty: downloaded from the site.
 const LOADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps5-linux-loader.elf.zst"));
+
+/// Where the boot files come from for one start: in the loader's order (a USB drive's first), or as picked.
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    #[default]
+    #[serde(rename = "")]
+    Order,
+    Usb,
+    Data,
+}
+
+impl Source {
+    /// [`arg::FROM`] for stage-1, when picked.
+    pub fn arg(self) -> Option<String> {
+        let name = match self {
+            Source::Order => return None,
+            Source::Usb => "usb",
+            Source::Data => "data",
+        };
+        Some(format!("{}={name}", arg::FROM))
+    }
+}
 
 /// What the patched loader reads after itself (payload/loader/handoff.patch): this header, the kernel, the initrd.
 const MAGIC: &[u8; 8] = b"PS5BOOT1";
@@ -156,7 +180,8 @@ fn elf_loader() -> Result<TcpStream, String> {
     Err(format!("no ELF loader at {at}"))
 }
 
-pub fn start(once: &str) -> Result<(), String> {
+/// Starts Linux with `once` after the kernel arguments, from the boot files `source` picks.
+pub fn start(once: &str, source: Source) -> Result<(), String> {
     if let Err(e) = databoot::refresh_settings() {
         log(&format!("installer settings left as they were: {e}"));
     }
@@ -165,11 +190,9 @@ pub fn start(once: &str) -> Result<(), String> {
     if !once.is_empty() {
         log(&format!("for this start: {once}"));
     }
-    // The boot files: a USB drive's, else /data's, or as psboot.ps5.from= says.
-    let from = once.split_whitespace().find_map(|a| a.strip_prefix("psboot.ps5.from="));
-    let (boot, from_data) = match (from, disk::fat_dir()) {
-        (Some("usb"), None) => return Err("no USB drive with boot files".into()),
-        (Some("data"), _) | (_, None) => (data_dir(), true),
+    let (boot, from_data) = match (source, disk::fat_dir()) {
+        (Source::Usb, None) => return Err("no USB drive with boot files".into()),
+        (Source::Data, _) | (_, None) => (data_dir(), true),
         (_, Some(d)) => (d, false),
     };
     ps5os::dump(&boot);

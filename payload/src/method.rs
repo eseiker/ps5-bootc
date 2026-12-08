@@ -1,6 +1,7 @@
 //! The ways the payload installs or starts Linux: each a request of the page, run as a job.
-use crate::{Job, compat, databoot, disk, images, loader};
-use ps5_bootc_common::cmdline;
+use crate::loader::{self, Source};
+use crate::{Job, compat, databoot, disk, images};
+use ps5_bootc_common::{arg, cmdline};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -84,7 +85,7 @@ impl InstallMethod for BootFiles {
 
 /// Start Linux, with the page's choice for this start: a root and an entry, with `rollback` the deployment
 /// stage-1 finds before the default one, or with `menu` stage-1's menu, which has none by itself. `from` picks
-/// the boot files, `usb` or `data`; without it the loader's order holds (a USB drive's first).
+/// the boot files.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Linux {
@@ -92,30 +93,29 @@ pub struct Linux {
     entry: String,
     rollback: bool,
     menu: bool,
-    from: String,
+    from: Source,
 }
 
-/// psboot.menu= for a menu that waits for a pick.
+/// [`arg::MENU`] for a menu that waits for a pick.
 const MENU_WAITS: u64 = u64::MAX;
-/// Stage-1 boots the previous deployment of the root it finds.
-const ROLLBACK: &str = "psboot.ps5.rollback=1";
 
 impl Linux {
-    /// psboot.root= and psboot.entry= for this start; or [`ROLLBACK`], with the menu a stage-1 from before that
-    /// option shows instead of booting the default one.
+    /// The stage-1 options for this start, [`arg::FROM`] last.
     fn args(&self) -> Result<String, String> {
-        let from = match self.from.as_str() {
-            "" => String::new(),
-            f @ ("usb" | "data") => format!(" psboot.ps5.from={f}"),
-            f => return Err(format!("from {f}: usb or data")),
-        };
-        self.start_args().map(|a| format!("{a}{from}").trim_start().to_string())
+        let args = self.start_args()?;
+        Ok(match self.from.arg() {
+            Some(from) if !args.is_empty() => format!("{args} {from}"),
+            Some(from) => from,
+            None => args,
+        })
     }
 
+    /// The root and the entry; or [`arg::ROLLBACK`], with the menu a stage-1 from before that option shows instead
+    /// of booting the default one.
     fn start_args(&self) -> Result<String, String> {
-        let waits = compat::stage1_args("psboot.menu", &MENU_WAITS.to_string()).join(" ");
+        let waits = compat::stage1_args(arg::MENU, &MENU_WAITS.to_string()).join(" ");
         if self.rollback {
-            return Ok(format!("{waits} {ROLLBACK}"));
+            return Ok(format!("{waits} {}=1", arg::ROLLBACK));
         }
         if self.menu {
             return Ok(waits);
@@ -123,7 +123,7 @@ impl Linux {
         let (root, entry) = (self.root.as_str(), self.entry.as_str());
         let ok = |v: &str| v.len() <= 200 && v.bytes().all(|c| c.is_ascii_alphanumeric() || b"=-_.:/+~@".contains(&c));
         let mut out = vec![];
-        for (k, arg, v) in [("root", cmdline::ROOT, root), ("entry", "psboot.entry", entry)] {
+        for (k, arg, v) in [("root", cmdline::ROOT, root), ("entry", arg::ENTRY, entry)] {
             match v.trim() {
                 "" => {}
                 v if ok(v) => out.extend(compat::stage1_args(arg, v)),
@@ -142,6 +142,6 @@ impl InstallMethod for Linux {
     }
 
     fn run(self) -> Result<(), String> {
-        loader::start(&self.args()?)
+        loader::start(&self.args()?, self.from)
     }
 }

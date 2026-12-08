@@ -5,6 +5,18 @@ pub mod filesystem;
 pub mod mounts;
 pub mod origin;
 
+/// Stage-1's options the payload sets for one start; `cmdline::ROOT` names the root.
+pub mod arg {
+    /// Seconds the menu waits for a pick.
+    pub const MENU: &str = "psboot.menu";
+    /// The entry to boot.
+    pub const ENTRY: &str = "psboot.entry";
+    /// `=1`: the deployment before the default one.
+    pub const ROLLBACK: &str = "psboot.ps5.rollback";
+    /// `usb` or `data`: where the boot files came from (stage-1 chains to a newer UKI only after `data`).
+    pub const FROM: &str = "psboot.ps5.from";
+}
+
 /// Next to the boot files, optional: the kernel arguments' first line, and VRAM in hex.
 pub const CMDLINE_TXT: &str = "cmdline.txt";
 pub const VRAM_TXT: &str = "vram.txt";
