@@ -1,4 +1,4 @@
-# Before a boot counts as good: the checks in /usr/lib/ps5-bootc/health.d and /etc/ps5-bootc/health.d.
+# Before a boot counts as good: the checks in /usr/lib/ps5boot/health.d and /etc/ps5boot/health.d.
 [Unit]
 Description=Check this boot of the PS5 deployment
 After=default.target

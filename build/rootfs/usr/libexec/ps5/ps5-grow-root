@@ -2,7 +2,7 @@
 # No growpart in the bases.
 set -euo pipefail
 SYSROOT="${SYSROOT:-/sysroot}"
-STAMP="${STAMP:-/var/lib/ps5-bootc/root-grown}"
+STAMP="${STAMP:-/var/lib/ps5boot/root-grown}"
 
 # / is the deployment; the root file system itself is mounted at /sysroot.
 ROOT_DEV="$(findmnt -no SOURCE --mountpoint "$SYSROOT" | head -n 1)"
