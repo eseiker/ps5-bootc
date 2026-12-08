@@ -643,6 +643,8 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
             let _ = Command::new("umount").arg(h).status();
         }
         d?;
+        // bootc leaves it read-only.
+        run("mount", &["-o", "remount,rw", TARGET], 0)?;
         if b.to == Backend::Ostree {
             // boot-efi.mount's mount point, as in the disk images.
             fs::create_dir_all(t.join(EFI_MOUNT)).map_err(|e| format!("{EFI_MOUNT}: {e}"))?;
