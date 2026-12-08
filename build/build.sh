@@ -118,7 +118,8 @@ for u in system/bootloader-update system/greenboot-healthcheck \
 done
 
 [ -x /usr/libexec/ps5/ps5boot ] || { echo "no /usr/libexec/ps5/ps5boot" >&2; exit 1; }
-command -v ps5-install >/dev/null || { echo "no ps5-install" >&2; exit 1; }
+# A pull request builds on main's kernel package, which has the installer by its old name until kernel.yml runs.
+command -v ps5-install >/dev/null || command -v ps5-bootc-install >/dev/null || { echo "no ps5-install" >&2; exit 1; }
 for c in e2fsck tune2fs resize2fs mount umount; do
     command -v "$c" >/dev/null || { echo "ps5-install needs $c" >&2; exit 1; }
 done
