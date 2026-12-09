@@ -1,8 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# Its own toolchain, target and Cargo.lock.
-exclude = ["payload"]
 
 [workspace.package]
 version = "0.1.0"

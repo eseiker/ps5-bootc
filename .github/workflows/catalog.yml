@@ -1,0 +1,50 @@
+name: catalog
+
+# The image list psboot's payload reads (its CATALOG): https://<owner>.github.io/<repo>/catalog.json, on Pages.
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/images.json", ".github/workflows/catalog.yml"]
+  pull_request:
+    paths: [".github/images.json", ".github/workflows/catalog.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: catalog.json
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          mkdir site
+          cp .github/images.json site/images.json
+          jq --arg prefix "ghcr.io/$owner/ps5-" --arg runtime "ghcr.io/$owner/ps5-install-runtime:latest" \
+            '{prefix: $prefix, runtime: $runtime} + .' .github/images.json > site/catalog.json
+          cat site/catalog.json
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        if: github.event_name != 'pull_request'
+        with:
+          path: site/
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-26.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}catalog.json
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

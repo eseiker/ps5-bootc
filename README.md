@@ -103,18 +103,16 @@ ps5` goes back to the PS5 OS. `entry=`, `root=` and `menu=` after
 `systemctl reboot` count for that start: `sudo systemctl reboot
 entry=ostree-1`.
 
-The `ps5-bootc` payload starts Linux from a web UI in the PS5 browser (also
-at `http://<PS5>:8085/`), which also reinstalls the USB drive, sets up
+psboot-ps5's `psboot` payload starts Linux from a web UI in the PS5 browser
+(also at `http://<PS5>:8085/`), which also reinstalls the USB drive, sets up
 booting without one and edits `cmdline.txt`; see
-[payload](payload/README.md). It has the loader built in,
-[ps5-linux-loader](https://github.com/ps5-linux/ps5-linux-loader) at the
-commit `.github/workflows/loader.yml` pins with `payload/loader`'s patch:
-the payload finds and reads the boot files, `cmdline.txt` and `vram.txt` and
-sends them to the loader after it, and hands Linux the Bluetooth pairings, the PS5 OS's Wi-Fi networks and the
-Wi-Fi/GPU firmware. It is on Pages: add
-`https://<owner>.github.io/ps5-bootc/payloads.json` to
+[psboot-ps5](https://github.com/psboot-dev/psboot-ps5). Add
+`https://psboot-dev.github.io/psboot-ps5/payloads.json` to
 [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager) under
-Settings → Manage Sources.
+Settings → Manage Sources. Its images are this repository's
+[catalog](https://eseiker.github.io/ps5-bootc/catalog.json): `.github/images.json`
+with the names' prefix and the installer's runtime, on Pages
+(`.github/workflows/catalog.yml`).
 
 ## Images
 
@@ -152,7 +150,7 @@ Anaconda's `initial-setup` where the desktop has none (all of Bazzite).
 
 ### Reinstall from the PS5
 
-In the `ps5-bootc` payload, Install Linux → USB drive writes the newest disk
+In the `psboot` payload, Install Linux → USB drive writes the newest disk
 image of the image the USB drive follows, or another one. **It erases the
 Linux install on the USB drive.** For a btrfs or xfs root it empties the
 drive's root and sets up the installer: the next start of Linux installs
@@ -165,12 +163,12 @@ Disk images are ext4 on bootc's ostree backend. The installer
 this repository's method (`crates/ps5-bootc-method`, `bootc install
 to-filesystem`) in a small runtime it gets into RAM
 (`ghcr.io/<owner>/ps5-install-runtime`, from `runtime/`; `runtime=` in the
-payload's `/data/ps5-bootc.conf`, `PS5_INSTALL_RUNTIME` or the image's `/usr/lib/ps5-install/runtime` picks another, e.g.
+payload's `/data/psboot.conf`, `PS5_INSTALL_RUNTIME` or the image's `/usr/lib/ps5-install/runtime` picks another, e.g.
 a pull request's `:pr-<n>`):
 
 - `--filesystem btrfs` (with `compress=zstd:1`) or `xfs`; in the payload,
   the file system under Install Linux.
-- `--backend composefs` (`backend=` in `/data/ps5-bootc.conf`, the
+- `--backend composefs` (`backend=` in `/data/psboot.conf`, the
   payload's Advanced → bootc backend), on any of the file systems: the
   kernels and entries go on the ESP of the root's disk (the USB drive's
   FAT, or the M.2 SSD's below), and ext4 gets fs-verity.
@@ -193,7 +191,7 @@ The root can live on the M.2 SSD; stage-1 finds it by
 5. Reboot. Take `psboot.root=` out of `cmdline.txt` to boot the USB drive
    again.
 
-Then in the `ps5-bootc` payload, Install Linux → M.2 SSD → "Keep the Linux
+Then in the `psboot` payload, Install Linux → M.2 SSD → "Keep the Linux
 on the M.2 SSD" puts the boot files from psboot-ps5's `ghcr.io/<owner>/ps5boot` into
 `/data/ps5-linux/` (Advanced → "Folder without a USB drive" picks another
 under `/data`), where the loader looks when no USB drive has them, and the
@@ -220,7 +218,7 @@ new one boots.
 ### With nothing but the PS5
 
 1. Format the SSD in PS5 OS.
-2. In the `ps5-bootc` payload, under Install Linux → M.2 SSD, pick an
+2. In the `psboot` payload, under Install Linux → M.2 SSD, pick an
    image and get the installer: U-Boot, the UKI and the installer from
    psboot-ps5's `ghcr.io/<owner>/ps5boot`. The file system (ext4, btrfs or xfs) is
    picked there too. A Wi-Fi and a root label under Advanced are optional;
@@ -240,8 +238,8 @@ change `cmdline.txt` there, use the payload.
 ### Trying stage-1 and the installer
 
 psboot-ps5's `ghcr.io/<owner>/ps5boot` holds the boot files alone: the payload
-takes the commit its `Cargo.lock` pins, `:latest` is psboot-ps5's main and
-`:pr-<n>` a pull request there. The installer runs this repository's method in
+takes `:latest`, psboot-ps5's main (a pull request's payload build its
+`:pr-<n>`). The installer runs this repository's method in
 `ghcr.io/<owner>/ps5-install-runtime`, the newest. The payload's Advanced → "Boot files" writes them to
 the USB drive and `/data/ps5-linux/`, keeping `cmdline.txt` and the
 installer's settings.
@@ -291,7 +289,7 @@ ps5-bootc only packages other people's work:
   container from [containers/common](https://github.com/containers/common/tree/main/logos)).
 - [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) by
   john-tornblom, [ps5-rust](https://github.com/neokuze/ps5-rust) by
-  neokuze, and the Rust crates in `payload/Cargo.lock`.
+  neokuze (in psboot-ps5's payload).
 - [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager) and
   [ps5-payloads-mirror](https://github.com/itsPLK/ps5-payloads-mirror) by
   itsPLK.
@@ -314,11 +312,8 @@ the licenses of what is in it:
 | `ps5-kernel*` images, `kernel-ps5*` RPMs | GPL-2.0-only |
 | `ps5-platform` RPM (helpers, psboot, installer: from psboot-ps5) | helpers: none stated upstream; GPL-2.0, GPL-3.0, MIT, Apache-2.0, BSD, OFL-1.1 (Inter) and others; linux-firmware's |
 | `ps5-*` bootc images | the base image's, plus the above |
-| `ps5-linux-loader.elf` | GPL-3.0 |
-| `ps5-bootc.elf` payload | GPL-3.0 (SDK, ps5-rust, the loader in it), and its crates' MIT, Apache-2.0, ISC and others |
 
-The sources of the loader, the payload (with its crates) and the SDK are
-published next to the ELFs on Pages. The kernel source is this repository plus the
+The kernel source is this repository plus the
 upstream commit in the image label `dev.ps5-bootc.patches-ref` (and
 `dev.ps5-bootc.ogc-tag`); Alpine packages come from Alpine's aports.
 
@@ -329,10 +324,7 @@ sponsored by Sony Interactive Entertainment. PlayStation and PS5 are
 trademarks of Sony Interactive Entertainment Inc.
 
 ps5-bootc does not endorse or encourage jailbreaking or circumventing
-device protections and has no exploit code of its own. The loader on
-Pages is upstream ps5-linux-loader with `payload/loader`'s patch, which
-only has it take the kernel, initrd and arguments from the payload instead of
-reading files.
+device protections and has no exploit code of its own.
 Whether you may run any of this on your console depends on where you live
 and the agreements you accepted.
 

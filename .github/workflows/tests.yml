@@ -3,7 +3,7 @@ name: tests
 on:
   push:
     branches: [main]
-    paths: ["kernel/**", "crates/**", "Cargo.toml", "Cargo.lock", "disk/**", "build/rootfs/usr/libexec/ps5/ps5-grow-root", "build/family-alt.sh", "payload/**", "tests/**", ".github/workflows/tests.yml"]
+    paths: ["kernel/**", "crates/**", "Cargo.toml", "Cargo.lock", "disk/**", "build/rootfs/usr/libexec/ps5/ps5-grow-root", "build/family-alt.sh", "tests/**", ".github/workflows/tests.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -21,7 +21,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: kernel/*|crates/*|Cargo.toml|Cargo.lock|disk/*|build/rootfs/usr/libexec/ps5/ps5-grow-root|build/family-alt.sh|payload/*|tests/*|.github/workflows/tests.yml
+      paths: kernel/*|crates/*|Cargo.toml|Cargo.lock|disk/*|build/rootfs/usr/libexec/ps5/ps5-grow-root|build/family-alt.sh|tests/*|.github/workflows/tests.yml
 
   kernel-pin:
     needs: changes
@@ -49,27 +49,6 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq dosfstools e2fsprogs fdisk >/dev/null
           sudo bash tests/disk-test.sh
 
-  ps5-bootc:
-    needs: changes
-    if: needs.changes.outputs.run == 'true'
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Toolchain
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq zstd cpio dosfstools mtools fdisk e2fsprogs >/dev/null
-          rustup toolchain install
-        working-directory: payload
-      - name: The payload on the host, against a stand-in registry, then ghcr.io
-        working-directory: payload
-        run: |
-          ./deps.sh
-          # psboot-ps5's ps5boot at the commit Cargo.lock pins, when it is there.
-          read -r owner rev < <(sed -n 's|^source = "git+https://github.com/\([^/]*\)/psboot-ps5#\([0-9a-f]*\)"$|\1 \2|p' Cargo.lock | head -1)
-          boot="ghcr.io/${owner,,}/ps5boot:${rev::12}"
-          skopeo inspect --raw "docker://$boot" >/dev/null 2>&1 || boot=
-          GHCR_BOOT="$boot" cargo test --locked
-
   crates:
     needs: changes
     if: needs.changes.outputs.run == 'true'
@@ -81,7 +60,7 @@ jobs:
 
   tests-ok:
     if: always()
-    needs: [changes, kernel-pin, disk, ps5-bootc, crates]
+    needs: [changes, kernel-pin, disk, crates]
     runs-on: ubuntu-26.04
     steps:
       - env:
