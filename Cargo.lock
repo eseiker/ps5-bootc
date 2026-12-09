@@ -339,7 +339,7 @@ dependencies = [
 [[package]]
 name = "ps5-install"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot-ps5#8550ecc19e4cb631462ce48f7ef0166a67845f2c"
+source = "git+https://github.com/psboot-dev/psboot-ps5#517f243b03a9054168d25fb8b0f355269aef9539"
 dependencies = [
  "libc",
  "ps5-platform",
@@ -353,7 +353,7 @@ dependencies = [
 [[package]]
 name = "ps5-platform"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot-ps5#8550ecc19e4cb631462ce48f7ef0166a67845f2c"
+source = "git+https://github.com/psboot-dev/psboot-ps5#517f243b03a9054168d25fb8b0f355269aef9539"
 dependencies = [
  "psboot-blk",
 ]
@@ -361,7 +361,7 @@ dependencies = [
 [[package]]
 name = "ps5-registry"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot-ps5#8550ecc19e4cb631462ce48f7ef0166a67845f2c"
+source = "git+https://github.com/psboot-dev/psboot-ps5#517f243b03a9054168d25fb8b0f355269aef9539"
 dependencies = [
  "ps5-platform",
  "ruzstd",
