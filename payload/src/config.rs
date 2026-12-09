@@ -42,12 +42,10 @@ pub const USB_DIRS: [&str; 8] = [
     "/mnt/usb2/PS5/Linux/",
     "/mnt/usb3/PS5/Linux/",
 ];
-/// The files of a ps5-boot artifact (.github/workflows/boot.yml): U-Boot, the UKI, the installer's initramfs and
-/// the runtime image's digest the installer takes.
+/// The files of psboot-ps5's ps5boot artifact: U-Boot, the UKI and the installer's initramfs.
 pub const ART_SHIM: &str = "uboot-shim";
 pub const ART_UKI: &str = "psboot.efi";
 pub const ART_INSTALL: &str = "install.img";
-pub const ART_RUNTIME: &str = "runtime.txt";
 /// USB disks as PS5 OS has them, /dev/da0../dev/da15, and the partitions looked at on each.
 pub const USB_DISKS: u32 = 16;
 pub const USB_PARTITIONS: u32 = 8;

@@ -184,7 +184,7 @@ fn write_image(root: &Root, image: &str, blob: &Blob) -> Result<(), String> {
 fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), String> {
     let dir = fat_dir().ok_or("the USB drive's FAT partition is not mounted")?;
     let files = crate::data_dir_boot::boot_files("")?;
-    crate::registry::find_layer(&crate::data_dir_boot::runtime(&files))?;
+    crate::registry::find_layer(&crate::runtime())?;
     let cmdline = std::fs::read_to_string(dir.join(ps5_platform::CMDLINE_TXT)).unwrap_or_default();
     if let Some(r) = cmdline::get(&cmdline, cmdline::ROOT).filter(|r| *r != format!("LABEL={USB_ROOT}")) {
         log(&format!(

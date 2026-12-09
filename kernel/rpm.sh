@@ -50,7 +50,7 @@ grep -q "^$M/vmlinuz\$" "$T/core.list" || { echo "no $M/vmlinuz" >&2; exit 1; }
             *) echo "$f" ;;
         esac
     done > "$T/platform.list"
-for d in /usr/libexec/ps5 /usr/lib/ps5-boot; do
+for d in /usr/libexec/ps5 /usr/lib/ps5boot /usr/lib/ps5-install; do
     [ -d "$R$d" ] && echo "%dir $d" >> "$T/platform.list"
 done
 

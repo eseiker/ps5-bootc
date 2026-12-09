@@ -5,7 +5,7 @@
 # convert: an M.2 SSD's ext4 on ostree without the ESP to btrfs on composefs,
 # back to ostree and to ext4, again, finished, and to ostree on btrfs.
 # convert-usb: a USB drive's ext4 on ostree to composefs, back, again, and finished; the image needs
-# /usr/lib/ps5-boot, whose psboot goes back on the FAT.
+# /usr/lib/ps5boot, whose psboot goes back on the FAT.
 # With PS5BOOT_TESTS=<ps5boot's test binary>, ostree also counts a boot on the installed disk.
 # Usage: sudo env PS5_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-install> ostree|composefs|convert|convert-usb <image>
 set -euo pipefail

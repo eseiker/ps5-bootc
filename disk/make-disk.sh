@@ -72,12 +72,10 @@ mkdir "$MNT/root/boot/efi"
 echo "=== PS5 boot partition ==="
 IMG_MNT="$("$PODMAN" image mount "$IMAGE")"
 mount "${LOOP}p2" "$MNT/boot-fat"
-B="$IMG_MNT/usr/lib/ps5-boot"
-"$IMG_MNT/usr/bin/ps5-install" boot-files "$MNT/boot-fat" "$IMG_MNT"/usr/lib/modules/*/vmlinuz "$B/stage1.img"
-# For the payload; an 8.3 name, as it reads the FAT without long names.
-if [ -f "$B/installer.img" ]; then
-    cp "$B/installer.img" "$MNT/boot-fat/install.img"
-fi
+# The image's psboot (psboot-ps5's), where the loader looks: U-Boot's shim and the UKI it starts.
+mkdir -p "$MNT/boot-fat/psboot" "$MNT/boot-fat/EFI/BOOT"
+cp "$IMG_MNT/usr/lib/ps5boot/uboot-shim" "$MNT/boot-fat/psboot/uboot-shim"
+cp "$IMG_MNT/usr/lib/ps5boot/psboot.efi" "$MNT/boot-fat/EFI/BOOT/BOOTX64.EFI"
 ls -la "$MNT/boot-fat"
 umount "$MNT/boot-fat"
 

@@ -695,9 +695,9 @@ fn usb_boot_files(fat: &str) -> Res {
     fs::create_dir_all(d).map_err(err(d))?;
     run("bootc", &["install", "mount", &format!("--sysroot={TARGET}"), "--latest", "--read-only", "/deployment"], 0)?;
     let r = (|| {
-        let (kdir, stage1) = ps5_install::root::image_boot(d)?;
-        log("FAT partition: the new install's kernel and stage-1");
-        with_mounted(fat, |m| ps5_install::boot_files(m, &kdir.join("vmlinuz"), &stage1, None))
+        let efi = ps5_install::root::image_psboot(d)?;
+        log("FAT partition: the new install's psboot");
+        with_mounted(fat, |m| ps5_install::shipped_boot_files(m, &efi))
     })();
     let _ = Command::new("umount").arg(d).status();
     r

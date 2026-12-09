@@ -41,12 +41,12 @@ refused() {
 kernel_files_in_place() { # <root>
     [ -f "$1/usr/lib/modules/$KVER/vmlinuz" ] &&
         [ -f "$1/usr/lib/modules/$KVER/extra/ps5-iw620/moal.ko" ] &&
-        [ -f "$1/usr/lib/ps5-boot/stage1.img" ] &&
+        [ -f "$1/usr/lib/ps5boot/psboot.efi" ] &&
         [ -x "$1/usr/libexec/ps5/ps5-bt-quiet" ]
 }
 
 # <workdir>: a kernel-builder staging tree as ps5-linux-image lays it out,
-# repacked by kernel/repack.sh into <workdir>/rootfs, with a stand-in stage-1.
+# repacked by kernel/repack.sh into <workdir>/rootfs, with a stand-in psboot.
 fake_kernel() {
     local S="$1/staging" M="$1/staging/lib/modules/$KVER" f
     mkdir -p "$M/kernel/drivers/gpu" "$M/extra/ps5-iw620" "$S/boot" "$S/usr/local/sbin" \
@@ -67,8 +67,8 @@ fake_kernel() {
     echo moal > "$S/etc/modules-load.d/moal"
     echo 'boot_directory = /boot/efi' > "$S/etc/ps5-bt-sync.conf"
     bash "$ROOT/kernel/repack.sh" "$S" "$1/rootfs"
-    mkdir -p "$1/rootfs/usr/lib/ps5-boot"
-    echo stage1 > "$1/rootfs/usr/lib/ps5-boot/stage1.img"
+    mkdir -p "$1/rootfs/usr/lib/ps5boot"
+    echo psboot > "$1/rootfs/usr/lib/ps5boot/psboot.efi"
 }
 
 # <workdir> <name> <version> <release> [preamble lines...]: a stand-in rpm in

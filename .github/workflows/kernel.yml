@@ -10,7 +10,6 @@ on:
     branches: [main]
     paths:
       - "kernel/**"
-      - "stage1/**"
       - "crates/**"
       - "runtime/**"
       - "Cargo.toml"
@@ -30,7 +29,7 @@ on:
         type: boolean
         default: false
       tag:
-        description: an experiment from a branch - push only ps5-kernel(-ogc):<tag> and ps5-boot:<tag>, never latest
+        description: an experiment from a branch - push only ps5-kernel(-ogc):<tag>, never latest
         required: false
       images:
         description: with tag, also build these images as ps5-<name>:<tag> (comma-separated names, or all)
@@ -78,7 +77,7 @@ jobs:
           fi
           [ -n "$ref" ]
           echo "patches_ref=$ref" >> "$GITHUB_OUTPUT"
-          files="$(find kernel stage1 crates Cargo.toml Cargo.lock -type f | sort)"
+          files="$(find kernel crates Cargo.toml Cargo.lock -type f | sort)"
           sources="$(find kernel/patches kernel/bootc.config kernel/build.sh -type f | sort)"
           if [ "$FLAVOR" = ogc ]; then
             # 7.3.5-ogc3.1.fc45.x86_64 -> v7.3.5-ogc3
@@ -141,13 +140,6 @@ jobs:
           key: ccache-${{ matrix.flavor }}-${{ steps.ref.outputs.tag_ref }}-${{ github.run_id }}
           restore-keys: ccache-${{ matrix.flavor }}-
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        if: steps.exists.outputs.skip != 'true'
-        with:
-          path: work/stage1-cache
-          key: stage1-${{ hashFiles('Cargo.lock') }}
-          restore-keys: stage1-
-
       - name: Build
         if: steps.exists.outputs.skip != 'true'
         env:
@@ -170,7 +162,7 @@ jobs:
           sudo env "PATH=$PATH" PATCHES_REF="$PATCHES_REF" OGC_TAG="$OGC_TAG" KERNEL_IMAGE="$KERNEL_IMAGE" \
             IMAGE_SOURCE="$IMAGE_SOURCE" RPM_RELEASE="$RPM_RELEASE" PS5_BOOTC_REPO="$GITHUB_REPOSITORY" \
             PS5_BOOTC_RUNTIME_DIGEST="$RUNTIME" \
-            STAGING="$staging" STAGE1_CACHE="$PWD/work/stage1-cache" bash kernel/build.sh work/kernel
+            STAGING="$staging" bash kernel/build.sh work/kernel
           sudo chown -R "$(id -u):$(id -g)" work
 
       - name: Push
@@ -194,10 +186,10 @@ jobs:
             sudo podman push "$IMAGE:$t"
           done
 
-  # The rest of an experiment: on main, boot and images follow by workflow_run.
+  # The images of an experiment: on main, boot and images follow by workflow_run.
   experiment:
     needs: kernel
-    if: inputs.tag != ''
+    if: inputs.tag != '' && inputs.images != ''
     runs-on: ubuntu-26.04
     permissions:
       actions: write
@@ -207,7 +199,5 @@ jobs:
           TAG: ${{ inputs.tag }}
           IMAGES: ${{ inputs.images }}
         run: |
-          api="repos/$GITHUB_REPOSITORY/actions/workflows"
-          gh api "$api/boot.yml/dispatches" -f ref="$GITHUB_REF_NAME" -f "inputs[kernel_tag]=$TAG"
-          [ -z "$IMAGES" ] ||
-            gh api "$api/images.yml/dispatches" -f ref="$GITHUB_REF_NAME" -f "inputs[kernel_tag]=$TAG" -f "inputs[only]=$IMAGES"
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/images.yml/dispatches" -f ref="$GITHUB_REF_NAME" \
+            -f "inputs[kernel_tag]=$TAG" -f "inputs[only]=$IMAGES"

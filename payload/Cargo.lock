@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-bootc"
-version = "0.2.43"
+version = "0.2.44"
 dependencies = [
  "ps5",
  "ps5-platform",
@@ -302,7 +302,7 @@ dependencies = [
 [[package]]
 name = "ps5-platform"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot-ps5#d0be5fa66a6778edbdfda844a06fc041481493eb"
+source = "git+https://github.com/psboot-dev/psboot-ps5#8550ecc19e4cb631462ce48f7ef0166a67845f2c"
 dependencies = [
  "psboot-blk",
 ]
@@ -310,7 +310,7 @@ dependencies = [
 [[package]]
 name = "ps5-registry"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot-ps5#d0be5fa66a6778edbdfda844a06fc041481493eb"
+source = "git+https://github.com/psboot-dev/psboot-ps5#8550ecc19e4cb631462ce48f7ef0166a67845f2c"
 dependencies = [
  "ps5-platform",
  "ruzstd",
@@ -333,7 +333,7 @@ dependencies = [
 [[package]]
 name = "psboot-blk"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#17ec45729e15082fb2a9e6c5623305b3038c5ed6"
+source = "git+https://github.com/psboot-dev/psboot#8dfc9a192f9372a7ed3b47809a794c4a8a3a89fa"
 
 [[package]]
 name = "quote"
@@ -506,7 +506,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 [[package]]
 name = "standin"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot-ps5#d0be5fa66a6778edbdfda844a06fc041481493eb"
+source = "git+https://github.com/psboot-dev/psboot-ps5#8550ecc19e4cb631462ce48f7ef0166a67845f2c"
 dependencies = [
  "serde_json",
  "sha2",

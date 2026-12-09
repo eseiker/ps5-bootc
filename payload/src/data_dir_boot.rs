@@ -1,5 +1,5 @@
 //! The boot files in data_dir= (/data/ps5-linux/), where our loader looks when no USB drive has them.
-use crate::config::{ART_INSTALL, ART_RUNTIME, ART_SHIM, ART_UKI};
+use crate::config::{ART_INSTALL, ART_SHIM, ART_UKI};
 use crate::settings::{self, conf, data_dir, data_dir_str, install_conf, with_label, with_root};
 use crate::{disk, log, registry};
 use ps5_platform::conf::{INSTALL, get};
@@ -22,9 +22,9 @@ pub fn cpio(name: &str, data: &[u8]) -> Vec<u8> {
 
 fn boot_ref(r: &str) -> String {
     match r.trim() {
-        "" => format!("{}:latest", crate::ghcr("boot")),
+        "" => crate::ps5boot(None),
         r if r.contains('/') => crate::images::normalize(r),
-        tag => format!("{}:{tag}", crate::ghcr("boot")),
+        tag => crate::ps5boot(Some(tag)),
     }
 }
 
@@ -35,18 +35,12 @@ pub fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
     let shim = files.get(ART_SHIM).is_some_and(|k| k.len() > 0x210 && &k[0x202..0x206] == b"HdrS");
     let inst = files.get(ART_INSTALL).is_some_and(|i| i.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]));
     let Some(uki) = files.get(ART_UKI).filter(|_| shim && inst) else {
-        return Err(format!("{r} lacks uboot-shim, psboot.efi or install.img: a ps5-boot from before UEFI"));
+        return Err(format!("{r} lacks uboot-shim, psboot.efi or install.img: boot files from before UEFI"));
     };
     if pe_end(uki) != Some(uki.len()) {
         return Err(format!("{r}: psboot.efi does not end with its last section, so the installer cannot follow it"));
     }
     Ok(files)
-}
-
-/// What the installer in `files` runs bootc install in: runtime.txt has the digest it was built with. Boot files
-/// from before that ask for the newest.
-pub fn runtime(files: &HashMap<String, Vec<u8>>) -> String {
-    crate::runtime_with(files.get(ART_RUNTIME).map(|d| String::from_utf8_lossy(d)).as_deref())
 }
 
 /// Where the EFI binary `b` ends, as uboot-shim finds it: its last section or its signature, the headers in its
@@ -136,8 +130,8 @@ fn update_in(dir: &Path, files: &HashMap<String, Vec<u8>>, settings: Option<Stri
     written.map(drop).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
-/// Beside /data's boot files: the ps5-boot they are from and its [`registry::digests`].
-const GOT: &str = "ps5-boot.txt";
+/// Beside /data's boot files: the ps5boot they are from and its [`registry::digests`].
+const GOT: &str = "ps5boot.txt";
 
 fn got(r: &str) -> Result<String, String> {
     let r = boot_ref(r);
@@ -220,7 +214,7 @@ pub enum M2 {
     Keep,
 }
 
-/// The boot files from ps5-boot for `m2`.
+/// The boot files from ps5boot for `m2`.
 pub fn run(m2: M2) -> Result<(), String> {
     let files = boot_files(get(&conf(), "boot").unwrap_or(""))?;
     let (image, fit): (_, fn(&str) -> String) = match m2 {

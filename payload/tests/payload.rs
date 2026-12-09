@@ -1,5 +1,5 @@
 //! The payload on a Linux host against the stand-in registry, with PS5_BOOTC_FS as the PS5's file system:
-//! a PS5 of its own and a free port for each scenario. GHCR_BOOT=<ps5-boot tag> also gets real boot files
+//! a PS5 of its own and a free port for each scenario. GHCR_BOOT=<ps5boot tag> also gets real boot files
 //! from ghcr.io.
 
 use serde_json::{Value, json};
@@ -101,7 +101,7 @@ impl Payload {
     }
 }
 
-/// A PS5's file system in fs/, ps5-boot's files in in/ and as the stand-in registry has them in boot/.
+/// A PS5's file system in fs/, ps5boot's files in in/ and as the stand-in registry has them in boot/.
 struct Ps5 {
     w: Work,
     reg: Registry,
@@ -198,9 +198,9 @@ impl Ps5 {
         self.reg.with(|s| s.manifests.iter().any(|m| m.ends_with(&path)))
     }
 
-    /// Whether ps5-boot's manifest for `tag` was asked for.
+    /// Whether ps5boot's manifest for `tag` was asked for.
     fn manifest(&self, tag: &str) -> bool {
-        self.reg.with(|s| s.manifests.iter().any(|m| m.ends_with(&format!("/ps5-boot/manifests/{tag}"))))
+        self.reg.with(|s| s.manifests.iter().any(|m| m.ends_with(&format!("/ps5boot/manifests/{tag}"))))
     }
 
     /// The settings of the installer that waits in `dir`, made of boot/'s files.
@@ -458,22 +458,9 @@ fn install_at_the_next_start() {
     assert!(!payload.job("reinstall", &erase(r#"{"backend":"zfs"}"#)));
     fs::remove_file(p(USB).join(UKI)).unwrap();
 
-    eprintln!("=== the runtime the boot files' installer was built with, not the newest ===");
-    assert!(ps5.asked_runtime("latest"), "boot files that name none");
-    let install = erase(r#"{"image":"ghcr.io/someone/ps5-bazzite:latest","filesystem":"btrfs"}"#);
-    let digest = ps5.reg.with(|s| sha256(&s.manifest()));
-    fs::write(p("boot/runtime.txt"), format!("{digest}\n")).unwrap();
-    ps5.reg.with(|s| s.manifests.clear());
-    ps5.put_root(&btrfs);
-    assert!(payload.job("reinstall", &install));
-    assert!(ps5.asked_runtime(&digest) && !ps5.asked_runtime("latest"));
-    fs::write(p("boot/runtime.txt"), format!("sha256:{}\n", "0".repeat(64))).unwrap();
-    ps5.put_root(&btrfs);
-    assert!(!payload.job("reinstall", &install));
-    assert!(payload.log().contains("the manifest's digest is"));
-    assert_eq!(payload.json("status")["usb"]["fs"], "btrfs", "nothing written");
-    fs::remove_file(p("boot/runtime.txt")).unwrap();
-    fs::remove_file(p(USB).join(UKI)).unwrap();
+    eprintln!("=== the installer gets this list's runtime, the newest ===");
+    assert!(ps5.asked_runtime("latest"));
+    assert!(conf.contains(&format!("runtime={}:latest\n", ghcr("install-runtime"))), "{conf}");
 
     eprintln!("=== composefs: ext4 too goes through the installer ===");
     ps5.put_root(&btrfs);
@@ -525,7 +512,7 @@ fn data_dir_boot() {
     let p = |rel: &str| ps5.p(rel);
     let payload = ps5.serve(&[]);
 
-    eprintln!("=== boot files and the installer from ps5-boot ===");
+    eprintln!("=== boot files and the installer from ps5boot ===");
     assert_eq!(
         payload.send("data-dir-boot", br#"{"install":true}"#),
         400,
@@ -554,9 +541,9 @@ fn data_dir_boot() {
     // The Wi-Fi goes to Linux in memory, never into a boot file.
     assert!(!conf.contains("wifi_") && !holds(&read(&p(DATA).join(UKI)), b"secret"));
     assert!(!conf.contains("x/old"));
-    assert!(!conf.contains("time="), "the time goes to Linux in memory");
+    assert!(!conf.lines().any(|l| l.starts_with("time=")), "the time goes to Linux in memory");
     assert_eq!(ps5.data_cmdline().trim_end(), "console=tty0 idle=halt preempt=full psboot.root=LABEL=ps5root-m2");
-    assert!(ps5.manifest("latest"));
+    assert!(ps5.manifest(env!("PS5BOOT_REV")), "the commit Cargo.lock pins");
 
     eprintln!("=== kept: cmdline.txt with a root (as it was spelled before psboot.root=), vram.txt ===");
     fs::write(p("fs/data/ps5-linux/cmdline.txt"), "ps5boot.root=LABEL=other mine\n").unwrap();
@@ -603,7 +590,7 @@ fn data_dir_boot() {
     }
     payload.post("settings", r#"{"filesystem":"","label":""}"#);
 
-    eprintln!("=== keeping the Linux on the M.2 SSD: the UKI alone from ps5-boot ===");
+    eprintln!("=== keeping the Linux on the M.2 SSD: the UKI alone from ps5boot ===");
     fs::write(p("boot/uboot-shim"), shim(2 * MIB)).unwrap();
     fs::write(p("boot/psboot.efi"), pe(3 * MIB)).unwrap();
     payload.post("settings", r#"{"boot":""}"#);
@@ -626,7 +613,7 @@ fn boot_files_the_installer_cannot_start_from() {
     assert!(!payload.job("data-dir-boot", INSTALL));
     assert!(payload.log().contains("psboot.efi does not end with its last section"));
 
-    eprintln!("=== a ps5-boot from before UEFI: a kernel and stage-1 ===");
+    eprintln!("=== boot files from before UEFI: a kernel and stage-1 ===");
     fs::remove_file(p("boot/psboot.efi")).unwrap();
     fs::rename(p("boot/uboot-shim"), p("boot/bzImage")).unwrap();
     fs::write(p("boot/initrd.img"), random(MIB)).unwrap();
@@ -872,12 +859,12 @@ fn updating_the_boot_files() {
 
     eprintln!("=== /data without an installer: the UKI alone ===");
     fs::copy(p("in/psboot.efi"), p(DATA).join(UKI)).unwrap();
-    assert!(payload.job("boot-files", r#"{"ref":"ghcr.io/someone/ps5-boot:pr-8"}"#));
+    assert!(payload.job("boot-files", r#"{"ref":"ghcr.io/someone/ps5boot:pr-8"}"#));
     assert!(ps5.manifest("pr-8"));
     assert!(read(&p("boot/psboot.efi")) == read(&p(DATA).join(UKI)));
     assert!(read(&p("boot/uboot-shim")) == read(&p(DATA).join(SHIM)));
 
-    eprintln!("=== a new start of the payload: /data follows the tag (latest) when ps5-boot has other files ===");
+    eprintln!("=== a new start of the payload: /data follows its tag when ps5boot has other files ===");
     drop(payload);
     fs::write(p("boot/uboot-shim"), shim(MIB)).unwrap();
     let payload = ps5.serve(&[]);

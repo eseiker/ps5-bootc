@@ -32,6 +32,6 @@ Protected: yes
 Installed-Size: $(du -sk --exclude=DEBIAN "$T" | cut -f1)
 Provides: linux-image, linux-image-$KVER
 Conflicts: daemoncores-kernel, linux-image-amd64, linux-image-cloud-amd64, linux-image-rt-amd64, linux-headers-amd64
-Description: Linux $KVER with the PlayStation 5 patches, helpers and stage-1
+Description: Linux $KVER with the PlayStation 5 patches, helpers and psboot
 EOF
 dpkg-deb --root-owner-group -Zxz -b "$T" "$OUT/linux-ps5_${VERSION}_amd64.deb"

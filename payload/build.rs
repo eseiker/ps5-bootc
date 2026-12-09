@@ -8,6 +8,17 @@ use std::{env, fs};
 fn main() {
     let out = env::var("OUT_DIR").unwrap();
     let out = Path::new(&out);
+    // psboot-ps5's owner and commit, as Cargo.lock pins it: its ps5boot boot files go with this payload.
+    println!("cargo:rerun-if-changed=Cargo.lock");
+    let lock = fs::read_to_string("Cargo.lock").unwrap();
+    let pin = lock.lines().find_map(|l| {
+        let s = l.strip_prefix("source = \"git+https://github.com/")?.strip_suffix('"')?;
+        let (repo, rev) = s.split_once('#')?;
+        Some((repo.strip_suffix("/psboot-ps5")?.to_string(), rev.to_string()))
+    });
+    let (owner, rev) = pin.expect("psboot-ps5 in Cargo.lock");
+    println!("cargo:rustc-env=PS5BOOT_OWNER={}", owner.to_lowercase());
+    println!("cargo:rustc-env=PS5BOOT_REV={}", &rev[..12]);
     println!("cargo:rerun-if-env-changed=PS5_BOOTC_LOADER");
     let zst = env::var_os("PS5_BOOTC_LOADER").map_or_else(Vec::new, |p| {
         println!("cargo:rerun-if-changed={}", p.to_string_lossy());

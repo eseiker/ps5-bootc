@@ -75,13 +75,30 @@ rm -rf "$W/rootfs"
 "$HERE/repack.sh" "$STAGING" "$W/rootfs"
 
 KVER="$(ls "$W/rootfs/usr/lib/modules")"
-echo "=== stage-1 and installer initramfs ==="
-"$ROOT/stage1/build.sh" "$W/rootfs/usr/lib/ps5-boot/stage1.img" \
-    "$W/rootfs/usr/lib/ps5-boot/installer.img" "$W/rootfs/usr/lib/modules/$KVER"
-install -D -m 0755 "$W/rootfs/usr/lib/ps5-boot/ps5-install" "$W/rootfs/usr/bin/ps5-install"
+echo "=== psboot from psboot-ps5 ==="
+# psboot-ps5's ps5boot at the commit Cargo.lock pins (PS5BOOT=<ref> for another): psboot.efi with uboot-shim, which
+# the installer and psbootctl put on the FAT, ps5boot, ps5-install and psbootctl.
+read -r url rev < <(sed -n 's/^source = "git+\(https:[^#?]*\/psboot-ps5\)\(?[^#]*\)\{0,1\}#\([0-9a-f]*\)"$/\1 \3/p' \
+    "$ROOT/Cargo.lock" | head -1)
+[ -n "${rev:-}" ] || { echo "no psboot-ps5 in Cargo.lock" >&2; exit 1; }
+owner="${url#https://github.com/}"
+PS5BOOT="${PS5BOOT:-ghcr.io/${owner%%/*}/ps5boot:${rev::12}}"
+PS5BOOT="${PS5BOOT,,}"
+rm -rf "$W/ps5boot" && mkdir -p "$W/ps5boot"
+"$PODMAN" artifact pull "$PS5BOOT"
+"$PODMAN" artifact extract "$PS5BOOT" "$W/ps5boot"
+install -D -m 0644 -t "$W/rootfs/usr/lib/ps5boot" "$W/ps5boot/psboot.efi" "$W/ps5boot/uboot-shim"
+install -D -m 0755 -t "$W/rootfs/usr/bin" "$W/ps5boot/ps5-install" "$W/ps5boot/psbootctl"
 # For `ps5boot load` before a reboot.
-install -D -m 0755 "$W/rootfs/usr/lib/ps5-boot/ps5boot" "$W/rootfs/usr/libexec/ps5/ps5boot"
-rm "$W/rootfs/usr/lib/ps5-boot/ps5-install" "$W/rootfs/usr/lib/ps5-boot/ps5boot"
+install -D -m 0755 -t "$W/rootfs/usr/libexec/ps5" "$W/ps5boot/ps5boot"
+# The installer's runtime for `ps5-install method` (runtime/): ghcr.io/<owner>/ps5-install-runtime, the owner from
+# PS5_BOOTC_REPO=<owner>/<name> or Cargo.toml's repository; by PS5_BOOTC_RUNTIME_DIGEST=sha256:<hex>, its
+# manifest's, when given, else :latest.
+repo="${PS5_BOOTC_REPO:-$(sed -n 's|^repository = "https://github.com/\(.*\)"$|\1|p' "$ROOT/Cargo.toml")}"
+runtime="ghcr.io/$(tr '[:upper:]' '[:lower:]' <<<"${repo%%/*}")/ps5-install-runtime"
+if [ -n "${PS5_BOOTC_RUNTIME_DIGEST:-}" ]; then runtime+="@$PS5_BOOTC_RUNTIME_DIGEST"; else runtime+=":latest"; fi
+mkdir -p "$W/rootfs/usr/lib/ps5-install"
+echo "$runtime" > "$W/rootfs/usr/lib/ps5-install/runtime"
 
 echo "=== rpms ==="
 rm -rf "$W/image"

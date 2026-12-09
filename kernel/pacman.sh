@@ -31,7 +31,7 @@ trap 'rm -rf "$T"' EXIT
     echo "pkgname = linux-ps5"
     echo "pkgbase = linux-ps5"
     echo "pkgver = $PKGVER-$PKGREL"
-    echo "pkgdesc = Linux kernel $KVER with the PlayStation 5 patches, helpers and stage-1"
+    echo "pkgdesc = Linux kernel $KVER with the PlayStation 5 patches, helpers and psboot"
     echo "url = https://github.com/ps5-linux/ps5-linux-patches"
     echo "builddate = ${SOURCE_DATE_EPOCH:-$(date -u +%s)}"
     echo "packager = ps5-bootc"
