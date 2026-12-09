@@ -13,9 +13,9 @@ any bootc system.
 The PS5 loader starts a kernel from a FAT partition, with `cmdline.txt` there
 if there is one, and knows nothing about bootc or UEFI. So the FAT has an ESP's layout:
 `psboot/uboot-shim` is U-Boot, which the loader starts first, and
-`EFI/BOOT/BOOTX64.EFI` a UKI of the PS5 kernel and stage-1: `ps5boot`,
+`EFI/BOOT/BOOTX64.EFI` a UKI of psboot's own kernel and stage-1: `ps5boot`,
 which is [psboot](https://github.com/psboot-dev/psboot) with the PS5's part on
-top ([psboot-ps5](https://github.com/psboot-dev/psboot-ps5)). It finds the root, shows a boot menu and kexecs the
+top ([psboot-ps5](https://github.com/psboot-dev/psboot-ps5), which builds them). It finds the root, shows a boot menu and kexecs the
 BLS entry picked; psboot's README has what it boots and how. The OS gets
 `/sys/firmware/efi`, `efibootmgr` and EFI variables, kept in
 `psboot/ubootefi.var` next to the entries. A `bzImage` with `initrd.img`, as
@@ -24,7 +24,7 @@ upstream's loader has them, is only read when these two are missing.
 UKI in its file.
 
 ```
-p2 FAT  "boot"     psboot/uboot-shim (U-Boot), EFI/BOOT/BOOTX64.EFI (UKI: kernel + stage-1), cmdline.txt and vram.txt if any
+p2 FAT  "boot"     psboot/uboot-shim (U-Boot), EFI/BOOT/BOOTX64.EFI (UKI: psboot's kernel + stage-1), cmdline.txt and vram.txt if any
 p1 ext4 "ps5root"  bootc root (btrfs or xfs when the installer made it)
 ```
 
@@ -59,10 +59,11 @@ deployment boots first. `psboot.ps5.boot_tries=` on the OS's command line
 or `/etc/kernel/tries` changes the number (`0`: off). Executables in
 `/etc/ps5boot/health.d` or `/usr/lib/ps5boot/health.d` run before
 `boot-complete.target`; one that fails, or is not done after 90 s, keeps
-the boot from counting as good. Nothing reboots on its own. After a good
-boot of the default deployment the boot files are rewritten from it, on the
-USB drive's FAT or the M.2 SSD's ESP (over bootc's systemd-boot there).
-Linux cannot write `/data`: a stage-1 started from there boots the ESP's
+the boot from counting as good. Nothing reboots on its own. An image ships
+psboot in `/usr/lib/ps5boot/`, and `psboot-update.service` puts it on the
+USB drive's FAT or the M.2 SSD's ESP at every boot when it is newer than the
+one there, never older (`psbootctl update`, as systemd-boot-update.service
+does). Linux cannot write `/data`: a stage-1 started from there boots the ESP's
 UKI instead when it is newer (`psboot.ps5.chain=0`: never).
 
 The FAT is mounted at `/boot/efi`. Without `cmdline.txt` the payload starts
@@ -164,7 +165,7 @@ Disk images are ext4 on bootc's ostree backend. The installer
 this repository's method (`crates/ps5-bootc-method`, `bootc install
 to-filesystem`) in a small runtime it gets into RAM
 (`ghcr.io/<owner>/ps5-install-runtime`, from `runtime/`; `runtime=` in the
-payload's `/data/ps5-bootc.conf` or `PS5_INSTALL_RUNTIME` picks another, e.g.
+payload's `/data/ps5-bootc.conf`, `PS5_INSTALL_RUNTIME` or the image's `/usr/lib/ps5-install/runtime` picks another, e.g.
 a pull request's `:pr-<n>`):
 
 - `--filesystem btrfs` (with `compress=zstd:1`) or `xfs`; in the payload,
@@ -193,7 +194,7 @@ The root can live on the M.2 SSD; stage-1 finds it by
    again.
 
 Then in the `ps5-bootc` payload, Install Linux → M.2 SSD → "Keep the Linux
-on the M.2 SSD" puts the boot files from `ghcr.io/<owner>/ps5-boot` into
+on the M.2 SSD" puts the boot files from psboot-ps5's `ghcr.io/<owner>/ps5boot` into
 `/data/ps5-linux/` (Advanced → "Folder without a USB drive" picks another
 under `/data`), where the loader looks when no USB drive has them, and the
 USB drive can come out. Linux cannot update those files: stage-1 started
@@ -221,7 +222,7 @@ new one boots.
 1. Format the SSD in PS5 OS.
 2. In the `ps5-bootc` payload, under Install Linux → M.2 SSD, pick an
    image and get the installer: U-Boot, the UKI and the installer from
-   `ghcr.io/<owner>/ps5-boot`. The file system (ext4, btrfs or xfs) is
+   psboot-ps5's `ghcr.io/<owner>/ps5boot`. The file system (ext4, btrfs or xfs) is
    picked there too. A Wi-Fi and a root label under Advanced are optional;
    otherwise PS5 OS's Wi-Fi and `ps5root-m2` are used.
 3. Start Linux with ethernet or that Wi-Fi. After a 30 s
@@ -238,9 +239,10 @@ change `cmdline.txt` there, use the payload.
 
 ### Trying stage-1 and the installer
 
-`ghcr.io/<owner>/ps5-boot` holds the boot files alone: `:latest` from
-main, `:pr-<n>` from a pull request that changes `stage1/`, `runtime/` or `crates/`,
-minutes after a push. The payload's Advanced → "Boot files" writes them to
+psboot-ps5's `ghcr.io/<owner>/ps5boot` holds the boot files alone: the payload
+takes the commit its `Cargo.lock` pins, `:latest` is psboot-ps5's main and
+`:pr-<n>` a pull request there. The installer runs this repository's method in
+`ghcr.io/<owner>/ps5-install-runtime`, the newest. The payload's Advanced → "Boot files" writes them to
 the USB drive and `/data/ps5-linux/`, keeping `cmdline.txt` and the
 installer's settings.
 
@@ -262,7 +264,6 @@ sudo bash kernel/build.sh                 # OGC_TAG=<tag> for Bazzite's
 sudo podman build --build-arg BASE_IMAGE=ghcr.io/ublue-os/bazzite:stable \
     --build-arg KERNEL_IMAGE=localhost/ps5-kernel:latest -t ps5-bazzite .
 sudo bash disk/make-disk.sh localhost/ps5-bazzite ps5-bazzite.img
-sudo bash stage1/build.sh work/initrd.img   # psboot-ps5's, at the commit Cargo.lock pins
 sudo bash tests/disk-test.sh                # and the other tests/*.sh
 ```
 
@@ -311,7 +312,7 @@ the licenses of what is in it:
 | Artifact | Licenses |
 |---|---|
 | `ps5-kernel*` images, `kernel-ps5*` RPMs | GPL-2.0-only |
-| `ps5-platform` RPM (helpers, stage-1, installer) | helpers: none stated upstream; GPL-2.0, GPL-3.0, MIT, Apache-2.0, BSD, OFL-1.1 (Inter) and others; linux-firmware's |
+| `ps5-platform` RPM (helpers, psboot, installer: from psboot-ps5) | helpers: none stated upstream; GPL-2.0, GPL-3.0, MIT, Apache-2.0, BSD, OFL-1.1 (Inter) and others; linux-firmware's |
 | `ps5-*` bootc images | the base image's, plus the above |
 | `ps5-linux-loader.elf` | GPL-3.0 |
 | `ps5-bootc.elf` payload | GPL-3.0 (SDK, ps5-rust, the loader in it), and its crates' MIT, Apache-2.0, ISC and others |

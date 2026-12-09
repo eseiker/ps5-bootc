@@ -16,20 +16,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$WORK/image/usr/lib/modules/6.0.0-ps5/" "$WORK/image/usr/lib/ps5-boot"
-echo kernel > "$WORK/image/usr/lib/modules/6.0.0-ps5/vmlinuz"
-echo stage1 > "$WORK/image/usr/lib/ps5-boot/stage1.img"
-# The image's installer makes the boot files; here it only puts its two arguments where they go.
-mkdir -p "$WORK/image/usr/bin"
-cat > "$WORK/image/usr/bin/ps5-install" <<'EOF'
-#!/bin/bash
-set -euo pipefail
-[ "$1" = boot-files ] && [ $# -eq 4 ]
-mkdir -p "$2/EFI/BOOT" "$2/psboot"
-cp "$3" "$2/psboot/uboot-shim"
-cp "$4" "$2/EFI/BOOT/BOOTX64.EFI"
-EOF
-chmod +x "$WORK/image/usr/bin/ps5-install"
+# The image's psboot, which make-disk.sh puts on the FAT.
+mkdir -p "$WORK/image/usr/lib/ps5boot"
+echo shim > "$WORK/image/usr/lib/ps5boot/uboot-shim"
+echo psboot > "$WORK/image/usr/lib/ps5boot/psboot.efi"
 cat > "$WORK/podman" <<EOF
 #!/bin/bash
 set -euo pipefail
@@ -85,7 +75,7 @@ sfdisk --verify "$LOOP"
 [ "$(blkid -o value -s LABEL "${LOOP}p2")" = boot ]
 mkdir -p "$WORK/fat"
 mount -o ro "${LOOP}p2" "$WORK/fat"
-[ "$(cat "$WORK/fat/psboot/uboot-shim")" = kernel ] && [ "$(cat "$WORK/fat/EFI/BOOT/BOOTX64.EFI")" = stage1 ]
+[ "$(cat "$WORK/fat/psboot/uboot-shim")" = shim ] && [ "$(cat "$WORK/fat/EFI/BOOT/BOOTX64.EFI")" = psboot ]
 [ ! -e "$WORK/fat/initrd.img" ] && [ ! -e "$WORK/fat/cmdline.txt" ]
 umount "$WORK/fat"
 

@@ -79,7 +79,12 @@ const NOT_FOR_INSTALLER: [&str; 3] = ["time", "wifi_ssid", "wifi_psk"];
 /// The installer's settings from the payload's, without the Wi-Fi.
 pub fn installer(conf: &str) -> String {
     let keep = |l: &&str| l.split_once('=').is_none_or(|(k, _)| !NOT_FOR_INSTALLER.contains(&k.trim()));
-    conf.lines().filter(keep).map(|l| format!("{l}\n")).collect()
+    let mut text: String = conf.lines().filter(keep).map(|l| format!("{l}\n")).collect();
+    // ps5boot's installer knows no image list: the runtime this list's method is in.
+    if conf::get(&text, "runtime").is_none() {
+        text += &format!("runtime={}\n", crate::runtime());
+    }
+    text
 }
 
 /// The Wi-Fi typed on the page: (name, passphrase).

@@ -47,12 +47,14 @@ pub fn ghcr(name: &str) -> String {
     format!("ghcr.io/{}/ps5-{name}", repo().0)
 }
 
-/// The installer's runtime, as boot files built with `digest` (their runtime.txt) take it; without one, the newest.
-pub fn runtime_with(digest: Option<&str>) -> String {
-    match digest.map(str::trim).filter(|d| !d.is_empty()) {
-        Some(d) => format!("{}@{d}", ghcr("install-runtime")),
-        None => format!("{}:latest", ghcr("install-runtime")),
-    }
+/// The boot files, psboot-ps5's ps5boot: at `tag`, else the commit this payload was built with.
+pub fn ps5boot(tag: Option<&str>) -> String {
+    format!("ghcr.io/{}/ps5boot:{}", env!("PS5BOOT_OWNER"), tag.unwrap_or(env!("PS5BOOT_REV")))
+}
+
+/// The installer's runtime, where ps5-install runs this list's method: the newest.
+pub fn runtime() -> String {
+    format!("{}:latest", ghcr("install-runtime"))
 }
 
 /// A file on the GitHub Pages site, or under PS5_BOOTC_SITE.

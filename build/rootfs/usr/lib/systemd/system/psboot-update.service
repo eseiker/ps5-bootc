@@ -1,0 +1,18 @@
+# The image's psboot (psboot-ps5's) onto the ESP or the USB drive's FAT at every boot, only when it is newer than
+# the one there, never older: as systemd-boot-update.service does for systemd-boot.
+[Unit]
+Description=Update psboot on the boot partition
+ConditionPathExists=!/etc/initrd-release
+ConditionPathExists=/usr/lib/ps5boot/psboot.efi
+DefaultDependencies=no
+Conflicts=shutdown.target
+After=local-fs.target
+Before=sysinit.target shutdown.target systemd-update-done.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/psbootctl --graceful update /usr/lib/ps5boot/psboot.efi
+
+[Install]
+WantedBy=sysinit.target

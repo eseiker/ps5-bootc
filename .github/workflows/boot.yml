@@ -1,11 +1,12 @@
 name: boot
 
-# ps5-boot (the boot files, for the payload) and ps5-install-runtime (where ps5-install runs ps5-bootc's method).
+# ps5-install-runtime (where ps5-install runs ps5-bootc's method) and bootc installs through it. The boot files are
+# psboot-ps5's ps5boot.
 
 on:
   push:
     branches: [main]
-    # stage1/, crates/ and Cargo.*: after kernel, which packs them.
+    # crates/ and Cargo.*: after kernel, which packs them.
     paths:
       - "tests/bootc-test.sh"
       - ".github/workflows/boot.yml"
@@ -16,17 +17,13 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
-    inputs:
-      kernel_tag:
-        description: build ps5-boot:<tag> from ps5-kernel:<tag> (an experiment), not latest
-        required: false
 
 permissions:
   contents: read
 
 # A cancelled check is a red X on its commit, so main queues (only the newest waiting run is kept) instead of cancelling.
 concurrency:
-  group: boot-${{ github.event.pull_request.number || inputs.kernel_tag || 'main' }}
+  group: boot-${{ github.event.pull_request.number || 'main' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -35,103 +32,12 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: stage1/*|runtime/*|crates/*|Cargo.toml|Cargo.lock|tests/bootc-test.sh|.github/workflows/boot.yml
-
-  boot:
-    needs: [changes, runtime]
-    if: >-
-      needs.changes.outputs.run == 'true' &&
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Tags
-        id: tags
-        env:
-          KERNEL_TAG: ${{ inputs.kernel_tag }}
-          PR: ${{ github.event.number }}
-          RUNTIME: ${{ needs.runtime.outputs.digest }}
-        run: |
-          [[ "$RUNTIME" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest of the installer runtime: '$RUNTIME'" >&2; exit 1; }
-          owner="${GITHUB_REPOSITORY_OWNER,,}"
-          kernel="ghcr.io/$owner/ps5-kernel@$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/$owner/ps5-kernel:${KERNEL_TAG:-latest}")"
-          # shellcheck disable=SC2046 # one path per word
-          key="$( (echo "$kernel $RUNTIME"; cat $(find stage1 Cargo.toml Cargo.lock -type f | sort)) | sha256sum | cut -c1-12)"
-          files() { skopeo inspect --raw "docker://ghcr.io/$owner/ps5-boot:$1" 2>/dev/null | jq -c '[.layers[].digest]'; }
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            tags="pr-$PR"
-          elif [ -n "$KERNEL_TAG" ]; then
-            tags="$KERNEL_TAG"
-          else
-            tags="$key latest"
-            # Built before and latest still holds its files (after a revert latest is the build reverted from).
-            have="$(files "$key")"
-            if [ -n "$have" ] && [ "$have" = "$(files latest)" ]; then tags=; fi
-          fi
-          echo "kernel=$kernel" >> "$GITHUB_OUTPUT"
-          echo "image=ghcr.io/$owner/ps5-boot" >> "$GITHUB_OUTPUT"
-          echo "tags=$tags" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        if: steps.tags.outputs.tags != ''
-        with:
-          path: work/stage1-cache
-          key: stage1-${{ hashFiles('Cargo.lock') }}
-          restore-keys: stage1-
-
-      - name: Build
-        if: steps.tags.outputs.tags != ''
-        env:
-          KERNEL: ${{ steps.tags.outputs.kernel }}
-          RUNTIME: ${{ needs.runtime.outputs.digest }}
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq libarchive-tools >/dev/null
-          sudo podman pull -q "$KERNEL"
-          mkdir -p work/root out
-          # Only root can read the mount point.
-          sudo sh -c 'for r in "$1"/rpm/*.rpm; do bsdtar -xf "$r" -C work/root; done' - "$(sudo podman image mount "$KERNEL")"
-          kver="$(ls work/root/usr/lib/modules)"
-          # The installer in them takes the runtime with this digest only.
-          sudo env PS5_BOOTC_REPO="$GITHUB_REPOSITORY" PS5_BOOTC_RUNTIME_DIGEST="$RUNTIME" STAGE1_CACHE="$PWD/work/stage1-cache" \
-            bash stage1/build.sh out/initrd.img out/install.img "work/root/usr/lib/modules/$kver"
-          sudo cp "work/root/usr/lib/modules/$kver/vmlinuz" out/bzImage
-          # U-Boot (out/uboot-shim) and a UKI of the kernel and stage-1: the payload boots these, for UEFI.
-          sudo out/ps5-install boot-files work out/bzImage out/initrd.img
-          sudo mv work/EFI/BOOT/BOOTX64.EFI out/psboot.efi
-          # For the payload, which looks for the runtime before it sets the installer up.
-          echo "$RUNTIME" > out/runtime.txt
-          ls -l out
-
-      - name: Push
-        if: steps.tags.outputs.tags != ''
-        env:
-          IMAGE: ${{ steps.tags.outputs.image }}
-          TAGS: ${{ steps.tags.outputs.tags }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          for t in $TAGS; do
-            sudo podman artifact add "$IMAGE:$t" out/bzImage out/initrd.img out/install.img out/uboot-shim out/psboot.efi out/runtime.txt
-            sudo podman artifact push "$IMAGE:$t"
-          done
-
-      - name: Prune untagged versions
-        if: steps.tags.outputs.tags != ''
-        uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5
-        with:
-          package-name: ps5-boot
-          package-type: container
-          delete-only-untagged-versions: "true"
-          min-versions-to-keep: 0
+      paths: runtime/*|crates/*|Cargo.toml|Cargo.lock|tests/bootc-test.sh|.github/workflows/boot.yml
 
   # Tagged by its sources and base image. A pull request that changes neither
-  # tests with main's, built when main last changed them. The boot files name it by
+  # tests with main's, built when main last changed them. Images name it by
   # its manifest's digest, so a key's manifest is pushed once and stays.
-  # src-<its sources>: the newest build of them, which kernel.yml gives the images' installer.
+  # src-<its sources>: the newest build of them, which kernel.yml gives the images' ps5-install.
   runtime:
     needs: changes
     if: >-
@@ -252,16 +158,16 @@ jobs:
             sudo podman push "$image"
           fi
           if [ "$BACKEND" = convert-usb ]; then
-            # The USB drive's FAT gets psboot from the image: main's kernel package's /usr/lib/ps5-boot in it.
-            image+="-ps5-boot"
+            # The USB drive's FAT gets psboot from the image: psboot-ps5's ps5boot, at the commit Cargo.lock pins.
+            ps5boot="ghcr.io/$(cut -d/ -f4 <<<"$url" | tr '[:upper:]' '[:lower:]')/ps5boot:${rev::12}"
+            image+="-psboot-${rev::12}"
             if ! skopeo inspect --raw "docker://$image" >/dev/null 2>&1; then
-              sudo apt-get install -y -qq libarchive-tools >/dev/null
-              kernel="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-kernel:latest"
-              sudo podman pull -q "$kernel"
-              mkdir -p work/kernel
-              sudo sh -c 'for r in "$1"/rpm/*.rpm; do bsdtar -xf "$r" -C work/kernel; done' - "$(sudo podman image mount "$kernel")"
-              printf 'FROM %s\nCOPY usr/lib/ps5-boot /usr/lib/ps5-boot\n' "${image%-ps5-boot}" |
-                sudo podman build -q -t "$image" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -f - work/kernel
+              mkdir -p work/ps5boot/usr/lib/ps5boot
+              sudo podman artifact pull "$ps5boot"
+              sudo podman artifact extract "$ps5boot" work/ps5boot
+              sudo mv work/ps5boot/psboot.efi work/ps5boot/uboot-shim work/ps5boot/usr/lib/ps5boot/
+              printf 'FROM %s\nCOPY usr/lib/ps5boot /usr/lib/ps5boot\n' "${image%-psboot-*}" |
+                sudo podman build -q -t "$image" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -f - work/ps5boot
               echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
               sudo podman push "$image"
             fi
@@ -277,7 +183,7 @@ jobs:
   # !cancelled(): a superseded run ends cancelled, not failed.
   boot-ok:
     if: ${{ !cancelled() }}
-    needs: [changes, boot, runtime, install]
+    needs: [changes, runtime, install]
     runs-on: ubuntu-26.04
     steps:
       - env:
