@@ -1,6 +1,6 @@
-# ps5-bootc
+# images
 
-bootc images for the PlayStation 5, built on Bazzite, Aurora, Bluefin and
+OS images for psboot. For now: bootc images for the PlayStation 5, built on Bazzite, Aurora, Bluefin and
 Bluefin LTS (and their -dx images), BlueBuild's Fedora base images, Arch
 (bootcrew), Debian (DaemonCores) and ALT Atomic, with the
 [ps5-linux-patches](https://github.com/ps5-linux/ps5-linux-patches) kernel
@@ -110,7 +110,7 @@ booting without one and edits `cmdline.txt`; see
 `https://psboot-dev.github.io/psboot-ps5/payloads.json` to
 [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager) under
 Settings → Manage Sources. Its images are the `ps5` entry of this
-repository's [catalog](https://eseiker.github.io/ps5-bootc/catalog.json):
+repository's [catalog](https://psboot-dev.github.io/images/catalog.json):
 `.github/images.json` with the names' prefix and the installer's runtime per
 platform, on Pages (`.github/workflows/catalog.yml`).
 
@@ -280,7 +280,7 @@ workflow).
 
 ## Credits
 
-ps5-bootc only packages other people's work:
+This repository only packages other people's work:
 
 - [ps5-linux](https://github.com/ps5-linux) (theflow, c0w, resulknad and
   [contributors](https://github.com/ps5-linux/ps5-linux-loader#credits)):
@@ -323,7 +323,7 @@ This is an unofficial hobby project, not affiliated with, endorsed or
 sponsored by Sony Interactive Entertainment. PlayStation and PS5 are
 trademarks of Sony Interactive Entertainment Inc.
 
-ps5-bootc does not endorse or encourage jailbreaking or circumventing
+This project does not endorse or encourage jailbreaking or circumventing
 device protections and has no exploit code of its own.
 Whether you may run any of this on your console depends on where you live
 and the agreements you accepted.
