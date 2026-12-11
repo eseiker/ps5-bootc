@@ -45,7 +45,7 @@ index 566449e..2247ea9 100755
  
  if [[ "${#EXCLUDED_PACKAGES[@]}" -gt 0 ]]; then
 diff --git a/packages.json b/packages.json
-index cf2b698..1be9f62 100644
+index cf2b698..27bfa2c 100644
 --- a/packages.json
 +++ b/packages.json
 @@ -21,7 +21,6 @@
@@ -56,14 +56,22 @@ index cf2b698..1be9f62 100644
                  "just",
                  "libavcodec",
                  "libcamera",
-@@ -82,5 +81,13 @@
+@@ -45,7 +44,6 @@
+                 "pamu2fcfg",
+                 "pipewire-libs-extra",
+                 "pipewire-plugin-libcamera",
+-                "powerstat",
+                 "smartmontools",
+                 "solaar-udev",
+                 "squashfs-tools",
+@@ -82,5 +80,13 @@
              ],
              "kinoite": ["ffmpegthumbnailer", "plasma-discover-rpm-ostree"]
          }
 +    },
 +    "x86_64": {
 +        "include": {
-+            "all": ["intel-vaapi-driver"]
++            "all": ["intel-vaapi-driver", "powerstat"]
 +        },
 +        "exclude": {
 +            "all": []
