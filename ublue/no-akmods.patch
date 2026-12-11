@@ -1,0 +1,36 @@
+diff --git a/build_files/install.sh b/build_files/install.sh
+index dde3ab3..ec4cdc2 100755
+--- a/build_files/install.sh
++++ b/build_files/install.sh
+@@ -23,10 +23,13 @@ dnf5 -y install \
+     ublue-os-luks \
+     ublue-os-signing \
+     ublue-os-update-services \
+-    /tmp/akmods-rpms/*.rpm \
+     fedora-repos-archive \
+     zstd
+ 
++if compgen -G "/tmp/akmods-rpms/*.rpm" >/dev/null; then
++    dnf5 -y install /tmp/akmods-rpms/*.rpm
++fi
++
+ if [[ "${FEDORA_MAJOR_VERSION}" -le 44 ]]; then
+     dnf5 -y install ublue-os-udev-rules
+ fi
+@@ -43,6 +46,8 @@ dnf5 config-manager setopt fedora-multimedia.priority=90
+ # Replace podman provided policy.json with ublue-os one.
+ mv /usr/etc/containers/policy.json /etc/containers/policy.json
+ 
++# Without akmods (no kernel RPMs in it) the base image keeps its kernel.
++if compgen -G "/tmp/kernel-rpms/kernel-core-*.rpm" >/dev/null; then
+ # in all images
+ KERNEL_PKGS=(kernel kernel-{core,modules,modules-core,modules-extra})
+ 
+@@ -103,6 +108,7 @@ mv -f 05-rpmostree.install.bak 05-rpmostree.install \
+ cd -
+ 
+ dnf5 versionlock add kernel kernel-core kernel-modules kernel-modules-core kernel-modules-extra
++fi
+ 
+ # use override to replace mesa and others with less crippled versions
+ OVERRIDES=(

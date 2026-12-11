@@ -1,0 +1,72 @@
+diff --git a/build_files/install.sh b/build_files/install.sh
+index e9d8345..dde3ab3 100755
+--- a/build_files/install.sh
++++ b/build_files/install.sh
+@@ -150,7 +150,7 @@ fi
+ /ctx/packages.sh
+ 
+ ## install packages direct from github
+-/ctx/github-release-install.sh sigstore/cosign x86_64
++/ctx/github-release-install.sh sigstore/cosign "$(uname -m)"
+ 
+ # use CoreOS' generator for emergency/rescue boot
+ # see detail: https://github.com/ublue-os/main/issues/653
+diff --git a/build_files/packages.sh b/build_files/packages.sh
+index 566449e..2247ea9 100755
+--- a/build_files/packages.sh
++++ b/build_files/packages.sh
+@@ -2,6 +2,8 @@
+ 
+ set -ouex pipefail
+ 
++ARCH="$(uname -m)"
++
+ # Validate packages.json before attempting to parse it
+ # This ensures builds fail fast if the JSON is malformed
+ if ! jq empty /ctx/packages.json 2>/dev/null; then
+@@ -12,7 +14,8 @@ fi
+ 
+ # build list of all packages requested for inclusion
+ readarray -t INCLUDED_PACKAGES < <(jq -r "[(.all.include | (.all, select(.\"$IMAGE_NAME\" != null).\"$IMAGE_NAME\")[]), \
+-                             (select(.\"$FEDORA_MAJOR_VERSION\" != null).\"$FEDORA_MAJOR_VERSION\".include | (.all, select(.\"$IMAGE_NAME\" != null).\"$IMAGE_NAME\")[])] \
++                             (select(.\"$FEDORA_MAJOR_VERSION\" != null).\"$FEDORA_MAJOR_VERSION\".include | (.all, select(.\"$IMAGE_NAME\" != null).\"$IMAGE_NAME\")[]), \
++                             (select(.\"$ARCH\" != null).\"$ARCH\".include | (.all, select(.\"$IMAGE_NAME\" != null).\"$IMAGE_NAME\")[])] \
+                              | sort | unique[]" /ctx/packages.json)
+ 
+ # Install Packages
+@@ -26,7 +29,8 @@ fi
+ 
+ # build list of all packages requested for exclusion
+ readarray -t EXCLUDED_PACKAGES < <(jq -r "[(.all.exclude | (.all, select(.\"$IMAGE_NAME\" != null).\"$IMAGE_NAME\")[]), \
+-                             (select(.\"$FEDORA_MAJOR_VERSION\" != null).\"$FEDORA_MAJOR_VERSION\".exclude | (.all, select(.\"$IMAGE_NAME\" != null).\"$IMAGE_NAME\")[])] \
++                             (select(.\"$FEDORA_MAJOR_VERSION\" != null).\"$FEDORA_MAJOR_VERSION\".exclude | (.all, select(.\"$IMAGE_NAME\" != null).\"$IMAGE_NAME\")[]), \
++                             (select(.\"$ARCH\" != null).\"$ARCH\".exclude | (.all, select(.\"$IMAGE_NAME\" != null).\"$IMAGE_NAME\")[])] \
+                              | sort | unique[]" /ctx/packages.json)
+ 
+ if [[ "${#EXCLUDED_PACKAGES[@]}" -gt 0 ]]; then
+diff --git a/packages.json b/packages.json
+index cf2b698..1be9f62 100644
+--- a/packages.json
++++ b/packages.json
+@@ -21,7 +21,6 @@
+                 "grub2-tools-extra",
+                 "heif-pixbuf-loader",
+                 "htop",
+-                "intel-vaapi-driver",
+                 "just",
+                 "libavcodec",
+                 "libcamera",
+@@ -82,5 +81,13 @@
+             ],
+             "kinoite": ["ffmpegthumbnailer", "plasma-discover-rpm-ostree"]
+         }
++    },
++    "x86_64": {
++        "include": {
++            "all": ["intel-vaapi-driver"]
++        },
++        "exclude": {
++            "all": []
++        }
+     }
+ }
