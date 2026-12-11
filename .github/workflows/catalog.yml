@@ -1,6 +1,6 @@
 name: catalog
 
-# The image lists by platform (ps5, ...) on Pages: https://<owner>.github.io/<repo>/catalog.json, the CATALOG
+# The image lists by platform (ps5, ...) on Pages (https://images.psboot.dev/catalog.json), the CATALOG
 # psboot-ps5's payload reads (its ps5 entry).
 
 on:
