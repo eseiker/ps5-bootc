@@ -314,8 +314,8 @@ the licenses of what is in it:
 | `ps5-*` bootc images | the base image's, plus the above |
 
 The kernel source is this repository plus the
-upstream commit in the image label `dev.ps5-bootc.patches-ref` (and
-`dev.ps5-bootc.ogc-tag`); Alpine packages come from Alpine's aports.
+upstream commit in the image label `dev.psboot.images.patches-ref` (and
+`dev.psboot.images.ogc-tag`); Alpine packages come from Alpine's aports.
 
 ## Disclaimer
 
