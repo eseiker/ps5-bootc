@@ -1,0 +1,55 @@
+name: ublue
+
+# ublue-os/main at ublue/main.rev, built for arm64 with ublue/*.patch: arch.patch is what it needs itself,
+# no-akmods.patch keeps the base image's kernel (ublue's akmods:main is x86_64 only). Builds, pushes nothing.
+
+on:
+  pull_request:
+    paths: [ublue/**, .github/workflows/ublue.yml]
+  workflow_dispatch:
+
+concurrency:
+  group: ublue-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  main:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [base, silverblue, kinoite]
+    env:
+      IMAGE: ${{ matrix.image }}
+      FEDORA: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Source
+        run: |
+          git init -q main
+          git -C main fetch -q --depth 1 https://github.com/ublue-os/main "$(cat ublue/main.rev)"
+          git -C main checkout -q FETCH_HEAD
+          for p in ublue/*.patch; do git -C main apply "$PWD/$p"; done
+      - name: Build
+        working-directory: main
+        run: |
+          command -v podman > /dev/null || { sudo apt-get update -q && sudo apt-get install -yq podman; }
+          source=$IMAGE
+          [ "$IMAGE" != base ] || source=base-atomic
+          digest="$(awk -v n="$source-$FEDORA" '$2 == "name:" {at = $3} at == n && $1 == "digest:" {print $2}' image-versions.yaml)"
+          # An akmods image with no RPMs in it.
+          mkdir -p none/rpms/ublue-os none/kernel-rpms
+          touch none/rpms/ublue-os/.none none/kernel-rpms/.none
+          printf 'FROM scratch\nCOPY rpms /rpms\nCOPY kernel-rpms /kernel-rpms\n' |
+            sudo podman build -q -t "ghcr.io/ublue-os/akmods:main-$FEDORA" -f - none
+          sudo podman build --pull=missing -t "localhost/$IMAGE-main:$FEDORA" \
+            --build-arg IMAGE_NAME="$IMAGE" --build-arg SOURCE_IMAGE="$source" \
+            --build-arg FEDORA_MAJOR_VERSION="$FEDORA" --build-arg BASE_IMAGE_DIGEST="$digest" .
+      - name: What it has
+        run: |
+          sudo podman run --rm "localhost/$IMAGE-main:$FEDORA" sh -c 'uname -m; rpm -q kernel-core cosign ublue-os-just ffmpeg'
+          sudo podman images "localhost/$IMAGE-main"
