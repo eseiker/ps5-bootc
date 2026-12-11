@@ -164,7 +164,7 @@ jobs:
             --build-arg KERNEL_IMAGE="$kernel" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.title=ps5-$NAME" \
-            --label "dev.ps5-bootc.base=$BASE" \
+            --label "dev.psboot.images.base=$BASE" \
             -t "$image:latest" .
 
       - name: Check the kernel pin

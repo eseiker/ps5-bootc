@@ -131,8 +131,8 @@ echo "=== image $KERNEL_IMAGE:$KVER ==="
 "$PODMAN" build --platform linux/amd64 \
     -t "$KERNEL_IMAGE:$KVER" -t "$KERNEL_IMAGE:latest" \
     --label "org.opencontainers.image.version=$KVER" \
-    --label "dev.ps5-bootc.patches-ref=${PATCHES_REF:-unknown}" \
-    ${OGC_TAG:+--label "dev.ps5-bootc.ogc-tag=$OGC_TAG"} \
+    --label "dev.psboot.images.patches-ref=${PATCHES_REF:-unknown}" \
+    ${OGC_TAG:+--label "dev.psboot.images.ogc-tag=$OGC_TAG"} \
     ${IMAGE_SOURCE:+--label "org.opencontainers.image.source=$IMAGE_SOURCE"} \
     -f "$HERE/Containerfile" "$W/image"
 echo "$KVER" > "$W/VERSION"
