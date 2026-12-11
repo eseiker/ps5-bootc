@@ -107,10 +107,10 @@ psboot-ps5's `psboot` payload starts Linux from a web UI in the PS5 browser
 (also at `http://<PS5>:8085/`), which also reinstalls the USB drive, sets up
 booting without one and edits `cmdline.txt`; see
 [psboot-ps5](https://github.com/psboot-dev/psboot-ps5). Add
-`https://psboot-dev.github.io/psboot-ps5/payloads.json` to
+`https://ps5.psboot.dev/payloads.json` to
 [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager) under
 Settings → Manage Sources. Its images are the `ps5` entry of this
-repository's [catalog](https://psboot-dev.github.io/images/catalog.json):
+repository's [catalog](https://images.psboot.dev/catalog.json):
 `.github/images.json` with the names' prefix and the installer's runtime per
 platform, on Pages (`.github/workflows/catalog.yml`).
 
