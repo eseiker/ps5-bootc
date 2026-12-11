@@ -67,8 +67,8 @@ jobs:
           echo "parallel=$parallel" >> "$GITHUB_OUTPUT"
 
           # kernel: ogc = ps5-kernel-ogc (Bazzite's kernel). The payload lists these too.
-          variants="$(jq -c --arg t "${KERNEL_TAG:-latest}" '[.images[] | . + {tag: $t}]' .github/images.json)"
-          per_release="$(jq -r '.per_release[] | "\(.name) \(.base)"' .github/images.json)"
+          variants="$(jq -c --arg t "${KERNEL_TAG:-latest}" '[.ps5.images[] | . + {tag: $t}]' .github/images.json)"
+          per_release="$(jq -r '.ps5.per_release[] | "\(.name) \(.base)"' .github/images.json)"
 
           # Bodhi also lists the previous release while it overlaps.
           if releases="$(curl -fsSL --retry 3 -H 'Accept: application/json' \

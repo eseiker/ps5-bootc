@@ -1,25 +1,27 @@
 {
-  "images": [
-    { "name": "bazzite",            "base": "ghcr.io/ublue-os/bazzite:stable",            "kernel": "ogc" },
-    { "name": "bazzite-gnome",      "base": "ghcr.io/ublue-os/bazzite-gnome:stable",      "kernel": "ogc" },
-    { "name": "bazzite-deck",       "base": "ghcr.io/ublue-os/bazzite-deck:stable",       "kernel": "ogc" },
-    { "name": "bazzite-deck-gnome", "base": "ghcr.io/ublue-os/bazzite-deck-gnome:stable", "kernel": "ogc" },
-    { "name": "bazzite-dx",         "base": "ghcr.io/ublue-os/bazzite-dx:stable",         "kernel": "ogc" },
-    { "name": "bazzite-dx-gnome",   "base": "ghcr.io/ublue-os/bazzite-dx-gnome:stable",   "kernel": "ogc" },
-    { "name": "aurora",             "base": "ghcr.io/ublue-os/aurora:stable" },
-    { "name": "aurora-dx",          "base": "ghcr.io/ublue-os/aurora-dx:stable" },
-    { "name": "bluefin",            "base": "ghcr.io/ublue-os/bluefin:stable" },
-    { "name": "bluefin-dx",         "base": "ghcr.io/ublue-os/bluefin-dx:stable" },
-    { "name": "bluefin-lts",        "base": "ghcr.io/ublue-os/bluefin:lts" },
-    { "name": "bluefin-dx-lts",     "base": "ghcr.io/ublue-os/bluefin-dx:lts" },
-    { "name": "arch",               "base": "ghcr.io/bootcrew/arch-bootc:latest" },
-    { "name": "debian",             "base": "ghcr.io/daemoncores/debian-bootc:latest" },
-    { "name": "alt-onyx",           "base": "altlinux.space/alt-atomic/onyx/stable:latest" }
-  ],
-  "per_release": [
-    { "name": "fedora-base",       "base": "ghcr.io/blue-build/base-images/fedora-base" },
-    { "name": "fedora-silverblue", "base": "ghcr.io/blue-build/base-images/fedora-silverblue" },
-    { "name": "fedora-kinoite",    "base": "ghcr.io/blue-build/base-images/fedora-kinoite" },
-    { "name": "fedora-cosmic",     "base": "ghcr.io/blue-build/base-images/fedora-cosmic" }
-  ]
+  "ps5": {
+    "images": [
+      { "name": "bazzite",            "base": "ghcr.io/ublue-os/bazzite:stable",            "kernel": "ogc" },
+      { "name": "bazzite-gnome",      "base": "ghcr.io/ublue-os/bazzite-gnome:stable",      "kernel": "ogc" },
+      { "name": "bazzite-deck",       "base": "ghcr.io/ublue-os/bazzite-deck:stable",       "kernel": "ogc" },
+      { "name": "bazzite-deck-gnome", "base": "ghcr.io/ublue-os/bazzite-deck-gnome:stable", "kernel": "ogc" },
+      { "name": "bazzite-dx",         "base": "ghcr.io/ublue-os/bazzite-dx:stable",         "kernel": "ogc" },
+      { "name": "bazzite-dx-gnome",   "base": "ghcr.io/ublue-os/bazzite-dx-gnome:stable",   "kernel": "ogc" },
+      { "name": "aurora",             "base": "ghcr.io/ublue-os/aurora:stable" },
+      { "name": "aurora-dx",          "base": "ghcr.io/ublue-os/aurora-dx:stable" },
+      { "name": "bluefin",            "base": "ghcr.io/ublue-os/bluefin:stable" },
+      { "name": "bluefin-dx",         "base": "ghcr.io/ublue-os/bluefin-dx:stable" },
+      { "name": "bluefin-lts",        "base": "ghcr.io/ublue-os/bluefin:lts" },
+      { "name": "bluefin-dx-lts",     "base": "ghcr.io/ublue-os/bluefin-dx:lts" },
+      { "name": "arch",               "base": "ghcr.io/bootcrew/arch-bootc:latest" },
+      { "name": "debian",             "base": "ghcr.io/daemoncores/debian-bootc:latest" },
+      { "name": "alt-onyx",           "base": "altlinux.space/alt-atomic/onyx/stable:latest" }
+    ],
+    "per_release": [
+      { "name": "fedora-base",       "base": "ghcr.io/blue-build/base-images/fedora-base" },
+      { "name": "fedora-silverblue", "base": "ghcr.io/blue-build/base-images/fedora-silverblue" },
+      { "name": "fedora-kinoite",    "base": "ghcr.io/blue-build/base-images/fedora-kinoite" },
+      { "name": "fedora-cosmic",     "base": "ghcr.io/blue-build/base-images/fedora-cosmic" }
+    ]
+  }
 }
