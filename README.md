@@ -109,14 +109,14 @@ booting without one and edits `cmdline.txt`; see
 [psboot-ps5](https://github.com/psboot-dev/psboot-ps5). Add
 `https://psboot-dev.github.io/psboot-ps5/payloads.json` to
 [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager) under
-Settings → Manage Sources. Its images are this repository's
-[catalog](https://eseiker.github.io/ps5-bootc/catalog.json): `.github/images.json`
-with the names' prefix and the installer's runtime, on Pages
-(`.github/workflows/catalog.yml`).
+Settings → Manage Sources. Its images are the `ps5` entry of this
+repository's [catalog](https://eseiker.github.io/ps5-bootc/catalog.json):
+`.github/images.json` with the names' prefix and the installer's runtime per
+platform, on Pages (`.github/workflows/catalog.yml`).
 
 ## Images
 
-Each entry in [`.github/images.json`](.github/images.json) is built as
+Each `ps5` entry in [`.github/images.json`](.github/images.json) is built as
 `ghcr.io/<owner>/ps5-<name>:latest` from its `base`, all of them after
 every run of the kernel workflow that succeeds (daily, and on pushes to
 main that touch the build), even when the kernel did not change. The
