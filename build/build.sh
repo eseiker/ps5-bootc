@@ -119,13 +119,10 @@ done
 
 [ -x /usr/libexec/ps5/ps5boot ] || { echo "no /usr/libexec/ps5/ps5boot" >&2; exit 1; }
 command -v ps5-install >/dev/null || { echo "no ps5-install" >&2; exit 1; }
-# psboot-ps5's psboot, which psboot-update.service keeps on the boot partition. A pull request builds on main's
-# kernel package, which has its own stage-1 instead until kernel.yml runs.
-if [ ! -f /usr/lib/ps5-boot/stage1.img ]; then
-    for f in /usr/lib/ps5boot/psboot.efi /usr/lib/ps5boot/uboot-shim /usr/bin/psbootctl /usr/lib/ps5-install/runtime; do
-        [ -s "$f" ] || { echo "no $f" >&2; exit 1; }
-    done
-fi
+# psboot-ps5's psboot, which psboot-update.service keeps on the boot partition.
+for f in /usr/lib/ps5boot/psboot.efi /usr/lib/ps5boot/uboot-shim /usr/bin/psbootctl /usr/lib/ps5-install/runtime; do
+    [ -s "$f" ] || { echo "no $f" >&2; exit 1; }
+done
 for c in e2fsck tune2fs resize2fs mount umount; do
     command -v "$c" >/dev/null || { echo "ps5-install needs $c" >&2; exit 1; }
 done
