@@ -13,12 +13,13 @@ jobs:
       - name: Build
         run: |
           docker run --rm -v "$PWD/mesa:/patch" -v "$PWD/out:/out" quay.io/centos/centos:stream10 bash -euxc '
-            dnf -y install git rpm-build rpmdevtools dnf-plugins-core rpmautospec-rpm-macros
+            dnf -y install git rpm-build rpmdevtools dnf-plugins-core
             dnf config-manager --set-enabled crb
             git clone -b c10s https://gitlab.com/redhat/centos-stream/rpms/mesa.git /m
             cd /m
             git checkout 39face81bdd61c7628d8f579386e100de47a305d
             git apply /patch/asahi.patch
+            sed -i "s/%autorelease/1%{?dist}/; s/^%autochangelog//" mesa.spec
             spectool -g mesa.spec
             dnf -y builddep mesa.spec
             rpmbuild -bb --define "_sourcedir /m" --define "_rpmdir /out" mesa.spec
