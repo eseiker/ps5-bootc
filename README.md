@@ -263,8 +263,10 @@ bootc and Atomic Desktop, BlueBuild's Fedora base images) are built for arm64 as
 [Asahi Linux's](https://github.com/AsahiLinux/linux) at the tag and commit in `kernel/asahi/linux.rev`, with the 16K config of
 [Fedora Asahi Remix's kernel](https://gitlab.com/fedora-asahi/kernel-asahi). The images add Asahi's userspace
 from the base's repositories (EL: EPEL and CentOS Hyperscale's Asahi repository): `dracut-asahi` (the
-firmware the Asahi installer put on the ESP), `speakersafetyd`, `asahi-audio`, `tiny-dfr`. Not
-`update-m1n1`: psboot-asahi keeps its own m1n1 and U-Boot on the ESP.
+firmware the Asahi installer put on the ESP), `speakersafetyd`, `asahi-audio`, `tiny-dfr` and `update-m1n1`, set to
+make the ESP's `m1n1/boot.bin` of psboot-asahi's m1n1 and U-Boot (in `/usr/lib/psboot-asahi/`, from its commit in
+`build/asahi/psboot-asahi.rev`) and the image's device trees. Nothing runs it on an upgrade: after one that changed
+the kernel or that commit, run `sudo update-m1n1` and reboot.
 
 These images are unofficial: they are not made, supported or endorsed by Asahi Linux, Fedora Asahi Remix or
 Universal Blue. Report problems here, not to them.
