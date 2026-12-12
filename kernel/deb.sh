@@ -3,20 +3,19 @@
 # Usage: deb.sh <rootfs> <out-dir>   Env: RELEASE (default: 0.local)
 set -euo pipefail
 
+# shellcheck source=kernel/package.sh
+. "$(dirname "$0")/package.sh"
 R="$(cd "$1" && pwd)"
 OUT="$(mkdir -p "$2" && cd "$2" && pwd)"
 
-KVER="$(ls "$R/usr/lib/modules")"
-[ "$(echo "$KVER" | wc -w)" -eq 1 ] || { echo "expected one kernel in $R/usr/lib/modules" >&2; exit 1; }
-[ -f "$R/usr/lib/modules/$KVER/vmlinuz" ] || { echo "no vmlinuz for $KVER" >&2; exit 1; }
+KVER="$(package_kver "$R")"
 # "-" separates the Debian revision: 7.3.5-ogc3.ps5 -> 7.3.5+ogc3.ps5-1.
 VERSION="${KVER//-/+}-${RELEASE:-0.local}"
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 cp -a "$R/." "$T/"
-# depmod writes these in the image build. Same list as rpm.sh.
-rm -f "$T/usr/lib/modules/$KVER"/modules.{alias,alias.bin,builtin.alias.bin,builtin.bin,dep,dep.bin,devname,softdep,symbols,symbols.bin,weakdep}
+rm -f "${DEPMOD_FILES[@]/#/$T/usr/lib/modules/$KVER/}"
 mkdir "$T/DEBIAN"
 if [ -d "$T/etc" ]; then
     (cd "$T" && find etc -type f | sort | sed 's#^#/#') > "$T/DEBIAN/conffiles"
