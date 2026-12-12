@@ -16,7 +16,7 @@ use std::fs::{self, File};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 const SAVED: &str = "ext2_saved";
@@ -812,6 +812,12 @@ pub fn finish(target: Target, yes: bool) -> Res {
     Ok(())
 }
 
+/// An entry's linux or initrd file, if it stays inside the ESP at m.
+fn esp_file(m: &Path, f: &str) -> Option<PathBuf> {
+    let rel = Path::new(f.trim().trim_start_matches('/'));
+    rel.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)).then(|| m.join(rel))
+}
+
 /// The composefs install's entries on the ESP and the kernels they name; the root's own entries are the
 /// ones booted now.
 fn drop_composefs_boot(esp: &str) -> Res {
@@ -824,8 +830,7 @@ fn drop_composefs_boot(esp: &str) -> Res {
             }
             for l in text.lines() {
                 let Some(("linux" | "initrd", f)) = l.split_once(char::is_whitespace) else { continue };
-                let f = m.join(f.trim().trim_start_matches('/'));
-                if f.starts_with(m) && f.is_file() {
+                if let Some(f) = esp_file(m, f).filter(|f| f.is_file()) {
                     remove(&f)?;
                     // Its directory, when that held only its kernel.
                     if let Some(d) = f.parent().filter(|d| *d != m) {
@@ -908,6 +913,15 @@ mod tests {
         assert_eq!(s(copy), ["a/added", "changed", "newdir"]);
         assert_eq!(s(delete), ["a/b/gone", "gonedir"]);
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn esp_files() {
+        let m = Path::new("/mnt");
+        assert_eq!(esp_file(m, " /EFI/Linux/a/vmlinuz "), Some(m.join("EFI/Linux/a/vmlinuz")));
+        assert_eq!(esp_file(m, "./initrd"), Some(m.join("initrd")));
+        assert_eq!(esp_file(m, "/../etc/shadow"), None);
+        assert_eq!(esp_file(m, "EFI/../../etc/shadow"), None);
     }
 
     #[test]
