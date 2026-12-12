@@ -1,9 +1,13 @@
 # shellcheck shell=bash
 
 install_kernel() {
-    # Also drops what needs the stock kernel (akmods kmod-*).
+    # Also drops what needs the stock kernel (akmods kmod-*). EL10 aarch64's
+    # devicetree kernel-install plugin fails without /boot/dtb on erase.
+    mkdir -p /etc/kernel/install.d
+    ln -sf /dev/null /etc/kernel/install.d/10-devicetree.install
     dnf -y --disablerepo='*' --setopt=protect_running_kernel=False \
         install --allowerasing /ctx-kernel/rpm/*.rpm
+    rm /etc/kernel/install.d/10-devicetree.install
 
     local providers
     providers="$(rpm -q --whatprovides kernel-uname-r --qf '%{NAME}\n' | sort -u)"
