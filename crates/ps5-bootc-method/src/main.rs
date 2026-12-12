@@ -42,6 +42,9 @@ struct Args {
 }
 
 const SWITCHES: [&str; 5] = ["-y", "--yes", "--rollback", "--finish", "-h"];
+/// All that psboot-ps5's ps5-install passes to install.
+const INSTALL_OPTS: [&str; 6] = ["image", "part", "esp", "filesystem", "backend", "label"];
+const CONVERT_OPTS: [&str; 3] = ["target", "filesystem", "backend"];
 
 impl Args {
     fn parse(argv: impl IntoIterator<Item = String>) -> Res<Args> {
@@ -80,6 +83,11 @@ impl Args {
     fn has(&self, s: &str) -> bool {
         self.switches.iter().any(|w| w == s)
     }
+
+    /// The first option that is not one of allowed.
+    fn unknown(&self, allowed: &[&str]) -> Option<&str> {
+        self.opts.iter().map(|(n, _)| n.as_str()).find(|n| !allowed.contains(n))
+    }
 }
 
 fn main() {
@@ -95,9 +103,20 @@ fn main() {
         exit(0);
     }
     let yes = a.has("-y") || a.has("--yes");
+    let only = |allowed: &[&str]| {
+        if let Some(o) = a.unknown(allowed) {
+            usage_error(&format!("unknown option --{o}"))
+        }
+    };
     let r = match a.words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["install"] => install(&a),
-        ["convert", ref image @ ..] if image.len() < 2 => convert(&a, image.first().copied(), yes),
+        ["install"] => {
+            only(&INSTALL_OPTS);
+            install(&a)
+        }
+        ["convert", ref image @ ..] if image.len() < 2 => {
+            only(&CONVERT_OPTS);
+            convert(&a, image.first().copied(), yes)
+        }
         [] => usage_error("no command"),
         _ => usage_error(&format!("unknown command: {}", a.words.join(" "))),
     };
@@ -146,5 +165,11 @@ mod tests {
         assert!(a.has("-y") && a.has("--finish") && a.opt("target") == Some("m2") && a.words == ["convert"]);
         assert_eq!(p(&["install", "--part"]).err().as_deref(), Some("--part needs a value"));
         assert_eq!(p(&["-x"]).err().as_deref(), Some("unknown option -x"));
+        let a = p(&["convert", "--target", "m2", "--filesytem", "btrfs"]).unwrap();
+        assert_eq!(a.unknown(&CONVERT_OPTS), Some("filesytem"));
+        let install = ["install", "--image=i", "--part", "p", "--esp", "e", "--filesystem", "f", "--backend", "b"];
+        let a = p(&[&install[..], &["--label", "l", "--", "--karg", "a"]].concat()).unwrap();
+        assert_eq!(a.unknown(&INSTALL_OPTS), None);
+        assert_eq!(a.unknown(&CONVERT_OPTS), Some("image"));
     }
 }
