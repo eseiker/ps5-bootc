@@ -154,9 +154,7 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/$owner/$PLATFORM-$NAME"
           echo "image=$image" >> "$GITHUB_OUTPUT"
-          # A base with a copy on ghcr.io (made once by hand with skopeo copy)
-          # is built from it, refreshed first (not by a pull request): skopeo fetches
-          # only the layers that changed. altlinux.space gives runners ~9 MB/s.
+          # A base mirrored by hand on ghcr.io is built from the mirror: altlinux.space gives runners ~9 MB/s.
           base="$BASE"
           mirror="$image-base:${base##*:}"
           if sudo skopeo inspect --raw "docker://$mirror" >/dev/null 2>&1; then
@@ -171,8 +169,7 @@ jobs:
             echo "::warning::$kernel does not exist yet; building on $PLATFORM-kernel"
             kernel="ghcr.io/$owner/$PLATFORM-kernel:latest"
           fi
-          # PRs: the family's package made again by this tree's kernel/
-          # scripts, which kernel.yml only runs on main.
+          # kernel.yml packages only on main: a pull request repacks with this tree's kernel/ scripts.
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             family="$(sudo podman run --rm -v "$PWD/build/family.sh:/family.sh:ro" "$base" sh /family.sh)"
             if [ "$family" != rpm ]; then
