@@ -1,6 +1,6 @@
 name: catalog
 
-# The image lists by platform (ps5, ...) on Pages (https://images.psboot.dev/catalog.json), the CATALOG
+# The image lists by platform (ps5, asahi) on Pages (https://images.psboot.dev/catalog.json), the CATALOG
 # psboot-ps5's payload reads (its ps5 entry).
 
 on:
@@ -28,8 +28,9 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           mkdir site
           cp .github/images.json site/images.json
-          jq --arg prefix "ghcr.io/$owner/ps5-" --arg runtime "ghcr.io/$owner/ps5-install-runtime:latest" \
-            '.ps5 |= {prefix: $prefix, runtime: $runtime} + .' .github/images.json > site/catalog.json
+          jq --arg owner "$owner" --arg runtime "ghcr.io/$owner/ps5-install-runtime:latest" \
+            'with_entries(.key as $k | .value |= {prefix: "ghcr.io/\($owner)/\($k)-"} + .) | .ps5.runtime = $runtime' \
+            .github/images.json > site/catalog.json
           cat site/catalog.json
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         if: github.event_name != 'pull_request'

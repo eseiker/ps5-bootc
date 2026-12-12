@@ -50,7 +50,7 @@ cp "$W"/ps5/*.rpm /ctx-kernel/alt/
 keep_dracut_drivers_we_have() { :; }
 # shellcheck source=build/family-alt.sh
 . "$ROOT/build/family-alt.sh"
-install_ps5_kernel >/dev/null
+install_kernel >/dev/null
 got="$(installed)"
 echo "installed: $got"
 check "swap leaves only the PS5 kernel and packages that need any kernel" [ "$got" = "kernel-image-ps5 needs-kernel " ]
@@ -58,7 +58,7 @@ check "files are in place" kernel_files_in_place ""
 check "depmod output is not shipped" [ ! -e "/usr/lib/modules/$KVER/modules.dep" ]
 check "rpm -V is clean" rpm -V kernel-image-ps5
 check "files in /etc are config files" grep -qx /etc/ps5-bt-sync.conf <(rpm -qc kernel-image-ps5)
-check "ps5_kernel_files lists the kernel" grep -qx "/usr/lib/modules/$KVER/vmlinuz" <(ps5_kernel_files)
+check "kernel_files lists the kernel" grep -qx "/usr/lib/modules/$KVER/vmlinuz" <(kernel_files)
 
 echo "=== after the swap ==="
 check "the stock kernel is refused" stock_refused

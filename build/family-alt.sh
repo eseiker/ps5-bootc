@@ -2,7 +2,7 @@
 # ALT Atomic images: rpm packages, managed by apm (on ALT's libapt); the
 # images ship no apt-get. Sourced by build.sh.
 
-install_ps5_kernel() {
+install_kernel() {
     # The stock kernel, its module packages and whatever needs those by name.
     # What needs any kernel keeps it: kernel-image-ps5 provides "kernel".
     local stock=() next
@@ -74,7 +74,7 @@ ensure_first_user_setup() {
     use_homed_firstboot wheel
 }
 
-ps5_kernel_files() { rpm -ql kernel-image-ps5; }
+kernel_files() { rpm -ql kernel-image-ps5; }
 
 clean_package_manager() {
     if command -v apt-get >/dev/null; then apt-get clean; fi

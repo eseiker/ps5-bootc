@@ -23,5 +23,15 @@
       { "name": "fedora-kinoite",    "base": "ghcr.io/blue-build/base-images/fedora-kinoite" },
       { "name": "fedora-cosmic",     "base": "ghcr.io/blue-build/base-images/fedora-cosmic" }
     ]
+  },
+  "asahi": {
+    "images": [
+      { "name": "bluefin-lts",    "base": "ghcr.io/ublue-os/bluefin:lts" },
+      { "name": "bluefin-dx-lts", "base": "ghcr.io/ublue-os/bluefin-dx:lts" }
+    ],
+    "per_release": [
+      { "name": "fedora-silverblue", "base": "ghcr.io/blue-build/base-images/fedora-silverblue" },
+      { "name": "fedora-kinoite",    "base": "ghcr.io/blue-build/base-images/fedora-kinoite" }
+    ]
   }
 }

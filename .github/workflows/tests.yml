@@ -3,7 +3,7 @@ name: tests
 on:
   push:
     branches: [main]
-    paths: ["kernel/**", "crates/**", "Cargo.toml", "Cargo.lock", "disk/**", "build/rootfs/usr/libexec/ps5/ps5-grow-root", "build/family-alt.sh", "tests/**", ".github/workflows/tests.yml"]
+    paths: ["kernel/**", "crates/**", "Cargo.toml", "Cargo.lock", "disk/**", "build/ps5/rootfs/usr/libexec/ps5/ps5-grow-root", "build/family-alt.sh", "tests/**", ".github/workflows/tests.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -21,7 +21,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: kernel/*|crates/*|Cargo.toml|Cargo.lock|disk/*|build/rootfs/usr/libexec/ps5/ps5-grow-root|build/family-alt.sh|tests/*|.github/workflows/tests.yml
+      paths: kernel/*|crates/*|Cargo.toml|Cargo.lock|disk/*|build/ps5/rootfs/usr/libexec/ps5/ps5-grow-root|build/family-alt.sh|tests/*|.github/workflows/tests.yml
 
   kernel-pin:
     needs: changes

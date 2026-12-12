@@ -1,13 +1,13 @@
 # shellcheck shell=bash
 
-install_ps5_kernel() {
+install_kernel() {
     # Also drops what needs the stock kernel (akmods kmod-*).
     dnf -y --disablerepo='*' --setopt=protect_running_kernel=False \
         install --allowerasing /ctx-kernel/rpm/*.rpm
 
     local providers
     providers="$(rpm -q --whatprovides kernel-uname-r --qf '%{NAME}\n' | sort -u)"
-    [ "$providers" = kernel-ps5-core ] ||
+    [ "$providers" = "kernel-$PLATFORM-core" ] ||
         { echo "kernel-uname-r is provided by: $providers" >&2; exit 1; }
 }
 
@@ -59,7 +59,7 @@ install_initial_setup_text_fallback() {
         > /usr/lib/systemd/system/initial-setup.service.d/10-ps5-text-fallback.conf
 }
 
-ps5_kernel_files() { rpm -ql kernel-ps5-core; }
+kernel_files() { rpm -ql "kernel-$PLATFORM-core"; }
 
 clean_package_manager() {
     rm -rf /var/cache/dnf /var/cache/libdnf5 /var/lib/dnf /var/log/dnf*.log /var/log/hawkey.log

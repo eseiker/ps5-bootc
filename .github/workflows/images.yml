@@ -11,10 +11,10 @@ on:
   workflow_dispatch:
     inputs:
       kernel_tag:
-        description: an experiment - build on ps5-kernel(-ogc):<tag> and push only ps5-<name>:<tag>, no disk image
+        description: an experiment - build on <platform>-kernel(-ogc):<tag> and push only <platform>-<name>:<tag>, no disk image
         required: false
       only:
-        description: these images only (comma-separated names, or all)
+        description: these images only (comma-separated names or <platform>-<name>s, or all)
         required: false
 
 # A new push to a pull request cancels its older run.
@@ -42,8 +42,10 @@ jobs:
     permissions:
       contents: read
       actions: read
+      packages: read
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
+      disks: ${{ steps.m.outputs.disks }}
       parallel: ${{ steps.m.outputs.parallel }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -66,9 +68,10 @@ jobs:
           fi
           echo "parallel=$parallel" >> "$GITHUB_OUTPUT"
 
-          # kernel: ogc = ps5-kernel-ogc (Bazzite's kernel). The payload lists these too.
-          variants="$(jq -c --arg t "${KERNEL_TAG:-latest}" '[.ps5.images[] | . + {tag: $t}]' .github/images.json)"
-          per_release="$(jq -r '.ps5.per_release[] | "\(.name) \(.base)"' .github/images.json)"
+          # kernel: ogc = ps5-kernel-ogc (Bazzite's kernel). The payload lists the ps5 ones too.
+          variants="$(jq -c --arg t "${KERNEL_TAG:-latest}" \
+            '[to_entries[] | .key as $p | .value.images[] | . + {platform: $p, tag: $t}]' .github/images.json)"
+          per_release="$(jq -r 'to_entries[] | .key as $p | .value.per_release[]? | "\($p) \(.name) \(.base)"' .github/images.json)"
 
           # Bodhi also lists the previous release while it overlaps.
           if releases="$(curl -fsSL --retry 3 -H 'Accept: application/json' \
@@ -76,7 +79,7 @@ jobs:
               jq -r '.releases[] | select(.id_prefix == "FEDORA" and (.name | test("^F[0-9]+$"))) | .version' |
               sort -n | tail -n 2)" && [ -n "$releases" ]; then
             newest="$(echo "$releases" | tail -n 1)"
-            while read -r name repo; do
+            while read -r platform name repo; do
               [ -n "$name" ] || continue
               for v in $releases; do
                 base="$repo:$v"
@@ -84,32 +87,44 @@ jobs:
                   echo "::warning::$base does not exist yet, skipping"
                   continue
                 fi
-                variants="$(jq -c --arg n "$name" --arg b "$base" --arg v "$v${KERNEL_TAG:+-$KERNEL_TAG}" \
+                variants="$(jq -c --arg p "$platform" --arg n "$name" --arg b "$base" --arg v "$v${KERNEL_TAG:+-$KERNEL_TAG}" \
                   --argjson l "$([ "$v" = "$newest" ] && [ -z "$KERNEL_TAG" ] && echo true || echo false)" \
-                  '. + [{ name: $n, base: $b, tag: $v, latest: $l }]' <<<"$variants")"
+                  '. + [{ platform: $p, name: $n, base: $b, tag: $v, latest: $l }]' <<<"$variants")"
               done
             done <<<"$per_release"
           else
             echo "::warning::could not read the current Fedora releases from Bodhi; building without the per-release variants"
           fi
+          # A platform's first kernel comes from kernel.yml on main. The kernel images may still be private.
+          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN" >/dev/null
+          for p in $(jq -r '[.[].platform] | unique[]' <<<"$variants"); do
+            k="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$p-kernel:${KERNEL_TAG:-latest}"
+            if ! skopeo inspect --raw "docker://$k" >/dev/null 2>&1; then
+              echo "::warning::no $k yet: not building the $p images"
+              variants="$(jq -c --arg p "$p" '[.[] | select(.platform != $p)]' <<<"$variants")"
+            fi
+          done
           if [ -n "$ONLY" ] && [ "$ONLY" != all ]; then
-            variants="$(jq -c --arg o "$ONLY" '[.[] | select(.name | IN($o | split(",") | .[] | gsub(" "; "")))]' <<<"$variants")"
+            variants="$(jq -c --arg o "$ONLY" '[.[] | select((.name, "\(.platform)-\(.name)") |
+              IN($o | split(",") | .[] | gsub(" "; "")))]' <<<"$variants")"
           fi
           [ "$(jq length <<<"$variants")" -gt 0 ] || { echo "::error::no image named $ONLY"; exit 1; }
           echo "matrix=$(jq -c . <<<"$variants")" >> "$GITHUB_OUTPUT"
-          jq -r '.[] | "\(.name):\(.tag)  \(.base)"' <<<"$variants"
+          # Disk images: the PS5's layout only.
+          echo "disks=$(jq -c '[.[] | select(.platform == "ps5")]' <<<"$variants")" >> "$GITHUB_OUTPUT"
+          jq -r '.[] | "\(.platform)-\(.name):\(.tag)  \(.base)"' <<<"$variants"
 
   image:
     needs: variants
-    name: ${{ matrix.name }}:${{ matrix.tag }}
-    runs-on: ubuntu-26.04
+    name: ${{ matrix.platform }}-${{ matrix.name }}:${{ matrix.tag }}
+    runs-on: ${{ matrix.platform == 'asahi' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     permissions:
       contents: read
       packages: write
       id-token: write
     # On main a newer run's build waits for the older one's push.
     concurrency:
-      group: image-${{ github.event.pull_request.number || 'main' }}-${{ matrix.name }}-${{ matrix.tag }}
+      group: image-${{ github.event.pull_request.number || 'main' }}-${{ matrix.platform }}-${{ matrix.name }}-${{ matrix.tag }}
     strategy:
       fail-fast: false
       max-parallel: ${{ fromJSON(needs.variants.outputs.parallel) }}
@@ -118,9 +133,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - name: Tools
+        if: matrix.platform == 'asahi'
+        run: |
+          command -v podman >/dev/null && command -v skopeo >/dev/null ||
+            { sudo apt-get update -q && sudo apt-get install -yq podman skopeo; }
+
       - name: Build
         id: build
         env:
+          PLATFORM: ${{ matrix.platform }}
           NAME: ${{ matrix.name }}
           BASE: ${{ matrix.base }}
           KERNEL: ${{ matrix.kernel }}
@@ -130,24 +152,24 @@ jobs:
           # The kernel image may still be private.
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          image="ghcr.io/$owner/ps5-$NAME"
+          image="ghcr.io/$owner/$PLATFORM-$NAME"
           echo "image=$image" >> "$GITHUB_OUTPUT"
           # A base with a copy on ghcr.io (made once by hand with skopeo copy)
           # is built from it, refreshed first (not by a pull request): skopeo fetches
           # only the layers that changed. altlinux.space gives runners ~9 MB/s.
           base="$BASE"
-          mirror="ghcr.io/$owner/ps5-$NAME-base:${base##*:}"
+          mirror="$image-base:${base##*:}"
           if sudo skopeo inspect --raw "docker://$mirror" >/dev/null 2>&1; then
             [ "$GITHUB_EVENT_NAME" = pull_request ] ||
               sudo skopeo copy --retry-times 3 "docker://$base" "docker://$mirror"
             base="$mirror"
           fi
-          kernel="ghcr.io/$owner/ps5-kernel${KERNEL:+-$KERNEL}:${KERNEL_TAG:-latest}"
+          kernel="ghcr.io/$owner/$PLATFORM-kernel${KERNEL:+-$KERNEL}:${KERNEL_TAG:-latest}"
           # A new kernel flavor has no image until kernel has run on main.
           if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
              ! sudo skopeo inspect --raw "docker://$kernel" >/dev/null 2>&1; then
-            echo "::warning::$kernel does not exist yet; building on ps5-kernel"
-            kernel="ghcr.io/$owner/ps5-kernel:latest"
+            echo "::warning::$kernel does not exist yet; building on $PLATFORM-kernel"
+            kernel="ghcr.io/$owner/$PLATFORM-kernel:latest"
           fi
           # PRs: the family's package made again by this tree's kernel/
           # scripts, which kernel.yml only runs on main.
@@ -162,14 +184,16 @@ jobs:
           sudo podman build \
             --build-arg BASE_IMAGE="$base" \
             --build-arg KERNEL_IMAGE="$kernel" \
+            --build-arg PLATFORM="$PLATFORM" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.title=ps5-$NAME" \
+            --label "org.opencontainers.image.title=$PLATFORM-$NAME" \
             --label "dev.psboot.images.base=$BASE" \
             -t "$image:latest" .
 
       - name: Check the kernel pin
         env:
           IMAGE: ${{ steps.build.outputs.image }}
+          PLATFORM: ${{ matrix.platform }}
         run: |
           if sudo podman run --rm "$IMAGE:latest" test -x /usr/bin/pacman; then
             sudo podman run --rm "$IMAGE:latest" pacman -Q linux-ps5
@@ -197,7 +221,7 @@ jobs:
               sed -n "/^Important:/,/^[^ ]/p" /etc/apt/pkgpriorities | grep -qx "  kernel-image-ps5"'
             exit 0
           fi
-          sudo podman run --rm "$IMAGE:latest" rpm -q kernel-ps5 kernel-ps5-core kernel-ps5-modules ps5-platform
+          sudo podman run --rm "$IMAGE:latest" rpm -q "kernel-$PLATFORM" "kernel-$PLATFORM-core" "kernel-$PLATFORM-modules" "$PLATFORM-platform"
           # The stock kernel must be refused. By NEVRA: kernel-ps5-core
           # provides "kernel-core". --assumeno always fails, so read why.
           out="$(sudo podman run --rm "$IMAGE:latest" bash -c '
@@ -208,7 +232,7 @@ jobs:
             echo "stock kernel: $nevra"
             dnf --assumeno install "$nevra"' 2>&1 || true)"
           echo "$out"
-          echo "$out" | grep -q -e 'ps5-platform.*conflicts' -e '^no stock kernel-core in the enabled repos$'
+          echo "$out" | grep -q -e "$PLATFORM-platform.*conflicts" -e '^no stock kernel-core in the enabled repos$'
 
       - name: Check the first-user prompt
         env:
@@ -262,8 +286,8 @@ jobs:
   disk:
     needs: [variants, image]
     # One variant's failed build does not hold back the others' disks.
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && !inputs.kernel_tag }}
-    name: ${{ matrix.name }}:${{ matrix.tag }} disk
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && !inputs.kernel_tag && needs.variants.outputs.disks != '[]' }}
+    name: ps5-${{ matrix.name }}:${{ matrix.tag }} disk
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -274,7 +298,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.variants.outputs.matrix) }}
+        include: ${{ fromJSON(needs.variants.outputs.disks) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 

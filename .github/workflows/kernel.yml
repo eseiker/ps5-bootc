@@ -1,7 +1,7 @@
 name: kernel
 
-# Builds ps5-kernel(-ogc) when its inputs change; compiles only when the "sources" hash below changes.
-# ps5-linux-image is the commit in kernel/build.sh; daily runs pick up only a new Bazzite (OGC) kernel.
+# Builds ps5-kernel(-ogc) and asahi-kernel when their inputs change; compiles only when the "sources" hashes
+# below change. ps5-linux-image is the commit in kernel/build.sh; daily runs pick up only a new Bazzite (OGC) kernel.
 
 on:
   schedule:
@@ -32,8 +32,13 @@ on:
         description: an experiment from a branch - push only ps5-kernel(-ogc):<tag>, never latest
         required: false
       images:
-        description: with tag, also build these images as ps5-<name>:<tag> (comma-separated names, or all)
+        description: with tag, also build these images as <platform>-<name>:<tag> (comma-separated names, or all)
         required: false
+      platform:
+        description: build only this platform's kernels
+        type: choice
+        options: [all, ps5, asahi]
+        default: all
 
 permissions:
   contents: read
@@ -45,6 +50,7 @@ concurrency:
 jobs:
   kernel:
     name: kernel (${{ matrix.flavor }})
+    if: inputs.platform != 'asahi'
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -77,7 +83,7 @@ jobs:
           fi
           [ -n "$ref" ]
           echo "patches_ref=$ref" >> "$GITHUB_OUTPUT"
-          files="$(find kernel crates Cargo.toml Cargo.lock -type f | sort)"
+          files="$(find kernel crates Cargo.toml Cargo.lock -type f | grep -v -e '^kernel/asahi/' -e '^kernel/kernel-asahi.spec$' | sort)"
           sources="$(find kernel/patches kernel/bootc.config kernel/build.sh -type f | sort)"
           if [ "$FLAVOR" = ogc ]; then
             # 7.3.5-ogc3.1.fc45.x86_64 -> v7.3.5-ogc3
@@ -186,10 +192,111 @@ jobs:
             sudo podman push "$IMAGE:$t"
           done
 
+  # Asahi's kernel with Fedora Asahi Remix's config (kernel/asahi/build.sh), on arm64.
+  asahi:
+    if: inputs.platform != 'ps5'
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 330
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/asahi-kernel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Tools and disk space
+        run: |
+          command -v podman >/dev/null && command -v skopeo >/dev/null ||
+            { sudo apt-get update -q && sudo apt-get install -yq podman skopeo; }
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache /usr/local/.ghcup
+          df -h /
+
+      - name: Check for an existing build
+        id: exists
+        env:
+          EXPERIMENT: ${{ inputs.tag }}
+          FORCE: ${{ inputs.force }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          IMAGE="${IMAGE,,}"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          tag="$(sed -nE 's/^LINUX_TAG="\$\{LINUX_TAG:-([^}]+)\}"$/\1/p' kernel/asahi/build.sh)"
+          hash() { cat "$@" | sha256sum | cut -c1-8; }
+          # shellcheck disable=SC2046 # one path per word
+          sources="$(hash $(find kernel/asahi -type f | sort))"
+          inputs="$(hash $(find kernel/asahi kernel/rpm.sh kernel/kernel-asahi.spec kernel/Containerfile -type f | sort))"
+          build="$IMAGE-build:$tag-$sources"
+          echo "tag=${EXPERIMENT:-$tag-$inputs}" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "ccache=ccache-asahi-$tag" >> "$GITHUB_OUTPUT"
+          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          [ "$FORCE" != true ] || exit 0
+          have="$(sudo skopeo inspect --raw "docker://$IMAGE:$tag-$inputs" 2>/dev/null || true)"
+          if [ -z "$EXPERIMENT" ] && [ -n "$have" ] && { [ "$GITHUB_REF" != refs/heads/main ] ||
+             [ "$have" = "$(sudo skopeo inspect --raw "docker://$IMAGE:latest" 2>/dev/null)" ]; }; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif sudo skopeo inspect --raw "docker://$build" >/dev/null 2>&1; then
+            echo "compiled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Saved from main only.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: steps.exists.outputs.skip != 'true' && steps.exists.outputs.compiled != 'true'
+        with:
+          path: work/asahi-kernel/ccache
+          key: ${{ steps.exists.outputs.ccache }}-${{ github.run_id }}
+          restore-keys: ccache-asahi-
+
+      - name: Build
+        if: steps.exists.outputs.skip != 'true'
+        env:
+          IMAGE_SOURCE: ${{ github.server_url }}/${{ github.repository }}
+          RPM_RELEASE: ${{ github.run_number }}
+          BUILD: ${{ steps.exists.outputs.compiled == 'true' && steps.exists.outputs.build || '' }}
+          KERNEL_IMAGE: ${{ steps.exists.outputs.image }}
+        run: |
+          staging=
+          if [ -n "$BUILD" ]; then
+            staging="$PWD/work/asahi-kernel/staging"
+            sudo podman pull -q "$BUILD"
+            sudo mkdir -p "$staging"
+            sudo cp -a "$(sudo podman image mount "$BUILD")/." "$staging/"
+          fi
+          sudo env "PATH=$PATH" KERNEL_IMAGE="$KERNEL_IMAGE" IMAGE_SOURCE="$IMAGE_SOURCE" RPM_RELEASE="$RPM_RELEASE" \
+            STAGING="$staging" bash kernel/asahi/build.sh work/asahi-kernel
+          sudo chown -R "$(id -u):$(id -g)" work
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: always() && github.ref == 'refs/heads/main' && steps.exists.outputs.skip != 'true' && steps.exists.outputs.compiled != 'true'
+        with:
+          path: work/asahi-kernel/ccache
+          key: ${{ steps.exists.outputs.ccache }}-${{ github.run_id }}
+
+      - name: Push
+        if: steps.exists.outputs.skip != 'true'
+        env:
+          IMAGE: ${{ steps.exists.outputs.image }}
+          TAG: ${{ steps.exists.outputs.tag }}
+          BUILD: ${{ steps.exists.outputs.compiled != 'true' && steps.exists.outputs.build || '' }}
+          EXPERIMENT: ${{ inputs.tag }}
+        run: |
+          if [ -n "$BUILD" ]; then
+            sudo podman build -q --platform linux/arm64 -t "$BUILD" -f kernel/Containerfile work/asahi-kernel/staging
+            sudo podman push "$BUILD"
+          fi
+          kver="$(cat work/asahi-kernel/VERSION)"
+          tags=("$TAG")
+          if [ -z "$EXPERIMENT" ] && [ "$GITHUB_REF" = refs/heads/main ]; then tags+=("$kver" latest); fi
+          for t in "${tags[@]}"; do
+            sudo podman tag "$IMAGE:latest" "$IMAGE:$t"
+            sudo podman push "$IMAGE:$t"
+          done
+
   # The images of an experiment: on main, boot and images follow by workflow_run.
   experiment:
-    needs: kernel
-    if: inputs.tag != '' && inputs.images != ''
+    needs: [kernel, asahi]
+    if: ${{ !failure() && !cancelled() && inputs.tag != '' && inputs.images != '' }}
     runs-on: ubuntu-26.04
     permissions:
       actions: write

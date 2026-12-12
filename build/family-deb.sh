@@ -3,7 +3,7 @@
 
 export DEBIAN_FRONTEND=noninteractive
 
-install_ps5_kernel() {
+install_kernel() {
     # apt removes the stock kernel, which linux-ps5 conflicts with, in the
     # same transaction. No lists needed: linux-ps5 depends on nothing.
     apt-get install -y /ctx-kernel/deb/linux-ps5_*.deb
@@ -38,7 +38,7 @@ ensure_first_user_setup() {
     use_homed_firstboot sudo
 }
 
-ps5_kernel_files() { dpkg-query -L linux-ps5; }
+kernel_files() { dpkg-query -L linux-ps5; }
 
 clean_package_manager() {
     apt-get clean
