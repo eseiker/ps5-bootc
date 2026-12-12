@@ -139,7 +139,8 @@ jobs:
             echo "compiled=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      # Saved from main only.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: steps.exists.outputs.skip != 'true' && steps.exists.outputs.compiled != 'true'
         with:
           path: work/kernel/ccache
@@ -170,6 +171,12 @@ jobs:
             PS5_BOOTC_RUNTIME_DIGEST="$RUNTIME" \
             STAGING="$staging" bash kernel/build.sh work/kernel
           sudo chown -R "$(id -u):$(id -g)" work
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: always() && github.ref == 'refs/heads/main' && steps.exists.outputs.skip != 'true' && steps.exists.outputs.compiled != 'true'
+        with:
+          path: work/kernel/ccache
+          key: ccache-${{ matrix.flavor }}-${{ steps.ref.outputs.tag_ref }}-${{ github.run_id }}
 
       - name: Push
         if: steps.exists.outputs.skip != 'true'
