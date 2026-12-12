@@ -111,8 +111,10 @@ booting without one and edits `cmdline.txt`; see
 [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager) under
 Settings → Manage Sources. Its images are the `ps5` entry of this
 repository's [catalog](https://images.psboot.dev/catalog.json):
-`.github/images.json` with the names' prefix and the installer's runtime per
-platform, on Pages (`.github/workflows/catalog.yml`).
+`.github/images.json` with the names' prefix, the installer's runtime and
+each disk image's digest (`disks`, by `<name>:<tag>`, which the payload
+installs it by) per platform, on Pages (`.github/workflows/catalog.yml`,
+again after each run of the boot and images workflows).
 
 ## Images
 
