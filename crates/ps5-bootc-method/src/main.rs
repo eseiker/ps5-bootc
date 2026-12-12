@@ -1,5 +1,5 @@
-//! ps5-bootc's install method, in its runtime (runtime/) at /usr/libexec/ps5-install/method:
-//! ps5-install runs it chrooted there for roots the disk image does not make, and `ps5-install method convert`.
+//! The images' bootc install method, at /usr/libexec/ps5-install/method in the runtime (runtime/): ps5-install
+//! runs it chrooted there for roots the disk image does not make, and for `ps5-install method convert`.
 mod bootc;
 mod convert;
 
@@ -9,14 +9,14 @@ use ps5_platform::filesystem::Filesystem;
 use std::process::exit;
 
 const USAGE: &str = "\
-ps5-bootc's install method, which ps5-install runs in its runtime.
+The images' bootc install method, which ps5-install runs in its runtime.
 
 Usage (ps5-install method ...):
   convert --target m2|usb [--filesystem FS] [--backend BACKEND] [IMAGE]
-                        convert a root in place, on the M.2 SSD from the USB drive's Linux, on the USB drive
-                        from the SSD's, where it can: ext4 to btrfs, btrfs back to the ext4 it was (from
-                        ext2_saved, losing what was written since); a backend for another (IMAGE, default the
-                        one it follows, installed beside the old install, keeping /var and the changes to /etc)
+                        convert a root in place (the M.2 SSD's from the USB drive's Linux, or the other way):
+                        ext4 to btrfs; btrfs back to the ext4 in ext2_saved, losing what was written since;
+                        or to another backend, installing IMAGE (default: the one the root follows) beside
+                        the old install, with its /var and /etc changes
   convert --target m2|usb --rollback   go back to the old install (the file system stays)
   convert --target m2|usb --finish     delete the old install and ext4's copy
   -y, --yes             do not ask
@@ -28,7 +28,7 @@ Run by ps5-install:
 const EXIT_USAGE: i32 = 64;
 
 fn usage_error(msg: &str) -> ! {
-    eprintln!("ps5-bootc: {msg}\n\n{USAGE}");
+    eprintln!("method: {msg}\n\n{USAGE}");
     exit(EXIT_USAGE)
 }
 
