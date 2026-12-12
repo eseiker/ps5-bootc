@@ -96,10 +96,12 @@ Linux with `console=tty0 idle=halt preempt=full`, without
 - The kernel's CPU mitigations are on; for games, `mitigations=off` here
   turns them off (or `sudo rpm-ostree kargs --append=mitigations=off`).
 
-Reboots kexec into stage-1, so they stay in Linux; `sudo systemctl reboot
-ps5` goes back to the PS5 OS. `entry=`, `root=` and `menu=` after
-`systemctl reboot` count for that start: `sudo systemctl reboot
-entry=ostree-1`.
+Reboots kexec into stage-1, so they stay in Linux. What systemd asks of the
+next boot works as on systemd-boot: `sudo systemctl reboot
+--boot-loader-entry=ID` (that entry once), `--boot-loader-menu=30` (the menu
+once), `--firmware-setup` (back to the PS5 OS). The reboot parameter does the
+same: `sudo systemctl reboot entry=ostree-1` (`menu=N`, `root=SPEC`) and
+`sudo systemctl reboot ps5`.
 
 psboot-ps5's `psboot` payload starts Linux from a web UI in the PS5 browser
 (also at `http://<PS5>:8085/`), which also reinstalls the USB drive, sets up
@@ -164,8 +166,8 @@ Disk images are ext4 on bootc's ostree backend. The installer
 this repository's method (`crates/ps5-bootc-method`, `bootc install
 to-filesystem`) in a small runtime it gets into RAM
 (`ghcr.io/<owner>/ps5-install-runtime`, from `runtime/`; `runtime=` in the
-payload's `/data/psboot.conf`, `PS5_INSTALL_RUNTIME` or the image's `/usr/lib/ps5-install/runtime` picks another, e.g.
-a pull request's `:pr-<n>`):
+payload's `/data/psboot.conf` or the image's `/usr/lib/ps5-install/runtime` picks another, e.g. a pull request's
+`:pr-<n>`):
 
 - `--filesystem btrfs` (with `compress=zstd:1`) or `xfs`; in the payload,
   the file system under Install Linux.
