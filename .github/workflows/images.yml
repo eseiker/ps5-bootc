@@ -328,7 +328,8 @@ jobs:
           package-name: ps5-${{ matrix.name }}-disk
           package-type: container
           delete-only-untagged-versions: "true"
-          min-versions-to-keep: 0
+          # The image list names disk images by digest: the one it still names stays until it is published again.
+          min-versions-to-keep: 2
 
   images-ok:
     if: always()
