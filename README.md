@@ -96,8 +96,6 @@ Linux with `console=tty0 idle=halt preempt=full`, without
 - The kernel's CPU mitigations are on; for games, `mitigations=off` here
   turns them off (or `sudo rpm-ostree kargs --append=mitigations=off`).
 
-The older `ps5boot.<key>` spelling is still read.
-
 Reboots kexec into stage-1, so they stay in Linux; `sudo systemctl reboot
 ps5` goes back to the PS5 OS. `entry=`, `root=` and `menu=` after
 `systemctl reboot` count for that start: `sudo systemctl reboot
