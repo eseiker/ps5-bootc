@@ -5,9 +5,7 @@ set -xeuo pipefail
 FAMILY="$(/ctx/family.sh)"
 PLATFORM="${PLATFORM:-ps5}"
 
-# For bases with no first-boot setup of their own: systemd-homed asks for the
-# first user on the console, before getty and the display manager start.
-# <admin-group>: the group sudo lets in.
+# Bases with no first-user setup of their own: systemd-homed asks on the console. $1: the group sudo lets in.
 use_homed_firstboot() {
     local unit=/usr/lib/systemd/system/systemd-homed-firstboot.service cmd
     [ -f "$unit" ] || { echo "no $unit" >&2; exit 1; }
@@ -63,12 +61,11 @@ quirks() {
 # Families whose bases can lack podman override this.
 install_podman() { :; }
 
-# The family interface: install_kernel, kernel_files,
-# install_systemd_boot, ensure_first_user_setup, clean_package_manager.
+# The family interface: install_kernel, kernel_files, install_systemd_boot, ensure_first_user_setup,
+# clean_package_manager.
 # shellcheck source=build/family-rpm.sh
 . "/ctx/family-$FAMILY.sh"
-# The platform's: PLATFORM_FAMILIES, the families its kernel is packaged for, and platform_setup, after the
-# kernel, which sets DRACUT_ARGS and INITRAMFS_FILES (what the initramfs must have).
+# The platform interface: PLATFORM_FAMILIES and platform_setup, which sets DRACUT_ARGS and INITRAMFS_FILES.
 # shellcheck source=build/ps5/platform.sh
 . "/ctx/$PLATFORM/platform.sh"
 [[ " ${PLATFORM_FAMILIES[*]} " == *" $FAMILY "* ]] ||

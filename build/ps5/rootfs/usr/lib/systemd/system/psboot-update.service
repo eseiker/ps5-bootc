@@ -1,7 +1,6 @@
-# The image's psboot (psboot-ps5's) onto the ESP or the USB drive's FAT at every boot, only when it is newer than
-# the one there, never older: as systemd-boot-update.service does for systemd-boot. After the ESP's mount, which
-# is nofail and so not ordered before local-fs.target; not before sysinit.target, which would wait for its
-# device's timeout when it is missing.
+# Puts the image's psboot (psboot-ps5's) on the ESP or the USB drive's FAT when it is newer, as
+# systemd-boot-update.service does for systemd-boot. After the ESP's mount: it is nofail, so local-fs.target does
+# not wait for it. Not before sysinit.target, as systemd-boot-update is: that would wait out a missing device.
 [Unit]
 Description=Update psboot on the boot partition
 ConditionPathExists=!/etc/initrd-release
