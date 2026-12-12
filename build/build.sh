@@ -17,7 +17,7 @@ use_homed_firstboot() {
     # then: an image's first boot is not always detected as one.
     mkdir -p "$unit.d"
     printf '[Unit]\nConditionFirstBoot=\n\n[Service]\nExecStart=\nExecStart=%s --member-of=%s\n' \
-        "$cmd" "$1" > "$unit.d/10-ps5.conf"
+        "$cmd" "$1" > "$unit.d/10-psboot.conf"
     systemctl enable systemd-homed.service systemd-homed-firstboot.service
     # Logging in as a homed user needs both.
     grep -qs pam_systemd_home /etc/pam.d/* ||
@@ -42,7 +42,7 @@ keep_dracut_drivers_we_have() {
             echo "dracut: dropping add_drivers $m, not in $kver"
         fi
     done
-    echo "add_drivers=\"$keep \"" > /usr/lib/dracut/dracut.conf.d/99-ps5-drivers.conf
+    echo "add_drivers=\"$keep \"" > /usr/lib/dracut/dracut.conf.d/99-psboot-drivers.conf
 }
 
 kver() {

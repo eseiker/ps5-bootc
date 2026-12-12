@@ -80,9 +80,9 @@ ensure_first_user_setup() {
     # The first user is an admin through wheel, and Arch's base has no sudo.
     upgrade_base
     pacman -S --noconfirm --needed sudo
-    echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/10-ps5-wheel
-    chmod 0440 /etc/sudoers.d/10-ps5-wheel
-    visudo -cf /etc/sudoers.d/10-ps5-wheel
+    echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/10-psboot-wheel
+    chmod 0440 /etc/sudoers.d/10-psboot-wheel
+    visudo -cf /etc/sudoers.d/10-psboot-wheel
     use_homed_firstboot wheel
 }
 

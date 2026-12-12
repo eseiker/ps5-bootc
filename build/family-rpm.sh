@@ -56,16 +56,16 @@ ensure_first_user_setup() {
 
 install_initial_setup_text_fallback() {
     local unit=/usr/lib/systemd/system/initial-setup.service cmd
-    cmd="$(sed -n 's#^ExecStart=\(.*\)/usr/libexec/initial-setup/run-initial-setup$#\1/usr/libexec/ps5/ps5-run-initial-setup#p' "$unit")"
+    cmd="$(sed -n 's#^ExecStart=\(.*\)/usr/libexec/initial-setup/run-initial-setup$#\1/usr/libexec/psboot/run-initial-setup#p' "$unit")"
     if [ -z "$cmd" ]; then
         echo "initial-setup.service: no ExecStart running run-initial-setup" >&2
         return 1
     fi
-    install -D -m 0755 /ctx/initial-setup/ps5-run-initial-setup \
-        /usr/libexec/ps5/ps5-run-initial-setup
+    install -D -m 0755 /ctx/initial-setup/run-initial-setup \
+        /usr/libexec/psboot/run-initial-setup
     mkdir -p /usr/lib/systemd/system/initial-setup.service.d
     printf '[Service]\nExecStart=\nExecStart=%s\n' "$cmd" \
-        > /usr/lib/systemd/system/initial-setup.service.d/10-ps5-text-fallback.conf
+        > /usr/lib/systemd/system/initial-setup.service.d/10-psboot-text-fallback.conf
 }
 
 kernel_files() { rpm -ql "kernel-$PLATFORM-core"; }
