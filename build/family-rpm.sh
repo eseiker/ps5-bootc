@@ -30,6 +30,11 @@ ensure_first_user_setup() {
         echo "first user: plasma-setup"
         return
     fi
+    # EL10's initial-setup is in EPEL.
+    if ! rpm -q initial-setup >/dev/null 2>&1 && ! rpm -q epel-release >/dev/null 2>&1 &&
+        ! dnf -q repoquery --available initial-setup | grep -q .; then
+        dnf -y install epel-release
+    fi
     # initial-setup's GUI needs the default.target link in /etc.
     if [ "$(systemctl get-default)" = graphical.target ] &&
         [ -e /etc/systemd/system/display-manager.service ]; then
