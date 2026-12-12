@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       patches_ref:
-        description: ps5-linux-patches ref (empty = the one the ps5-linux-image commit in kernel/build.sh pins)
+        description: ps5-linux-patches ref (empty = kernel/ps5-linux-patches.rev)
         required: false
       force:
         description: rebuild even if the image for this ref exists
@@ -70,22 +70,20 @@ jobs:
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           ref="$REF"
+          patches_ref=
           if [ -n "$ref" ]; then
             # A branch or tag as the commit it names now: a build of it is not reused once it moves.
             repo="$(sed -nE 's/^PATCHES_REPO="\$\{PATCHES_REPO:-([^}]+)\}"$/\1/p' kernel/build.sh)"
             sha="$(git ls-remote "$repo" "refs/heads/$ref" "refs/tags/$ref" "refs/tags/$ref^{}" | tail -n 1 | cut -f1)"
             ref="${sha:-$ref}"
+            patches_ref="$ref"
           else
-            repo="$(sed -nE 's#^UPSTREAM_REPO="\$\{UPSTREAM_REPO:-https://github.com/([^}]+)\.git\}"$#\1#p' kernel/build.sh)"
-            upstream="$(sed -nE 's/^UPSTREAM_REF="\$\{UPSTREAM_REF:-([0-9a-f]{40})\}"$/\1/p' kernel/build.sh)"
-            [ -n "$repo" ] && [ -n "$upstream" ] || { echo "::error::no GitHub UPSTREAM_REPO or UPSTREAM_REF commit in kernel/build.sh"; exit 1; }
-            ref="$(curl -fsSL "https://raw.githubusercontent.com/$repo/$upstream/build_image.sh" |
-              sed -nE 's/^PATCHES_REF="([^"]+)".*/\1/p')"
+            ref="$(cut -d" " -f1 kernel/ps5-linux-patches.rev)"
           fi
           [ -n "$ref" ]
-          echo "patches_ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "patches_ref=$patches_ref" >> "$GITHUB_OUTPUT"
           files="$(find kernel crates Cargo.toml Cargo.lock -type f | grep -v -e '^kernel/asahi/' -e '^kernel/kernel-asahi.spec$' | sort)"
-          sources="$(find kernel/patches kernel/bootc.config kernel/build.sh -type f | sort)"
+          sources="$(find kernel/patches kernel/bootc.config kernel/build.sh kernel/*.rev -type f | sort)"
           if [ "$FLAVOR" = ogc ]; then
             # 7.3.5-ogc3.1.fc45.x86_64 -> v7.3.5-ogc3
             bazzite="$(jq -r 'first(.ps5.images[] | select(.kernel == "ogc") | .base)' .github/images.json)"
@@ -229,7 +227,7 @@ jobs:
         run: |
           IMAGE="${IMAGE,,}"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
-          tag="$(sed -nE 's/^LINUX_TAG="\$\{LINUX_TAG:-([^}]+)\}"$/\1/p' kernel/asahi/build.sh)"
+          tag="$(cut -d" " -f1 kernel/asahi/linux.rev)"
           hash() { cat "$@" | sha256sum | cut -c1-8; }
           # shellcheck disable=SC2046 # one path per word
           sources="$(hash $(find kernel/asahi -type f | sort))"

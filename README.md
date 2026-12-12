@@ -257,7 +257,7 @@ The `asahi` entries of [`.github/images.json`](.github/images.json) (Bluefin LTS
 bootc and Atomic Desktop, BlueBuild's Fedora base images) are built for arm64 as `ghcr.io/<owner>/asahi-<name>`, for Macs that boot
 [psboot-asahi](https://github.com/psboot-dev/psboot-asahi): psboot kexecs the image's kernel. That kernel
 (`kernel/asahi/`, `kernel-asahi*` and `asahi-platform` RPMs in `ghcr.io/<owner>/asahi-kernel`) is
-[Asahi Linux's](https://github.com/AsahiLinux/linux) at the tag in `kernel/asahi/build.sh`, with the 16K config of
+[Asahi Linux's](https://github.com/AsahiLinux/linux) at the tag and commit in `kernel/asahi/linux.rev`, with the 16K config of
 [Fedora Asahi Remix's kernel](https://gitlab.com/fedora-asahi/kernel-asahi). The images add Asahi's userspace
 from the base's repositories (EL: EPEL and CentOS Hyperscale's Asahi repository): `dracut-asahi` (the
 firmware the Asahi installer put on the ESP), `speakersafetyd`, `asahi-audio`, `tiny-dfr`. Not
