@@ -1,6 +1,6 @@
 name: boot
 
-# ps5-install-runtime (where ps5-install runs ps5-bootc's method) and bootc installs through it. The boot files are
+# ps5-install-runtime (where ps5-install runs crates/ps5-bootc-method) and bootc installs through it. The boot files are
 # psboot-ps5's ps5boot.
 
 on:

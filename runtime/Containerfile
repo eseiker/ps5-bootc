@@ -1,4 +1,4 @@
-# ps5-bootc's runtime for ps5-install: its method (crates/ps5-bootc-method) runs mkfs and bootc install for btrfs
+# The images' runtime for ps5-install: its method (crates/ps5-bootc-method) runs mkfs and bootc install for btrfs
 # and xfs roots and the composefs backend, and converting a root in place. Built from the repository's root.
 FROM docker.io/library/rust:1.100.1-alpine3.24 AS method
 # clang: ring, under rustls, has C in it.
