@@ -3,7 +3,7 @@
 # ostree: btrfs on ostree. composefs: ext4 on composefs to an M.2 SSD's
 # layout, whose entries go to init's ESP; the image needs systemd-boot.
 # convert: an M.2 SSD's ext4 on ostree without the ESP to btrfs on composefs,
-# back to ostree and to ext4, again, finished, and to ostree on btrfs.
+# back to ostree and to ext4, again, finished, to ostree on btrfs, back, and again.
 # convert-usb: a USB drive's ext4 on ostree to composefs, back, again, and finished; the image needs
 # /usr/lib/ps5boot, whose psboot goes back on the FAT.
 # With PS5BOOT_TESTS=<ps5boot's test binary>, ostree also counts a boot on the installed disk.
@@ -207,12 +207,26 @@ if [ "$BACKEND" = convert ]; then
     umount "$W/m"
     # No ext4 to go back to now; composefs to ostree is.
     if "$BIN" method convert --target m2 --filesystem ext4 --yes; then exit 1; fi
+    on_ostree() {
+        mount "${LOOP}p1" "$W/m"
+        [ -d "$W/m/ps5-composefs/composefs" ] && [ ! -e "$W/m/composefs" ]
+        [ "$(cat "$W/m/ostree/deploy/default/var/home/ps5test/file")" = kept ]
+        grep -q '^ps5test:' "$W"/m/ostree/deploy/default/deploy/*.0/etc/passwd
+        umount "$W/m"
+    }
     "$BIN" method convert --target m2 --backend ostree --yes
+    on_ostree
+    # ostree's deployments are immutable: rollback has to unlock them.
+    "$BIN" method convert --target m2 --rollback --yes
     mount "${LOOP}p1" "$W/m"
-    [ -d "$W/m/ps5-composefs/composefs" ] && [ ! -e "$W/m/composefs" ]
-    [ "$(cat "$W/m/ostree/deploy/default/var/home/ps5test/file")" = kept ]
-    grep -q '^ps5test:' "$W"/m/ostree/deploy/default/deploy/*.0/etc/passwd
+    [ -d "$W/m/composefs" ] && [ ! -e "$W/m/ostree" ] && [ ! -e "$W/m/ps5-composefs" ]
+    [ "$(cat "$W/m/state/os/default/var/home/ps5test/file")" = kept ]
     umount "$W/m"
+    mount -o ro "${LOOP}p2" "$W/m"
+    grep -Eq '^options .*composefs(\.digest)?=' "$W"/m/loader/entries/*.conf
+    umount "$W/m"
+    "$BIN" method convert --target m2 --backend ostree --yes
+    on_ostree
     "$BIN" method convert --target m2 --finish --yes
     mount "${LOOP}p1" "$W/m"
     [ ! -e "$W/m/ps5-composefs" ]

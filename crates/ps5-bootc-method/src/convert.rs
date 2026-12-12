@@ -205,7 +205,7 @@ const FS_IOC_GETFLAGS: libc::Ioctl = 0x8008_6601u32 as _;
 const FS_IOC_SETFLAGS: libc::Ioctl = 0x4008_6602u32 as _;
 const FS_IMMUTABLE_FL: i32 = 0x10;
 
-/// chattr -i: ostree makes its root and deployments immutable.
+/// chattr -i.
 fn mutable(p: &Path) -> Res {
     let f = File::open(p).map_err(err(p))?;
     let mut flags: i32 = 0;
@@ -230,12 +230,26 @@ fn remove(p: &Path) -> Res {
     if m.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }.map_err(err(p))
 }
 
+fn subdirs(d: PathBuf) -> impl Iterator<Item = PathBuf> {
+    fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir())
+}
+
+/// root's ostree/deploy/<stateroot>/deploy/<deployment>.
+fn ostree_deployments(root: &Path) -> impl Iterator<Item = PathBuf> {
+    subdirs(root.join("ostree/deploy")).flat_map(|s| subdirs(s.join("deploy")))
+}
+
+/// chattr -i on root and its ostree deployments, which ostree makes immutable.
+fn unlock_ostree(root: &Path) -> Res {
+    mutable(root)?;
+    ostree_deployments(root).try_for_each(|d| mutable(&d))
+}
+
 /// The new install's deployment, if bootc got that far: in state/deploy, or ostree/deploy/<stateroot>/deploy.
 fn deployment(root: &Path, b: Backend) -> Option<PathBuf> {
-    let dirs = |d: PathBuf| fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir());
     match b {
-        Backend::Composefs => dirs(root.join("state/deploy")).next(),
-        Backend::Ostree => dirs(root.join("ostree/deploy")).flat_map(|s| dirs(s.join("deploy"))).next(),
+        Backend::Composefs => subdirs(root.join("state/deploy")).next(),
+        Backend::Ostree => ostree_deployments(root).next(),
     }
 }
 
@@ -626,6 +640,7 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
 
     if deployment(t, b.to).is_none_or(|d| !d.join("etc").is_dir()) {
         // A run that stopped in bootc install: start that over.
+        unlock_ostree(t)?;
         for e in new_entries(t)? {
             remove(&e)?;
         }
@@ -733,26 +748,7 @@ pub fn rollback(target: Target, yes: bool) -> Res {
             &format!("This deletes the {} install and puts the old {} one back.", to.name(), from.name()),
             "ROLLBACK",
         )?;
-        let old_var = old_root.join(&old.var);
-        if let Some(dep) = deployment(m, to) {
-            let new_var = var_of(m, &dep, to);
-            if !old_var.exists() && new_var.is_dir() {
-                fs::rename(&new_var, &old_var).map_err(err(&new_var))?;
-            }
-        }
-        mutable(m)?;
-        for e in new_entries(m)? {
-            for d in fs::read_dir(e.join("ostree/deploy")).into_iter().flatten().flatten() {
-                for d in fs::read_dir(d.path().join("deploy")).into_iter().flatten().flatten() {
-                    mutable(&d.path())?;
-                }
-            }
-            remove(&e)?;
-        }
-        for e in fs::read_dir(&old_root).map_err(err(&old_root))?.flatten() {
-            fs::rename(e.path(), m.join(e.file_name())).map_err(err(&e.path()))?;
-        }
-        fs::remove_dir(&old_root).map_err(err(&old_root))?;
+        put_back(m, from, &old)?;
         unsafe { libc::sync() };
         log(&format!("the old {} install is back", from.name()));
         Ok(())
@@ -761,6 +757,26 @@ pub fn rollback(target: Target, yes: bool) -> Res {
         drop_composefs_boot(&esp)?;
     }
     Ok(())
+}
+
+/// The new install deleted, and old, from's install waiting in [`old_dir`], moved back with its /var.
+fn put_back(m: &Path, from: Backend, old: &Old) -> Res {
+    let (old_root, to) = (m.join(old_dir(from)), other(from));
+    let old_var = old_root.join(&old.var);
+    if let Some(dep) = deployment(m, to) {
+        let new_var = var_of(m, &dep, to);
+        if !old_var.exists() && new_var.is_dir() {
+            fs::rename(&new_var, &old_var).map_err(err(&new_var))?;
+        }
+    }
+    unlock_ostree(m)?;
+    for e in new_entries(m)? {
+        remove(&e)?;
+    }
+    for e in fs::read_dir(&old_root).map_err(err(&old_root))?.flatten() {
+        fs::rename(e.path(), m.join(e.file_name())).map_err(err(&e.path()))?;
+    }
+    fs::remove_dir(&old_root).map_err(err(&old_root))
 }
 
 pub fn finish(target: Target, yes: bool) -> Res {
@@ -781,12 +797,7 @@ pub fn finish(target: Target, yes: bool) -> Res {
         ask(yes, "This deletes the old install and ext4's copy, where there are, for good.", "DELETE")?;
         if let Some(from) = half {
             let old_root = m.join(old_dir(from));
-            for s in fs::read_dir(old_root.join("ostree/deploy")).into_iter().flatten().flatten() {
-                for d in fs::read_dir(s.path().join("deploy")).into_iter().flatten().flatten() {
-                    mutable(&d.path())?;
-                }
-            }
-            mutable(&old_root)?;
+            unlock_ostree(&old_root)?;
             fs::remove_dir_all(&old_root).map_err(err(&old_root))?;
         }
         if m.join(SAVED).is_dir() {
@@ -897,5 +908,30 @@ mod tests {
         assert_eq!(s(copy), ["a/added", "changed", "newdir"]);
         assert_eq!(s(delete), ["a/b/gone", "gonedir"]);
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn rollback_from_ostree() {
+        let m = std::env::temp_dir().join(format!("ps5-convert-rollback-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&m);
+        let old = m.join("ps5-composefs");
+        fs::create_dir_all(old.join("state/deploy/abc")).unwrap();
+        fs::create_dir_all(old.join("state/os/default")).unwrap();
+        fs::create_dir_all(old.join("composefs")).unwrap();
+        let dep = m.join("ostree/deploy/default/deploy/123.0");
+        fs::create_dir_all(dep.join("etc")).unwrap();
+        fs::write(dep.with_extension("0.origin"), "").unwrap();
+        fs::create_dir_all(m.join("ostree/deploy/default/var/home")).unwrap();
+        fs::create_dir_all(m.join("boot/loader/entries")).unwrap();
+        fs::create_dir(m.join("lost+found")).unwrap();
+        assert_eq!(ostree_deployments(&m).collect::<Vec<_>>(), [dep]);
+
+        let o = old_install(&old, Backend::Composefs).unwrap();
+        put_back(&m, Backend::Composefs, &o).unwrap();
+        let mut top: Vec<_> = fs::read_dir(&m).unwrap().map(|e| e.unwrap().file_name()).collect();
+        top.sort();
+        assert_eq!(top, ["composefs", "lost+found", "state"]);
+        assert!(m.join("state/deploy/abc").is_dir() && m.join("state/os/default/var/home").is_dir());
+        fs::remove_dir_all(&m).unwrap();
     }
 }
