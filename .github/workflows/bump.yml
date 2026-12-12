@@ -1,7 +1,8 @@
 name: bump
 
 # Cargo.lock follows psboot-ps5's main, to its newest commit that has ps5boot on ghcr.io, and to the psboot that commit
-# pins: a new one becomes the psboot-ps5-bump pull request, which tests then checks.
+# pins: a new one becomes the psboot-ps5-bump pull request, which tests then checks. build/asahi/psboot-asahi.rev
+# follows psboot-asahi's main the same way, when asahiboot's files changed: the psboot-asahi-bump pull request.
 
 on:
   schedule:
@@ -79,3 +80,62 @@ jobs:
           fi
           # Pushes and pull requests made with this token start no workflows; a dispatch does.
           gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/dispatches" -f ref=psboot-ps5-bump
+
+  psboot-asahi:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: psboot-asahi.rev at psboot-asahi's newest asahiboot
+        id: rev
+        run: |
+          set -o pipefail
+          read -r url old < build/asahi/psboot-asahi.rev
+          repo="${url#https://github.com/}"
+          owner="${repo%%/*}"
+          files() { skopeo inspect --raw "docker://ghcr.io/${owner,,}/asahiboot:${1::12}" | jq -c '[.layers[].digest]'; }
+          new=
+          # pages publishes asahiboot:<sha12> for main's commits once built.
+          for c in $(gh api "repos/$repo/commits?sha=main&per_page=30" --jq '.[].sha'); do
+            [ "$c" != "$old" ] || break
+            if now="$(files "$c" 2>/dev/null)"; then
+              new="$c"
+              break
+            fi
+          done
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+          if [ -z "$new" ]; then echo "no newer commit on psboot-asahi's main has asahiboot"; exit 0; fi
+          if [ "$now" = "$(files "$old" 2>/dev/null)" ]; then echo "asahiboot's files at ${new::12} are those at ${old::12}"; exit 0; fi
+          echo "psboot-asahi $old -> $new"
+          echo "$url $new" > build/asahi/psboot-asahi.rev
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+      - name: The psboot-asahi-bump pull request
+        if: github.event_name != 'pull_request' && steps.rev.outputs.new != ''
+        env:
+          OLD: ${{ steps.rev.outputs.old }}
+          NEW: ${{ steps.rev.outputs.new }}
+        run: |
+          if git fetch -q origin psboot-asahi-bump 2>/dev/null && git diff --quiet FETCH_HEAD -- build/asahi/psboot-asahi.rev; then
+            echo "psboot-asahi-bump already has this"; exit 0
+          fi
+          title="psboot-asahi ${NEW::7}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "$title" -- build/asahi/psboot-asahi.rev
+          git push -f origin HEAD:refs/heads/psboot-asahi-bump
+          body="build/asahi/psboot-asahi.rev to psboot-asahi $NEW, whose asahiboot:${NEW::12} has another m1n1 or U-Boot: $GITHUB_SERVER_URL/${GITHUB_REPOSITORY_OWNER}/psboot-asahi/compare/${OLD::12}...${NEW::12}
+          tests runs on this branch; the asahi images take it at their next build on main."
+          n="$(gh api "repos/$GITHUB_REPOSITORY/pulls?head=$GITHUB_REPOSITORY_OWNER:psboot-asahi-bump&state=open" --jq '.[0].number // empty')"
+          if [ -z "$n" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f head=psboot-asahi-bump -f base=main -f body="$body" --jq .html_url
+          else
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$n" -f title="$title" -f body="$body" --jq .html_url
+          fi
+          # Pushes and pull requests made with this token start no workflows; a dispatch does.
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/dispatches" -f ref=psboot-asahi-bump
