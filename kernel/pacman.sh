@@ -3,12 +3,12 @@
 # Usage: pacman.sh <rootfs> <out-dir>   Env: RELEASE (pkgrel is its part before the first ".", default: 0.local)
 set -euo pipefail
 
+# shellcheck source=kernel/package.sh
+. "$(dirname "$0")/package.sh"
 R="$(cd "$1" && pwd)"
 OUT="$(mkdir -p "$2" && cd "$2" && pwd)"
 
-KVER="$(ls "$R/usr/lib/modules")"
-[ "$(echo "$KVER" | wc -w)" -eq 1 ] || { echo "expected one kernel in $R/usr/lib/modules" >&2; exit 1; }
-[ -f "$R/usr/lib/modules/$KVER/vmlinuz" ] || { echo "no vmlinuz for $KVER" >&2; exit 1; }
+KVER="$(package_kver "$R")"
 # pkgver takes no "-": 7.3.5-ogc3.ps5 -> 7.3.5_ogc3.ps5, as Arch's own
 # kernels do (6.17.9.arch1).
 PKGVER="${KVER//-/_}"
@@ -16,12 +16,8 @@ PKGREL="${RELEASE:-0.local}"
 PKGREL="${PKGREL%%.*}"
 case "$PKGREL" in ''|*[!0-9]*) echo "pkgrel must be a number, got '$PKGREL'" >&2; exit 1 ;; esac
 
-# depmod writes these in the image build (kmod's pacman hook would too),
-# so the package does not ship them. Same list as rpm.sh.
 excludes=()
-for f in modules.alias modules.alias.bin modules.builtin.alias.bin modules.builtin.bin \
-    modules.dep modules.dep.bin modules.devname modules.softdep \
-    modules.symbols modules.symbols.bin modules.weakdep; do
+for f in "${DEPMOD_FILES[@]}"; do
     excludes+=(--exclude "usr/lib/modules/$KVER/$f")
 done
 

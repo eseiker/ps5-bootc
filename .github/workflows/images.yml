@@ -31,7 +31,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: Containerfile|build/*|kernel/pacman.sh|kernel/deb.sh|kernel/rpm.sh|kernel/kernel-image-ps5.spec|kernel/Containerfile.repack|.github/images.json|.github/workflows/images.yml
+      paths: Containerfile|build/*|kernel/pacman.sh|kernel/deb.sh|kernel/rpm.sh|kernel/package.sh|kernel/kernel-image-ps5.spec|kernel/Containerfile.repack|.github/images.json|.github/workflows/images.yml
 
   variants:
     needs: changes

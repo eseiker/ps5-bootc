@@ -3,11 +3,12 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=kernel/package.sh
+. "$HERE/package.sh"
 R="$(cd "$1" && pwd)"
 OUT="$(mkdir -p "$2" && cd "$2" && pwd)"
 
-KVER="$(ls "$R/usr/lib/modules")"
-[ "$(echo "$KVER" | wc -w)" -eq 1 ] || { echo "expected one kernel in $R/usr/lib/modules" >&2; exit 1; }
+KVER="$(package_kver "$R")"
 KVERSION="${KVER%%-*}"
 KRELEASE="${RPM_RELEASE:-0.local}"
 case "$KRELEASE" in *-*) echo "RPM_RELEASE must not contain '-'" >&2; exit 1 ;; esac
@@ -16,15 +17,7 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 M="/usr/lib/modules/$KVER"
 
-# depmod runs again in the image build.
-is_depmod_output() {
-    case "$(basename "$1")" in
-        modules.alias|modules.alias.bin|modules.builtin.alias.bin|modules.builtin.bin|\
-        modules.dep|modules.dep.bin|modules.devname|modules.softdep|\
-        modules.symbols|modules.symbols.bin|modules.weakdep) return 0 ;;
-    esac
-    return 1
-}
+is_depmod_output() { [[ " ${DEPMOD_FILES[*]} " == *" $(basename "$1") "* ]]; }
 
 {
     echo "%dir $M"
@@ -33,7 +26,6 @@ is_depmod_output() {
     done
     echo "%ghost $M/initramfs.img"
 } > "$T/core.list"
-grep -q "^$M/vmlinuz\$" "$T/core.list" || { echo "no $M/vmlinuz" >&2; exit 1; }
 
 (cd "$R" && find ".$M" -mindepth 1 \( -type f -o -type l \) | sed 's#^\.##' | sort) |
     while read -r f; do

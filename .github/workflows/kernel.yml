@@ -231,7 +231,7 @@ jobs:
           hash() { cat "$@" | sha256sum | cut -c1-8; }
           # shellcheck disable=SC2046 # one path per word
           sources="$(hash $(find kernel/asahi -type f | sort))"
-          inputs="$(hash $(find kernel/asahi kernel/rpm.sh kernel/kernel-asahi.spec kernel/Containerfile -type f | sort))"
+          inputs="$(hash $(find kernel/asahi kernel/rpm.sh kernel/package.sh kernel/kernel-asahi.spec kernel/Containerfile -type f | sort))"
           build="$IMAGE-build:$tag-$sources"
           echo "tag=${EXPERIMENT:-$tag-$inputs}" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
