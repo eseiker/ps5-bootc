@@ -58,9 +58,29 @@ jobs:
       - name: The crates
         run: cargo test --workspace --locked
 
+  pins:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Cargo.lock pins the psboot that its psboot-ps5 pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          lockrev() { sed -n "s|^source = \"git+https://github\.com/[^/]*/$1\(?[^#]*\)\{0,1\}#\([0-9a-f]*\)\"\$|\2|p" | sort -u; }
+          ps5="$(lockrev psboot-ps5 < Cargo.lock)"
+          here="$(lockrev psboot < Cargo.lock)"
+          there="$(gh api "repos/$GITHUB_REPOSITORY_OWNER/psboot-ps5/contents/Cargo.lock?ref=$ps5" \
+            -H "Accept: application/vnd.github.raw" | lockrev psboot)"
+          echo "psboot-ps5 $ps5: psboot $there; here: psboot $here"
+          if [ -z "$ps5" ] || [ -z "$here" ] || [ "$here" != "$there" ]; then
+            echo "::error::Cargo.lock pins psboot $here, psboot-ps5 $ps5 pins psboot $there"
+            exit 1
+          fi
+
   tests-ok:
     if: always()
-    needs: [changes, kernel-pin, disk, crates]
+    needs: [changes, kernel-pin, disk, crates, pins]
     runs-on: ubuntu-26.04
     steps:
       - env:
