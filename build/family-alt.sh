@@ -4,7 +4,7 @@
 
 install_kernel() {
     # The stock kernel, its module packages and whatever needs those by name.
-    # What needs any kernel keeps it: kernel-image-ps5 provides "kernel".
+    # What needs any kernel keeps it: kernel-image-$PLATFORM provides "kernel".
     local stock=() next
     next="$(rpm -q --whatprovides kernel --qf '%{NAME}\n' 2>/dev/null | sort -u || true)"
     while [ -n "$next" ]; do
@@ -17,7 +17,7 @@ install_kernel() {
     echo "removing: ${stock[*]:-nothing}"
     # --nodeps for what needs "kernel"; checked again below.
     [ ${#stock[@]} -eq 0 ] || rpm -e --nodeps "${stock[@]}"
-    rpm -i /ctx-kernel/alt/kernel-image-ps5-*.rpm
+    rpm -i "/ctx-kernel/alt/kernel-image-$PLATFORM-"*.rpm
     local needs
     needs="$(rpm -q --whatrequires kernel --qf '%{NAME}\n' 2>/dev/null | grep -v ' ' || true)"
     # shellcheck disable=SC2086 # package names
@@ -25,13 +25,13 @@ install_kernel() {
 
     local providers
     providers="$(rpm -q --whatprovides kernel --qf '%{NAME}\n' | sort -u)"
-    [ "$providers" = kernel-image-ps5 ] ||
+    [ "$providers" = "kernel-image-$PLATFORM" ] ||
         { echo "kernel is provided by: $providers" >&2; exit 1; }
     # Essential to apt: it will not remove it for another kernel without
     # --force-yes.
     grep -q '^Important:' /etc/apt/pkgpriorities ||
         { echo "no Important: in /etc/apt/pkgpriorities" >&2; exit 1; }
-    sed -i '/^Important:/a\  kernel-image-ps5' /etc/apt/pkgpriorities
+    sed -i "/^Important:/a\\  kernel-image-$PLATFORM" /etc/apt/pkgpriorities
     keep_dracut_drivers_we_have
 }
 
@@ -74,7 +74,7 @@ ensure_first_user_setup() {
     use_homed_firstboot wheel
 }
 
-kernel_files() { rpm -ql kernel-image-ps5; }
+kernel_files() { rpm -ql "kernel-image-$PLATFORM"; }
 
 clean_package_manager() {
     if command -v apt-get >/dev/null; then apt-get clean; fi

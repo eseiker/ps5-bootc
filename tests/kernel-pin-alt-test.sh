@@ -48,6 +48,7 @@ rpm -i "$W"/repo/x86_64/*.rpm
 mkdir -p /ctx-kernel/alt
 cp "$W"/ps5/*.rpm /ctx-kernel/alt/
 keep_dracut_drivers_we_have() { :; }
+PLATFORM=ps5
 # shellcheck source=build/family-alt.sh
 . "$ROOT/build/family-alt.sh"
 install_kernel >/dev/null

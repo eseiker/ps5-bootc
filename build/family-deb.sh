@@ -4,13 +4,13 @@
 export DEBIAN_FRONTEND=noninteractive
 
 install_kernel() {
-    # apt removes the stock kernel, which linux-ps5 conflicts with, in the
-    # same transaction. No lists needed: linux-ps5 depends on nothing.
-    apt-get install -y /ctx-kernel/deb/linux-ps5_*.deb
+    # apt removes the stock kernel, which linux-$PLATFORM conflicts with, in the
+    # same transaction. No lists needed: linux-$PLATFORM depends on nothing.
+    apt-get install -y "/ctx-kernel/deb/linux-${PLATFORM}_"*.deb
 
     local owners
     owners="$(dpkg-query -S /usr/lib/modules/*/vmlinuz 2>/dev/null | cut -d: -f1 | sort -u || true)"
-    [ "$owners" = linux-ps5 ] ||
+    [ "$owners" = "linux-$PLATFORM" ] ||
         { echo "kernel images are owned by: $owners" >&2; exit 1; }
     keep_dracut_drivers_we_have
 }
@@ -38,7 +38,7 @@ ensure_first_user_setup() {
     use_homed_firstboot sudo
 }
 
-kernel_files() { dpkg-query -L linux-ps5; }
+kernel_files() { dpkg-query -L "linux-$PLATFORM"; }
 
 clean_package_manager() {
     apt-get clean
