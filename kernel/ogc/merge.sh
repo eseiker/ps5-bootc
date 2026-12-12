@@ -8,7 +8,7 @@ L="$1"
 TAG="$2"
 OGC_REPO="${OGC_REPO:-https://github.com/OpenGamingCollective/linux.git}"
 
-g() { git -C "$L" -c user.name=ps5-bootc -c user.email=ps5-bootc@localhost "$@"; }
+g() { git -C "$L" -c user.name=psboot -c user.email=psboot@localhost "$@"; }
 
 base="$(g rev-parse HEAD)"
 g add -A

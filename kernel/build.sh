@@ -101,11 +101,11 @@ install -D -m 0755 -t "$W/rootfs/usr/bin" "$W/ps5boot/ps5-install" "$W/ps5boot/p
 # For `ps5boot load` before a reboot.
 install -D -m 0755 -t "$W/rootfs/usr/libexec/ps5" "$W/ps5boot/ps5boot"
 # The installer's runtime for `ps5-install method` (runtime/): ghcr.io/<owner>/ps5-install-runtime, the owner from
-# PS5_BOOTC_REPO=<owner>/<name> or Cargo.toml's repository; by PS5_BOOTC_RUNTIME_DIGEST=sha256:<hex>, its
+# GITHUB_REPOSITORY=<owner>/<name> or Cargo.toml's repository; by RUNTIME_DIGEST=sha256:<hex>, its
 # manifest's, when given, else :latest.
-repo="${PS5_BOOTC_REPO:-$(sed -n 's|^repository = "https://github.com/\(.*\)"$|\1|p' "$ROOT/Cargo.toml")}"
+repo="${GITHUB_REPOSITORY:-$(sed -n 's|^repository = "https://github.com/\(.*\)"$|\1|p' "$ROOT/Cargo.toml")}"
 runtime="ghcr.io/$(tr '[:upper:]' '[:lower:]' <<<"${repo%%/*}")/ps5-install-runtime"
-if [ -n "${PS5_BOOTC_RUNTIME_DIGEST:-}" ]; then runtime+="@$PS5_BOOTC_RUNTIME_DIGEST"; else runtime+=":latest"; fi
+if [ -n "${RUNTIME_DIGEST:-}" ]; then runtime+="@$RUNTIME_DIGEST"; else runtime+=":latest"; fi
 mkdir -p "$W/rootfs/usr/lib/ps5-install"
 echo "$runtime" > "$W/rootfs/usr/lib/ps5-install/runtime"
 
