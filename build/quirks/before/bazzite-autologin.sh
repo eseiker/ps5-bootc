@@ -7,5 +7,5 @@ if [ -e /usr/lib/systemd/system/bazzite-autologin.service ]; then
     PLASMA_SETUP_HIDDEN=1
     mkdir -p /usr/lib/systemd/system/bazzite-autologin.service.d
     printf '[Unit]\nAfter=initial-setup.service\n' \
-        > /usr/lib/systemd/system/bazzite-autologin.service.d/10-ps5-initial-setup.conf
+        > /usr/lib/systemd/system/bazzite-autologin.service.d/10-psboot-initial-setup.conf
 fi
