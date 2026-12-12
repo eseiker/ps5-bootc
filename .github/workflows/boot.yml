@@ -34,10 +34,8 @@ jobs:
     with:
       paths: runtime/*|crates/*|Cargo.toml|Cargo.lock|tests/bootc-test.sh|.github/workflows/boot.yml
 
-  # Tagged by its sources and base image. A pull request that changes neither
-  # tests with main's, built when main last changed them. Images name it by
-  # its manifest's digest, so a key's manifest is pushed once and stays.
-  # src-<its sources>: the newest build of them, which kernel.yml gives the images' ps5-install.
+  # Tagged by its sources and base image, and src-<its sources> for kernel.yml. Images name it by its manifest's
+  # digest, so a key's manifest is pushed once and stays.
   runtime:
     needs: changes
     if: >-
@@ -96,7 +94,7 @@ jobs:
             sudo podman export "$cid" | zstd -q -T0 -19 -o runtime.tar.zst
             sudo podman rm -f "$cid" >/dev/null
             ls -l runtime.tar.zst
-            # Root's login in a file of its own: skopeo, as the runner, cannot read one root wrote in the runner's place.
+            # Root's own auth file: skopeo, run as the runner, cannot read one root wrote.
             auth="REGISTRY_AUTH_FILE=$RUNNER_TEMP/root-auth.json"
             echo "$GITHUB_TOKEN" | sudo env "$auth" podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
             for t in $tags; do

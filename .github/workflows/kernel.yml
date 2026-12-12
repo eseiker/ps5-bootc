@@ -1,7 +1,7 @@
 name: kernel
 
-# Builds ps5-kernel(-ogc) and asahi-kernel when their inputs change; compiles only when the "sources" hashes
-# below change. ps5-linux-image is the commit in kernel/build.sh; daily runs pick up only a new Bazzite (OGC) kernel.
+# ps5-kernel(-ogc) and asahi-kernel, compiled only when their "sources" hashes change. Daily runs pick up a new
+# Bazzite (OGC) kernel.
 
 on:
   schedule:
@@ -102,9 +102,8 @@ jobs:
             echo "tag_ref=$ref" >> "$GITHUB_OUTPUT"
             files="$(grep -v '^kernel/ogc/' <<<"$files")"
           fi
-          # The image's installer takes the runtime boot.yml built from these sources, by its manifest's digest.
-          # boot.yml runs after this: until it has built them the installer takes the newest, and the run
-          # that finds them built is another build (the inputs differ by "pinned").
+          # The installer's runtime by digest once boot.yml (which runs after this) has built these sources; until
+          # then :latest, and "pinned" in the inputs makes the next run build again with the digest.
           # shellcheck disable=SC2046 # one path per word
           runtime="ghcr.io/$owner/ps5-install-runtime:src-$(cat $(find runtime crates Cargo.toml Cargo.lock -type f | sort) | sha256sum | cut -c1-12)"
           pinned=
