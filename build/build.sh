@@ -67,10 +67,12 @@ install_podman() { :; }
 # install_systemd_boot, ensure_first_user_setup, clean_package_manager.
 # shellcheck source=build/family-rpm.sh
 . "/ctx/family-$FAMILY.sh"
-# The platform's: platform_setup, after the kernel, which sets DRACUT_ARGS and INITRAMFS_FILES (what the
-# initramfs must have).
+# The platform's: PLATFORM_FAMILIES, the families its kernel is packaged for, and platform_setup, after the
+# kernel, which sets DRACUT_ARGS and INITRAMFS_FILES (what the initramfs must have).
 # shellcheck source=build/ps5/platform.sh
 . "/ctx/$PLATFORM/platform.sh"
+[[ " ${PLATFORM_FAMILIES[*]} " == *" $FAMILY "* ]] ||
+    { echo "no $PLATFORM kernel packages for $FAMILY bases" >&2; exit 1; }
 
 quirks before
 # ostree needs exactly one kernel in /usr/lib/modules.

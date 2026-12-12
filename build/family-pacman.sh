@@ -3,7 +3,7 @@
 # Sourced by build.sh.
 
 install_kernel() {
-    # One transaction swaps the kernels. linux-ps5 conflicts with every
+    # One transaction swaps the kernels. linux-$PLATFORM conflicts with every
     # Arch kernel, and --ask 4 answers pacman's "remove the conflicting
     # package?" with yes, the way ps5-linux-image installs it. It provides
     # "linux", so packages that only need a kernel stay.
@@ -12,7 +12,7 @@ install_kernel() {
     # Exactly one package owns a kernel image now, and it is ours.
     local owners
     owners="$(pacman -Qqo /usr/lib/modules/*/vmlinuz 2>/dev/null | sort -u || true)"
-    [ "$owners" = linux-ps5 ] ||
+    [ "$owners" = "linux-$PLATFORM" ] ||
         { echo "kernel images are owned by: $owners" >&2; exit 1; }
 }
 
@@ -86,7 +86,7 @@ ensure_first_user_setup() {
     use_homed_firstboot wheel
 }
 
-kernel_files() { pacman -Qlq linux-ps5; }
+kernel_files() { pacman -Qlq "linux-$PLATFORM"; }
 
 # bootcrew's image keeps neither the package cache nor the log.
 clean_package_manager() {

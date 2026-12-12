@@ -1,6 +1,9 @@
 # shellcheck shell=bash
 # The PS5's layer: psboot-ps5's helpers come with ps5-platform; ps5/rootfs has the units that use them.
 
+# shellcheck disable=SC2034 # read by build.sh
+PLATFORM_FAMILIES=(rpm deb pacman alt)
+
 platform_setup() {
     # Stage-1 puts the Pro's GPU firmware in the initramfs, which needs amdgpu.
     # shellcheck disable=SC2034 # read by build.sh
