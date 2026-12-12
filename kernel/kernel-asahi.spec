@@ -62,8 +62,6 @@ Conflicts:      kernel-16k-core
 Conflicts:      kernel-uki-virt
 # Would make akmods/dkms build for another kernel.
 Conflicts:      kernel-devel
-# Writes m1n1 and U-Boot over psboot's on the ESP.
-Conflicts:      update-m1n1
 
 %description -n asahi-platform
 Keeps the Apple Silicon kernel as the only kernel in the package database.
