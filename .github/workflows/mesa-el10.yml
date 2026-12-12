@@ -1,0 +1,29 @@
+# TEMP: test build of CentOS Stream 10 mesa with the Asahi driver (Hyperscale).
+name: mesa-el10
+on:
+  push:
+    branches: [claude/project-thread-mdzhh8]
+    paths: [.github/workflows/mesa-el10.yml, mesa/**]
+jobs:
+  build:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Build
+        run: |
+          docker run --rm -v "$PWD/mesa:/patch" -v "$PWD/out:/out" quay.io/centos/centos:stream10 bash -euxc '
+            dnf -y install git rpm-build rpmdevtools dnf-plugins-core rpmautospec-rpm-macros
+            dnf config-manager --set-enabled crb
+            git clone -b c10s https://gitlab.com/redhat/centos-stream/rpms/mesa.git /m
+            cd /m
+            git checkout 39face81bdd61c7628d8f579386e100de47a305d
+            git apply /patch/asahi.patch
+            spectool -g mesa.spec
+            dnf -y builddep mesa.spec
+            rpmbuild -bb --define "_sourcedir /m" --define "_rpmdir /out" mesa.spec
+            rpm -qlp /out/aarch64/mesa-dri-drivers-*.rpm /out/aarch64/mesa-vulkan-drivers-*.rpm | grep -i asahi'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mesa-el10-asahi
+          path: out/aarch64/*.rpm

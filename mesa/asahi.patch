@@ -1,0 +1,16 @@
+diff --git a/mesa.spec b/mesa.spec
+index 1b8f602..3bc5a0e 100644
+--- a/mesa.spec
++++ b/mesa.spec
+@@ -37,6 +37,11 @@
+ %endif
+ %endif
+ 
++# Hyperscale: Apple Silicon (Asahi) GPU on EL too.
++%ifarch aarch64
++%global with_asahi     1
++%endif
++
+ %ifarch aarch64 x86_64 %{ix86}
+ %if !0%{?rhel}
+ %global with_asahi     1
