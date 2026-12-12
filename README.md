@@ -1,7 +1,7 @@
 # images
 
 OS images for psboot. For now: bootc images for the PlayStation 5, built on Bazzite, Aurora, Bluefin and
-Bluefin LTS (and their -dx images), BlueBuild's Fedora base images, Arch
+Bluefin LTS (and their -dx images), AlmaLinux (bootc and Atomic Desktop), BlueBuild's Fedora base images, Arch
 (bootcrew), Debian (DaemonCores) and ALT Atomic, with the
 [ps5-linux-patches](https://github.com/ps5-linux/ps5-linux-patches) kernel
 (on Bazzite's [OGC kernel](https://github.com/OpenGamingCollective/linux)
@@ -255,8 +255,8 @@ Untested on real hardware.
 
 ## Apple Silicon
 
-The `asahi` entries of [`.github/images.json`](.github/images.json) (Bluefin LTS and its -dx image, BlueBuild's
-Fedora Silverblue and Kinoite) are built for arm64 as `ghcr.io/<owner>/asahi-<name>`, for Macs that boot
+The `asahi` entries of [`.github/images.json`](.github/images.json) (Bluefin LTS and its -dx image, AlmaLinux
+bootc and Atomic Desktop, BlueBuild's Fedora base images) are built for arm64 as `ghcr.io/<owner>/asahi-<name>`, for Macs that boot
 [psboot-asahi](https://github.com/psboot-dev/psboot-asahi): psboot kexecs the image's kernel. That kernel
 (`kernel/asahi/`, `kernel-asahi*` and `asahi-platform` RPMs in `ghcr.io/<owner>/asahi-kernel`) is
 [Asahi Linux's](https://github.com/AsahiLinux/linux) at the tag in `kernel/asahi/build.sh`, with the 16K config of
@@ -296,6 +296,7 @@ sudo podman build --build-arg PLATFORM=asahi --build-arg BASE_IMAGE=ghcr.io/ublu
 
 - Only tested on a PS5 Slim.
 - Apple Silicon: untested, no disk image or installer yet.
+- AlmaLinux: untested on hardware.
 - bootcrew's Debian and Ubuntu (no dpkg database, composefs backend, no
   `--bootloader=none`).
 - Checking image signatures: CI signs the images (cosign, keyless), but
@@ -320,7 +321,7 @@ This repository only packages other people's work:
 - [Asahi Linux](https://asahilinux.org/) and [Fedora Asahi Remix](https://fedora-asahi-remix.org/): the
   Apple Silicon kernel, its config and the Mac userspace.
 - [Universal Blue](https://universal-blue.org/), [Fedora](https://fedoraproject.org/),
-  CentOS, [bootcrew](https://github.com/bootcrew/mono),
+  CentOS, [AlmaLinux](https://almalinux.org/), [bootcrew](https://github.com/bootcrew/mono),
   [DaemonCores](https://github.com/DaemonCores), [ALT Atomic](https://alt-atomic.org/),
   [bootc](https://github.com/bootc-dev/bootc),
   [Open Gaming Collective](https://github.com/OpenGamingCollective),

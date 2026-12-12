@@ -2,12 +2,12 @@
 # Apple Silicon Macs: what Fedora Asahi Remix adds for the hardware, from the base's repositories (EL: EPEL and
 # CentOS Hyperscale's Asahi repository). No update-m1n1 (asahi-platform conflicts with it): the ESP has psboot's.
 
-# CentOS Hyperscale SIG's Asahi packages for EL10, for the build only.
+# CentOS Hyperscale SIG's Asahi packages for EL (CentOS Stream, AlmaLinux), for the build only.
 el_asahi_repo() {
-    cat > /etc/yum.repos.d/hyperscale-asahi.repo <<'EOF'
+    cat > /etc/yum.repos.d/hyperscale-asahi.repo <<EOF
 [hyperscale-asahi]
 name=CentOS Hyperscale Asahi
-baseurl=https://mirror.stream.centos.org/SIGs/$releasever-stream/hyperscale/$basearch/packages-asahi/
+baseurl=https://mirror.stream.centos.org/SIGs/${VERSION_ID%%.*}-stream/hyperscale/\$basearch/packages-asahi/
 gpgcheck=1
 gpgkey=https://www.centos.org/keys/RPM-GPG-KEY-CentOS-SIG-HyperScale
 includepkgs=asahi-scripts dracut-asahi linux-firmware-vendor asahi-battery
