@@ -76,12 +76,17 @@ pub fn deploy(i: &Install) -> Res {
     args.extend(i.fs.kargs.iter().flat_map(|k| ["--karg", k]));
     args.extend(i.args.iter().map(String::as_str));
     args.push(TARGET);
-    live("bootc", &args)
+    // An SELinux host where bootc still cannot enter install_t: permissive while it installs.
+    live_env("bootc", &args, &[("BOOTC_SETENFORCE0_FALLBACK", "1")])
 }
 
 /// Runs cmd with its output going straight to ours, which ps5-install logs as it comes.
 pub fn live(cmd: &str, args: &[&str]) -> Res {
-    match Command::new(cmd).args(args).status() {
+    live_env(cmd, args, &[])
+}
+
+fn live_env(cmd: &str, args: &[&str], env: &[(&str, &str)]) -> Res {
+    match Command::new(cmd).args(args).envs(env.iter().copied()).status() {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => Err(format!("{cmd} {} failed ({s})", args.join(" "))),
         Err(e) => Err(format!("{cmd}: {e}")),

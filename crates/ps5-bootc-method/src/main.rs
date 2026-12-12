@@ -91,12 +91,8 @@ impl Args {
 }
 
 fn main() {
-    // bootctl checks the ESP's partition type with libblkid, which cannot read the M.2 SSD's table. An SELinux
-    // host where bootc still cannot enter install_t: permissive while it installs.
-    unsafe {
-        std::env::set_var("SYSTEMD_RELAX_ESP_CHECKS", "1");
-        std::env::set_var("BOOTC_SETENFORCE0_FALLBACK", "1");
-    }
+    // bootctl checks the ESP's partition type with libblkid, which cannot read the M.2 SSD's table.
+    unsafe { std::env::set_var("SYSTEMD_RELAX_ESP_CHECKS", "1") };
     let a = Args::parse(std::env::args().skip(1)).unwrap_or_else(|e| usage_error(&e));
     if a.has("-h") || a.has("--help") {
         println!("{USAGE}");
