@@ -20,9 +20,10 @@ jobs:
             git checkout 39face81bdd61c7628d8f579386e100de47a305d
             git apply /patch/asahi.patch
             sed -i "s/%autorelease/1%{?dist}/; s/^%autochangelog//" mesa.spec
+            echo "%_sourcedir /m" > ~/.rpmmacros
             spectool -g mesa.spec
             dnf -y builddep mesa.spec
-            rpmbuild -bb --define "_sourcedir /m" --define "_rpmdir /out" mesa.spec
+            rpmbuild -bb --define "_rpmdir /out" mesa.spec
             rpm -qlp /out/aarch64/mesa-dri-drivers-*.rpm /out/aarch64/mesa-vulkan-drivers-*.rpm | grep -i asahi'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
