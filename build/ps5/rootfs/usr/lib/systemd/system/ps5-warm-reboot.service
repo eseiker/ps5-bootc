@@ -3,7 +3,8 @@
 Description=Load PS5 stage-1 for warm reboot
 DefaultDependencies=no
 WantsMountsFor=/boot/efi /boot /sysroot
-After=local-fs.target
+# Stopped before psboot's saver of the EFI variables, which then writes them as `ps5boot load` left them.
+After=local-fs.target psboot-efivars.service
 # Stopped after them: the next deployment's entry is there then, to get its tries.
 Before=shutdown.target ostree-finalize-staged.service bootc-finalize-staged.service
 Conflicts=shutdown.target
