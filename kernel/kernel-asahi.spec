@@ -85,5 +85,5 @@ echo asahi-platform > %{buildroot}/etc/dnf/protected.d/asahi-platform.conf
 
 %files modules -f %{modules_list}
 
-%files -n asahi-platform -f %{platform_list}
+%files -n asahi-platform
 %config(noreplace) /etc/dnf/protected.d/asahi-platform.conf
