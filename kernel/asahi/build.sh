@@ -8,8 +8,7 @@ KDIR="$(dirname "$HERE")"
 ROOT="$(dirname "$KDIR")"
 W="$(mkdir -p "${1:-$ROOT/work/asahi-kernel}" && cd "${1:-$ROOT/work/asahi-kernel}" && pwd)"
 
-# kernel.yml reads both from these lines.
-LINUX_TAG="${LINUX_TAG:-asahi-7.3.8-1}"
+read -r LINUX_TAG LINUX_COMMIT < "$HERE/linux.rev"
 # fedora-asahi-7.3.4: the redhat/configs of Fedora Asahi Remix's kernel.
 CONFIG_REF="${CONFIG_REF:-377f45eb19d66cbd74e9e56a6f0aee0294677d9a}"
 LINUX_REPO="${LINUX_REPO:-https://github.com/AsahiLinux/linux.git}"
@@ -22,6 +21,7 @@ if [ -z "${STAGING:-}" ]; then
     echo "=== linux $LINUX_TAG ==="
     rm -rf "$W/linux"
     git clone -q --depth 1 --branch "$LINUX_TAG" "$LINUX_REPO" "$W/linux"
+    [ "$(git -C "$W/linux" rev-parse HEAD)" = "$LINUX_COMMIT" ] || { echo "$LINUX_REPO $LINUX_TAG is not $LINUX_COMMIT" >&2; exit 1; }
 
     echo "=== config from kernel-asahi $CONFIG_REF ==="
     rm -rf "$W/configs"
