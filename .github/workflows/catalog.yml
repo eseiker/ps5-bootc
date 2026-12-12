@@ -9,6 +9,11 @@ on:
     paths: [".github/images.json", ".github/workflows/catalog.yml"]
   pull_request:
     paths: [".github/images.json", ".github/workflows/catalog.yml"]
+  # After boot may have built a new runtime.
+  workflow_run:
+    workflows: [boot]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -20,16 +25,33 @@ concurrency:
 
 jobs:
   build:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request')
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: catalog.json
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
+          image="ghcr.io/$owner/ps5-install-runtime"
+          # The runtime by its manifest's digest: the build of these sources (as kernel.yml takes it), else the newest.
+          # shellcheck disable=SC2046 # one path per word
+          src="src-$(cat $(find runtime crates Cargo.toml Cargo.lock -type f | sort) | sha256sum | cut -c1-12)"
+          runtime=
+          for t in "$src" latest; do
+            if skopeo inspect --raw "docker://$image:$t" > runtime.json 2>/dev/null; then
+              runtime="$image@sha256:$(sha256sum < runtime.json | cut -d' ' -f1)"
+              break
+            fi
+          done
+          [ -n "$runtime" ] || echo "::warning::no $image yet: the catalog names no runtime"
           mkdir site
           cp .github/images.json site/images.json
-          jq --arg owner "$owner" --arg runtime "ghcr.io/$owner/ps5-install-runtime:latest" \
-            'with_entries(.key as $k | .value |= {prefix: "ghcr.io/\($owner)/\($k)-"} + .) | .ps5.runtime = $runtime' \
+          jq --arg owner "$owner" --arg runtime "$runtime" \
+            'with_entries(.key as $k | .value |= {prefix: "ghcr.io/\($owner)/\($k)-"} + .)
+             | if $runtime != "" then .ps5.runtime = $runtime else . end' \
             .github/images.json > site/catalog.json
           cat site/catalog.json
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
@@ -41,6 +63,7 @@ jobs:
     needs: build
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       pages: write
       id-token: write
