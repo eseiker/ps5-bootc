@@ -63,8 +63,8 @@ the boot from counting as good. Nothing reboots on its own. An image ships
 psboot in `/usr/lib/ps5boot/`, and `psboot-update.service` puts it on the
 USB drive's FAT or the M.2 SSD's ESP at every boot when it is newer than the
 one there, never older (`psbootctl update`, as systemd-boot-update.service
-does). Linux cannot write `/data`: a stage-1 started from there boots the ESP's
-UKI instead when it is newer (`psboot.ps5.chain=0`: never).
+does). Linux cannot write `/data`: the payload keeps the boot files there at
+the newest.
 
 The FAT is mounted at `/boot/efi`. Without `cmdline.txt` the payload starts
 Linux with `console=tty0 idle=halt preempt=full`, without
@@ -195,10 +195,8 @@ Then in the `psboot` payload, Install Linux → M.2 SSD → "Keep the Linux
 on the M.2 SSD" puts the boot files from psboot-ps5's `ghcr.io/<owner>/ps5boot` into
 `/data/ps5-linux/` (Advanced → "Folder without a USB drive" picks another
 under `/data`), where the loader looks when no USB drive has them, and the
-USB drive can come out. Linux cannot update those files: stage-1 started
-from them boots the newer one on the SSD's ESP instead (a few seconds more,
-until the payload puts new boot files in `/data`). `psboot.ps5.chain=0` in
-`cmdline.txt` keeps the one in `/data`, such as a test build.
+USB drive can come out. Linux cannot update those files: the payload does,
+when it starts and the registry has newer ones.
 
 An install converts in place with `sudo ps5-install method convert --target
 m2|usb [--filesystem FS] [--backend BACKEND] [IMAGE]`: the M.2 SSD's from the
