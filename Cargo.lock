@@ -339,7 +339,7 @@ dependencies = [
 [[package]]
 name = "ps5-install"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot-ps5#11a7c08147ab6b01955dbf3bef00a2080a4b5748"
+source = "git+https://github.com/psboot-dev/psboot-ps5#6bf6cb384b44fd9512f47397461fc6f060e7ae4f"
 dependencies = [
  "libc",
  "ps5-platform",
@@ -353,7 +353,7 @@ dependencies = [
 [[package]]
 name = "ps5-platform"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot-ps5#11a7c08147ab6b01955dbf3bef00a2080a4b5748"
+source = "git+https://github.com/psboot-dev/psboot-ps5#6bf6cb384b44fd9512f47397461fc6f060e7ae4f"
 dependencies = [
  "psboot-blk",
 ]
@@ -361,7 +361,7 @@ dependencies = [
 [[package]]
 name = "ps5-registry"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot-ps5#11a7c08147ab6b01955dbf3bef00a2080a4b5748"
+source = "git+https://github.com/psboot-dev/psboot-ps5#6bf6cb384b44fd9512f47397461fc6f060e7ae4f"
 dependencies = [
  "ps5-platform",
  "ruzstd",
@@ -373,22 +373,22 @@ dependencies = [
 [[package]]
 name = "psboot-blk"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#13af82fbde2ff3fd95613f01a91c146021c2799d"
+source = "git+https://github.com/psboot-dev/psboot#1aba28e07f55a7e2615f6c244ad7890c6688e487"
 
 [[package]]
 name = "psboot-bootcfg"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#13af82fbde2ff3fd95613f01a91c146021c2799d"
+source = "git+https://github.com/psboot-dev/psboot#1aba28e07f55a7e2615f6c244ad7890c6688e487"
 
 [[package]]
 name = "psboot-chain"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#13af82fbde2ff3fd95613f01a91c146021c2799d"
+source = "git+https://github.com/psboot-dev/psboot#1aba28e07f55a7e2615f6c244ad7890c6688e487"
 
 [[package]]
 name = "psboot-core"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#13af82fbde2ff3fd95613f01a91c146021c2799d"
+source = "git+https://github.com/psboot-dev/psboot#1aba28e07f55a7e2615f6c244ad7890c6688e487"
 dependencies = [
  "flate2",
  "libc",
@@ -403,7 +403,7 @@ dependencies = [
 [[package]]
 name = "psboot-net"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#13af82fbde2ff3fd95613f01a91c146021c2799d"
+source = "git+https://github.com/psboot-dev/psboot#1aba28e07f55a7e2615f6c244ad7890c6688e487"
 dependencies = [
  "libc",
  "psboot-url",
@@ -412,7 +412,7 @@ dependencies = [
 [[package]]
 name = "psboot-url"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#13af82fbde2ff3fd95613f01a91c146021c2799d"
+source = "git+https://github.com/psboot-dev/psboot#1aba28e07f55a7e2615f6c244ad7890c6688e487"
 
 [[package]]
 name = "quote"
