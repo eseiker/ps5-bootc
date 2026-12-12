@@ -1,8 +1,9 @@
 #!/bin/bash
-# Turns a bootc base image into a PS5 image, changing as little as possible.
+# Turns a bootc base image into one for PLATFORM (build/<platform>/platform.sh), changing as little as possible.
 set -xeuo pipefail
 
 FAMILY="$(/ctx/family.sh)"
+PLATFORM="${PLATFORM:-ps5}"
 
 # For bases with no first-boot setup of their own: systemd-homed asks for the
 # first user on the console, before getty and the display manager start.
@@ -25,11 +26,11 @@ use_homed_firstboot() {
         { echo "no nss-systemd for passwd in /etc/nsswitch.conf" >&2; exit 1; }
     getent group "$1" >/dev/null || { echo "no group $1" >&2; exit 1; }
 }
-# Some bases' dracut config adds VM display drivers the PS5 kernel does not
+# Some bases' dracut config adds VM display drivers the platform's kernel does not
 # build (debian-bootc), and dracut fails on a missing add_drivers module.
 keep_dracut_drivers_we_have() {
     local kver m drivers keep=''
-    kver="$(ps5_kver)"
+    kver="$(kver)"
     mapfile -t drivers < <(sed -n 's/^[[:space:]]*add_drivers+=[[:space:]]*"\(.*\)"/\1/p' \
         /usr/lib/dracut/dracut.conf.d/*.conf /etc/dracut.conf.d/*.conf 2>/dev/null | grep -o '[^[:space:]]\+')
     for m in "${drivers[@]}"; do
@@ -44,12 +45,12 @@ keep_dracut_drivers_we_have() {
     echo "add_drivers=\"$keep \"" > /usr/lib/dracut/dracut.conf.d/99-ps5-drivers.conf
 }
 
-ps5_kver() {
-    ps5_kernel_files | sed -n 's#^/usr/lib/modules/\([^/]*\)/vmlinuz$#\1#p'
+kver() {
+    kernel_files | sed -n 's#^/usr/lib/modules/\([^/]*\)/vmlinuz$#\1#p'
 }
 
 # Fixes for one base, each a no-op where what it fixes is missing: before
-# the PS5 layer or after it.
+# the platform's layer or after it.
 quirks() {
     local q
     for q in "/ctx/quirks/$1"/*.sh; do
@@ -62,69 +63,39 @@ quirks() {
 # Families whose bases can lack podman override this.
 install_podman() { :; }
 
-# The family interface: install_ps5_kernel, ps5_kernel_files,
+# The family interface: install_kernel, kernel_files,
 # install_systemd_boot, ensure_first_user_setup, clean_package_manager.
 # shellcheck source=build/family-rpm.sh
 . "/ctx/family-$FAMILY.sh"
+# The platform's: platform_setup, after the kernel, which sets DRACUT_ARGS and INITRAMFS_FILES (what the
+# initramfs must have).
+# shellcheck source=build/ps5/platform.sh
+. "/ctx/$PLATFORM/platform.sh"
 
 quirks before
 # ostree needs exactly one kernel in /usr/lib/modules.
-install_ps5_kernel
+install_kernel
 install_systemd_boot
 ensure_first_user_setup
 # Disk images come from this image's own `bootc install`, which runs podman.
 command -v podman >/dev/null || install_podman
 command -v podman >/dev/null || { echo "no podman: bootc install would fail" >&2; exit 1; }
-KVER="$(ps5_kver)"
+KVER="$(kver)"
 [ -n "$KVER" ] && [ -f "/usr/lib/modules/$KVER/vmlinuz" ]
 for d in /usr/lib/modules/*; do
     [ "$(basename "$d")" = "$KVER" ] || rm -rf "$d"
 done
 [ "$(ls /usr/lib/modules)" = "$KVER" ]
 
-# The PS5 amdgpu patches write into the firmware buffer, read-only when
-# decompressed from .xz or .zst (Arch). Blobs are linked, so decompress all,
-# then swap.
-if cd /usr/lib/firmware/amdgpu 2>/dev/null; then
-    for f in cyan_skillfish*.xz cyan_skillfish*.zst; do
-        [ -e "$f" ] || continue
-        case "$f" in
-            *.xz) xz -dc "$(readlink -f "$f")" > "${f%.*}.new" ;;
-            *) zstd -q -dc "$(readlink -f "$f")" > "${f%.*}.new" ;;
-        esac
-    done
-    for f in cyan_skillfish*.xz cyan_skillfish*.zst; do
-        [ -e "${f%.*}.new" ] || continue
-        rm -f "$f"
-        mv "${f%.*}.new" "${f%.*}"
-    done
-    cd /
-fi
+platform_setup
 
-[ -f /usr/lib/systemd/system/ps5-stage-firmware.service ] ||
-    { echo "no ps5-stage-firmware.service" >&2; exit 1; }
-[ -x /usr/libexec/ps5/ps5-bt-sync ] || { echo "no /usr/libexec/ps5/ps5-bt-sync" >&2; exit 1; }
-for c in findmnt lsblk blkid sfdisk partx resize2fs; do
-    command -v "$c" >/dev/null || { echo "ps5-grow-root needs $c" >&2; exit 1; }
-done
-cp -RP /ctx/rootfs/. /
-# The ESP's mount point (stage-1's systemd.mount-extra=). ostree mounts the root's /boot over it;
+# The ESP's mount point. ostree mounts the root's /boot over it;
 # composefs images lose it with the rest of /boot and mount the ESP on /boot.
 mkdir -p /boot/efi
 for u in system/bootloader-update system/greenboot-healthcheck \
     system/greenboot-set-rollback-trigger user/grub-boot-success; do
     [ -f "/usr/lib/systemd/$u.service" ] || continue
-    install -D -m 0644 /ctx/no-grub.conf "/usr/lib/systemd/$u.service.d/10-ps5.conf"
-done
-
-[ -x /usr/libexec/ps5/ps5boot ] || { echo "no /usr/libexec/ps5/ps5boot" >&2; exit 1; }
-command -v ps5-install >/dev/null || { echo "no ps5-install" >&2; exit 1; }
-# psboot-ps5's psboot, which psboot-update.service keeps on the boot partition.
-for f in /usr/lib/ps5boot/psboot.efi /usr/lib/ps5boot/uboot-shim /usr/bin/psbootctl /usr/lib/ps5-install/runtime; do
-    [ -s "$f" ] || { echo "no $f" >&2; exit 1; }
-done
-for c in e2fsck tune2fs resize2fs mount umount; do
-    command -v "$c" >/dev/null || { echo "ps5-install needs $c" >&2; exit 1; }
+    install -D -m 0644 /ctx/no-grub.conf "/usr/lib/systemd/$u.service.d/10-psboot.conf"
 done
 
 # dracut silently skips the dangling /root link (/var/roothome).
@@ -135,17 +106,15 @@ if [ -L /root ] && [ ! -e /root ]; then
     mkdir -p "$(readlink -f /root)"
     made_roothome="$(readlink -f /root)"
 fi
-# BlueBuild's bases lack ostree. Stage-1 puts the Pro's GPU firmware in here.
-# bootc's own module mounts a composefs backend's root; it is opt-in.
+# BlueBuild's bases lack ostree. bootc's own module mounts a composefs backend's root; it is opt-in.
 bootc_module=
 [ -d /usr/lib/dracut/modules.d/51bootc ] && bootc_module="--add bootc"
 # shellcheck disable=SC2086 # empty or two words
 DRACUT_NO_XATTR=1 dracut --no-hostonly --reproducible --force --add ostree $bootc_module \
-    --add-drivers amdgpu --kver "$KVER" "$INITRAMFS"
+    "${DRACUT_ARGS[@]}" --kver "$KVER" "$INITRAMFS"
 [ -n "$made_roothome" ] && rmdir "$made_roothome"
 lsinitrd "$INITRAMFS" > /tmp/initramfs.list
-for f in usr/lib/systemd/systemd usr/lib/ostree/ostree-prepare-root \
-    "usr/lib/modules/$KVER/kernel/drivers/gpu/drm/amd/amdgpu/amdgpu.ko.*"; do
+for f in usr/lib/systemd/systemd usr/lib/ostree/ostree-prepare-root "${INITRAMFS_FILES[@]}"; do
     grep -q " $f\$" /tmp/initramfs.list ||
         { echo "initramfs for $KVER lacks $f" >&2; exit 1; }
 done

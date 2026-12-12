@@ -1,12 +1,12 @@
 # images
 
 OS images for psboot. For now: bootc images for the PlayStation 5, built on Bazzite, Aurora, Bluefin and
-Bluefin LTS (and their -dx images), BlueBuild's Fedora base images, Arch
+Bluefin LTS (and their -dx images), AlmaLinux (bootc and Atomic Desktop), BlueBuild's Fedora base images, Arch
 (bootcrew), Debian (DaemonCores) and ALT Atomic, with the
 [ps5-linux-patches](https://github.com/ps5-linux/ps5-linux-patches) kernel
 (on Bazzite's [OGC kernel](https://github.com/OpenGamingCollective/linux)
-for the Bazzite images). `bootc upgrade` and `bootc rollback` work as on
-any bootc system.
+for the Bazzite images), and for Apple Silicon Macs ([below](#apple-silicon)). `bootc upgrade` and
+`bootc rollback` work as on any bootc system.
 
 ## How it boots
 
@@ -92,7 +92,7 @@ Linux with `console=tty0 idle=halt preempt=full`, without
 - `psboot.ui=text`: the menu as text on the console.
 - `psboot.shell` opens a shell in stage-1 (serial console only).
 - Any other argument is added to the deployment's, for one start. Lasting
-  ones belong in `build/rootfs/usr/lib/bootc/kargs.d/10-ps5.toml`.
+  ones belong in `build/ps5/rootfs/usr/lib/bootc/kargs.d/10-ps5.toml`.
 - The kernel's CPU mitigations are on; for games, `mitigations=off` here
   turns them off (or `sudo rpm-ostree kargs --append=mitigations=off`).
 
@@ -253,6 +253,21 @@ in front of the deployment's initramfs and keeps a copy in
 `/var/lib/ps5boot/firmware/`. Check with `sudo dmesg | grep "PS5 Pro"`.
 Untested on real hardware.
 
+## Apple Silicon
+
+The `asahi` entries of [`.github/images.json`](.github/images.json) (Bluefin LTS and its -dx image, AlmaLinux
+bootc and Atomic Desktop, BlueBuild's Fedora base images) are built for arm64 as `ghcr.io/<owner>/asahi-<name>`, for Macs that boot
+[psboot-asahi](https://github.com/psboot-dev/psboot-asahi): psboot kexecs the image's kernel. That kernel
+(`kernel/asahi/`, `kernel-asahi*` and `asahi-platform` RPMs in `ghcr.io/<owner>/asahi-kernel`) is
+[Asahi Linux's](https://github.com/AsahiLinux/linux) at the tag in `kernel/asahi/build.sh`, with the 16K config of
+[Fedora Asahi Remix's kernel](https://gitlab.com/fedora-asahi/kernel-asahi). The images add Asahi's userspace
+from the base's repositories (EL: EPEL and CentOS Hyperscale's Asahi repository): `dracut-asahi` (the
+firmware the Asahi installer put on the ESP), `speakersafetyd`, `asahi-audio`, `tiny-dfr`. Not
+`update-m1n1`: psboot-asahi keeps its own m1n1 and U-Boot on the ESP.
+
+These images are unofficial: they are not made, supported or endorsed by Asahi Linux, Fedora Asahi Remix or
+Universal Blue. Report problems here, not to them.
+
 ## Build locally
 
 On x86_64 Linux with root podman:
@@ -269,9 +284,19 @@ On arm64 with rosetta, image builds work with `--build-arg LINT=0`; disks
 don't (`bootc install` fails there), so build them in CI (`disk`
 workflow).
 
+An Apple Silicon image, on arm64 Linux:
+
+```sh
+sudo bash kernel/asahi/build.sh
+sudo podman build --build-arg PLATFORM=asahi --build-arg BASE_IMAGE=ghcr.io/ublue-os/bluefin:lts \
+    --build-arg KERNEL_IMAGE=localhost/asahi-kernel:latest -t asahi-bluefin-lts .
+```
+
 ## Not done yet
 
 - Only tested on a PS5 Slim.
+- Apple Silicon: untested, no disk image or installer yet.
+- AlmaLinux: untested on hardware.
 - bootcrew's Debian and Ubuntu (no dpkg database, composefs backend, no
   `--bootloader=none`).
 - Checking image signatures: CI signs the images (cosign, keyless), but
@@ -293,8 +318,10 @@ This repository only packages other people's work:
 - [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager) and
   [ps5-payloads-mirror](https://github.com/itsPLK/ps5-payloads-mirror) by
   itsPLK.
+- [Asahi Linux](https://asahilinux.org/) and [Fedora Asahi Remix](https://fedora-asahi-remix.org/): the
+  Apple Silicon kernel, its config and the Mac userspace.
 - [Universal Blue](https://universal-blue.org/), [Fedora](https://fedoraproject.org/),
-  CentOS, [bootcrew](https://github.com/bootcrew/mono),
+  CentOS, [AlmaLinux](https://almalinux.org/), [bootcrew](https://github.com/bootcrew/mono),
   [DaemonCores](https://github.com/DaemonCores), [ALT Atomic](https://alt-atomic.org/),
   [bootc](https://github.com/bootc-dev/bootc),
   [Open Gaming Collective](https://github.com/OpenGamingCollective),
@@ -312,10 +339,13 @@ the licenses of what is in it:
 | `ps5-kernel*` images, `kernel-ps5*` RPMs | GPL-2.0-only |
 | `ps5-platform` RPM (helpers, psboot, installer: from psboot-ps5) | helpers: none stated upstream; GPL-2.0, GPL-3.0, MIT, Apache-2.0, BSD, OFL-1.1 (Inter) and others; linux-firmware's |
 | `ps5-*` bootc images | the base image's, plus the above |
+| `asahi-kernel` image, `kernel-asahi*` RPMs | GPL-2.0-only |
+| `asahi-*` bootc images | the base image's, plus the above |
 
 The kernel source is this repository plus the
 upstream commit in the image label `dev.psboot.images.patches-ref` (and
-`dev.psboot.images.ogc-tag`); Alpine packages come from Alpine's aports.
+`dev.psboot.images.ogc-tag`; for `asahi-kernel`, `dev.psboot.images.linux-tag`
+and `dev.psboot.images.config-ref`); Alpine packages come from Alpine's aports.
 
 ## Disclaimer
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: rpm.sh <rootfs> <out-dir>   Env: SPEC (default: kernel-ps5.spec)
+# Usage: rpm.sh <rootfs> <out-dir>   Env: SPEC (default: kernel-ps5.spec), TARGET (default: x86_64)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -58,7 +58,7 @@ done
 bad="$(sed -E 's/^(%dir|%ghost|%config\(noreplace\)) //' "$T"/*.list | grep '[][*?%{}]' || true)"
 [ -z "$bad" ] || { echo "file names with glob or macro characters:" >&2; echo "$bad" >&2; exit 1; }
 
-rpmbuild -bb --target x86_64 \
+rpmbuild -bb --target "${TARGET:-x86_64}" \
     --define "_topdir $T/rpmbuild" \
     --define "rootfs $R" \
     --define "kver $KVER" \

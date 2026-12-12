@@ -2,7 +2,7 @@
 # Arch Linux bootc images (bootcrew's arch-bootc and images built on it).
 # Sourced by build.sh.
 
-install_ps5_kernel() {
+install_kernel() {
     # One transaction swaps the kernels. linux-ps5 conflicts with every
     # Arch kernel, and --ask 4 answers pacman's "remove the conflicting
     # package?" with yes, the way ps5-linux-image installs it. It provides
@@ -86,7 +86,7 @@ ensure_first_user_setup() {
     use_homed_firstboot wheel
 }
 
-ps5_kernel_files() { pacman -Qlq linux-ps5; }
+kernel_files() { pacman -Qlq linux-ps5; }
 
 # bootcrew's image keeps neither the package cache nor the log.
 clean_package_manager() {

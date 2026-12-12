@@ -13,9 +13,29 @@
       { "name": "bluefin-dx",         "base": "ghcr.io/ublue-os/bluefin-dx:stable" },
       { "name": "bluefin-lts",        "base": "ghcr.io/ublue-os/bluefin:lts" },
       { "name": "bluefin-dx-lts",     "base": "ghcr.io/ublue-os/bluefin-dx:lts" },
+      { "name": "almalinux-base",     "base": "quay.io/almalinuxorg/almalinux-bootc:10" },
+      { "name": "almalinux-gnome",    "base": "quay.io/almalinuxorg/atomic-desktop-gnome:latest" },
+      { "name": "almalinux-kde",      "base": "quay.io/almalinuxorg/atomic-desktop-kde:latest" },
+      { "name": "almalinux-cosmic",   "base": "quay.io/almalinuxorg/atomic-desktop-cosmic:latest" },
       { "name": "arch",               "base": "ghcr.io/bootcrew/arch-bootc:latest" },
       { "name": "debian",             "base": "ghcr.io/daemoncores/debian-bootc:latest" },
       { "name": "alt-onyx",           "base": "altlinux.space/alt-atomic/onyx/stable:latest" }
+    ],
+    "per_release": [
+      { "name": "fedora-base",       "base": "ghcr.io/blue-build/base-images/fedora-base" },
+      { "name": "fedora-silverblue", "base": "ghcr.io/blue-build/base-images/fedora-silverblue" },
+      { "name": "fedora-kinoite",    "base": "ghcr.io/blue-build/base-images/fedora-kinoite" },
+      { "name": "fedora-cosmic",     "base": "ghcr.io/blue-build/base-images/fedora-cosmic" }
+    ]
+  },
+  "asahi": {
+    "images": [
+      { "name": "bluefin-lts",    "base": "ghcr.io/ublue-os/bluefin:lts" },
+      { "name": "bluefin-dx-lts",   "base": "ghcr.io/ublue-os/bluefin-dx:lts" },
+      { "name": "almalinux-base",   "base": "quay.io/almalinuxorg/almalinux-bootc:10" },
+      { "name": "almalinux-gnome",  "base": "quay.io/almalinuxorg/atomic-desktop-gnome:latest" },
+      { "name": "almalinux-kde",    "base": "quay.io/almalinuxorg/atomic-desktop-kde:latest" },
+      { "name": "almalinux-cosmic", "base": "quay.io/almalinuxorg/atomic-desktop-cosmic:latest" }
     ],
     "per_release": [
       { "name": "fedora-base",       "base": "ghcr.io/blue-build/base-images/fedora-base" },
