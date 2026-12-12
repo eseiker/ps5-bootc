@@ -128,7 +128,8 @@ The PS5 layer (`Containerfile`, `build/`) swaps in the PS5 kernel and adds
 kernel arguments, warm reboot and the Wi-Fi/Bluetooth helpers. The PS5
 packages (`kernel-ps5*` and `ps5-platform` RPMs, `linux-ps5` on Arch and
 Debian, `kernel-image-ps5` on ALT) conflict with every other kernel, so the
-package manager never pulls the stock one back in.
+package manager never pulls the stock one back in. The kernel starts SELinux, as Fedora and EL
+expect; Debian images add an `lsm=` kernel argument that starts AppArmor instead, as Debian's kernels do.
 
 Arch and Debian have no desktop (wired network and SSH). Where the base has
 no first-boot setup (Arch, Debian, ALT's Onyx), systemd-homed asks for the
