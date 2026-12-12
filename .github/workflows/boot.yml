@@ -141,12 +141,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq btrfs-progs attr dosfstools >/dev/null
-          # ps5-install and ps5boot's tests (for boot counting on the installed disk): psboot-ps5's, at the commit
-          # Cargo.lock pins.
+          # ps5-install (with its test-hooks feature's PS5_INSTALL_ overrides) and ps5boot's tests (for boot
+          # counting on the installed disk): psboot-ps5's, at the commit Cargo.lock pins.
           read -r url rev < <(sed -n 's/^source = "git+\(https:[^#?]*\/psboot-ps5\)\(?[^#]*\)\{0,1\}#\([0-9a-f]*\)"$/\1 \3/p' Cargo.lock | head -1)
           git init -q work/psboot-ps5 && git -C work/psboot-ps5 fetch -q --depth 1 "$url" "$rev" &&
             git -C work/psboot-ps5 checkout -q FETCH_HEAD
-          cargo build --quiet --release --locked --manifest-path work/psboot-ps5/Cargo.toml -p ps5-install
+          cargo build --quiet --release --locked --manifest-path work/psboot-ps5/Cargo.toml -p ps5-install --features test-hooks
           # A small bootc image with systemd-boot, which the composefs backend installs.
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-install-test:fedora-bootc-45-systemd-boot"
           if ! skopeo inspect --raw "docker://$image" >/dev/null 2>&1; then
