@@ -76,9 +76,10 @@ jobs:
             sha="$(git ls-remote "$repo" "refs/heads/$ref" "refs/tags/$ref" "refs/tags/$ref^{}" | tail -n 1 | cut -f1)"
             ref="${sha:-$ref}"
           else
+            repo="$(sed -nE 's#^UPSTREAM_REPO="\$\{UPSTREAM_REPO:-https://github.com/([^}]+)\.git\}"$#\1#p' kernel/build.sh)"
             upstream="$(sed -nE 's/^UPSTREAM_REF="\$\{UPSTREAM_REF:-([0-9a-f]{40})\}"$/\1/p' kernel/build.sh)"
-            [ -n "$upstream" ] || { echo "::error::no UPSTREAM_REF commit in kernel/build.sh"; exit 1; }
-            ref="$(curl -fsSL "https://raw.githubusercontent.com/ps5-linux/ps5-linux-image/$upstream/build_image.sh" |
+            [ -n "$repo" ] && [ -n "$upstream" ] || { echo "::error::no GitHub UPSTREAM_REPO or UPSTREAM_REF commit in kernel/build.sh"; exit 1; }
+            ref="$(curl -fsSL "https://raw.githubusercontent.com/$repo/$upstream/build_image.sh" |
               sed -nE 's/^PATCHES_REF="([^"]+)".*/\1/p')"
           fi
           [ -n "$ref" ]
@@ -87,7 +88,8 @@ jobs:
           sources="$(find kernel/patches kernel/bootc.config kernel/build.sh -type f | sort)"
           if [ "$FLAVOR" = ogc ]; then
             # 7.3.5-ogc3.1.fc45.x86_64 -> v7.3.5-ogc3
-            linux="$(skopeo inspect --no-tags docker://ghcr.io/ublue-os/bazzite:stable |
+            bazzite="$(jq -r 'first(.ps5.images[] | select(.kernel == "ogc") | .base)' .github/images.json)"
+            linux="$(skopeo inspect --no-tags "docker://$bazzite" |
               jq -r '.Labels["ostree.linux"]')"
             ogc="$(sed -nE 's/^([0-9.]+-ogc[0-9]+)\..*/v\1/p' <<<"$linux")"
             [ -n "$ogc" ] || { echo "::error::no OGC version in ostree.linux=$linux"; exit 1; }
