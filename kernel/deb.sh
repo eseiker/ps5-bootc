@@ -24,7 +24,7 @@ cat > "$T/DEBIAN/control" <<EOF
 Package: linux-ps5
 Version: $VERSION
 Architecture: amd64
-Maintainer: ps5-bootc
+Maintainer: psboot
 Section: kernel
 Priority: optional
 Protected: yes

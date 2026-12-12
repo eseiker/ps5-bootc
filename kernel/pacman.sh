@@ -30,7 +30,7 @@ trap 'rm -rf "$T"' EXIT
     echo "pkgdesc = Linux kernel $KVER with the PlayStation 5 patches, helpers and psboot"
     echo "url = https://github.com/ps5-linux/ps5-linux-patches"
     echo "builddate = ${SOURCE_DATE_EPOCH:-$(date -u +%s)}"
-    echo "packager = ps5-bootc"
+    echo "packager = psboot"
     echo "size = $(du -sb "$R" | cut -f1)"
     echo "arch = x86_64"
     # See kernel-ps5.spec for the ps5-platform licenses.
